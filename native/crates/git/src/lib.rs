@@ -345,7 +345,7 @@ impl Git {
                 &[
                     "for-each-ref",
                     "--sort=refname",
-                    "--format=%(refname)%00%(objectname)%00%(upstream)%00%(worktreepath)%00%(symref)%00%(objecttype)%00%(*objecttype)%00%(*objectname)%00",
+                    "--format=%(refname)%00%(objectname)%00%(upstream)%00%(worktreepath)%00%(symref)%00%(objecttype)%00%(*objecttype)%00%(*objectname)%00%(committerdate:unix)%00",
                     "refs/heads",
                     "refs/remotes",
                     "refs/tags",

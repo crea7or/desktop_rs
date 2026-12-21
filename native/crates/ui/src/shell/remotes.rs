@@ -714,6 +714,43 @@ impl Shell {
             None => "Never fetched".to_owned(),
         };
         let (ahead, behind) = inspection.status.divergence.unwrap_or((0, 0));
+        // While a transfer runs Desktop names it ("Pushing origin"), shows the Git stage
+        // below, and fills the button from the left as it progresses.
+        let running = self
+            .sync_operation
+            .as_ref()
+            .map(|(running, token)| (*running, token.transfer_progress()));
+        let (title, last_fetched) = match running {
+            Some((running, progress)) => {
+                let verb = match running {
+                    SyncKind::Pull => "Pulling",
+                    SyncKind::Push | SyncKind::PushTo | SyncKind::ForcePush
+                        if inspection.status.upstream.is_none() =>
+                    {
+                        "Publishing"
+                    }
+                    SyncKind::Push | SyncKind::PushTo | SyncKind::ForcePush => "Pushing",
+                    SyncKind::Fetch | SyncKind::FetchPrune => "Fetching",
+                };
+                let detail = match progress {
+                    Some((stage, percent)) if stage != desktop_core::TransferStage::Publishing => {
+                        format!("{} {percent}%", stage.label())
+                    }
+                    Some((stage, _)) => stage.label().to_owned(),
+                    None => "Starting…".to_owned(),
+                };
+                let title = if verb == "Publishing" {
+                    "Publishing branch".to_owned()
+                } else {
+                    format!("{verb} {remote}")
+                };
+                (title, detail)
+            }
+            None => (title, last_fetched),
+        };
+        let fill = running
+            .and_then(|(_, progress)| progress)
+            .map(|(_, percent)| f32::from(percent.min(100)) / 100.);
         let tracking = match (&inspection.status.upstream, inspection.status.divergence) {
             (Some(upstream), Some((0, 0))) => format!("Up to date with {upstream}"),
             (Some(_), Some((ahead, 0))) => format!("{ahead} ahead"),
@@ -777,6 +814,18 @@ impl Shell {
                                     octicon(Octicon::ARROW_UP, colors.toolbar_text).size(px(12.)),
                                 )
                             }),
+                    )
+                })
+                .relative()
+                .when_some(fill, |button, fill| {
+                    button.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(gpui::relative(fill))
+                            .bg(colors.accent.opacity(0.25)),
                     )
                 })
                 .aria_description(tracking)

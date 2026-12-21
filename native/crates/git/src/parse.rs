@@ -172,6 +172,7 @@ pub fn refs(bytes: &[u8], format: ObjectFormat) -> Result<Vec<Reference>, Error>
         let kind = fields.next().ok_or(Error::Malformed("ref"))?;
         let peeled_kind = fields.next().ok_or(Error::Malformed("ref"))?;
         let peeled = fields.next().ok_or(Error::Malformed("ref"))?;
+        let committed_at = fields.next().ok_or(Error::Malformed("ref"))?;
         let tag_commit = if name.starts_with(b"refs/tags/") {
             match (kind, peeled_kind) {
                 (b"commit", _) => Some(object(oid, format, "tag commit")?),
@@ -188,6 +189,9 @@ pub fn refs(bytes: &[u8], format: ObjectFormat) -> Result<Vec<Reference>, Error>
             worktree: (!worktree.is_empty()).then(|| GitPath::new(worktree.to_vec())),
             symbolic_target: (!symbolic.is_empty()).then(|| text(symbolic)),
             tag_commit,
+            committed_at: std::str::from_utf8(committed_at)
+                .ok()
+                .and_then(|seconds| seconds.parse().ok()),
         });
     }
     Ok(refs)

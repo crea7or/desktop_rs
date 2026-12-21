@@ -1004,7 +1004,10 @@ impl Shell {
                         .aria_description(reference.name.clone())
                         .child(octicon(icon, colors.muted))
                         .child(name(label))
-                        .child(detail(reference.object.short().to_string())),
+                        .child(detail(reference.committed_at.map_or_else(
+                            || reference.object.short().to_string(),
+                            |then| crate::time::relative(then, crate::time::now()),
+                        ))),
                     );
                     continue;
                 }
@@ -1045,10 +1048,13 @@ impl Shell {
                 .collect::<Vec<_>>()
                 .join(" · ");
                 let toggle_name = reference.name.clone();
-                let side = if current {
-                    None
-                } else if checkout.is_some() {
+                // Desktop shows when each branch was last committed to.
+                let side = if checkout.is_some() && !current {
                     Some("In another worktree".to_owned())
+                } else if let Some(then) = reference.committed_at {
+                    Some(crate::time::relative(then, crate::time::now()))
+                } else if current {
+                    None
                 } else if local_branch.is_some() {
                     reference.upstream.clone()
                 } else {

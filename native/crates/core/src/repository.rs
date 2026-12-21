@@ -648,6 +648,8 @@ pub struct Reference {
     pub worktree: Option<GitPath>,
     pub symbolic_target: Option<String>,
     pub tag_commit: Option<ObjectId>,
+    /// When the commit it points at was committed, in Unix seconds.
+    pub committed_at: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

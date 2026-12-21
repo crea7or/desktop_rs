@@ -1,13 +1,12 @@
 use super::*;
 use crate::controls::{change_status_icon, checkbox, metrics, path_label};
 use desktop_core::{
-    ChangeFilter, Commit, ComparisonSide, ConflictSide, DiffQuery, GitPath, HistoryCursor,
-    HistoryPage, HistoryReadError, Inspection,
+    ChangeFilter, Commit, ComparisonSide, ConflictSide, DiffQuery, GitPath, HistoryPage,
+    HistoryReadError, Inspection,
 };
 use gpui::{KeyDownEvent, Modifiers, Point, ScrollHandle, ScrollStrategy, UniformListScrollHandle};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-const RETAINED_HISTORY_PAGES: usize = 5;
 const MAX_SELECTED_COMMITS: usize = 500;
 const MAX_HISTORY_FILES: usize = 100;
 
@@ -101,23 +100,61 @@ fn wants_row_menu(event: &KeyDownEvent) -> bool {
 #[derive(Default)]
 pub(super) struct HistoryNavigation {
     page: Option<HistoryPage>,
-    anchors: Vec<HistoryCursor>,
     error: Option<String>,
     task: Option<(Task<()>, CancelToken)>,
     selection: CommitSelection,
     show_metadata: bool,
-    recent_pages: BTreeMap<usize, Arc<[Commit]>>,
     author_avatar: Option<(ObjectId, Arc<gpui::RenderImage>)>,
     avatar_read: Option<CancelToken>,
     /// Commit-list avatars by GitHub user id; `None` while loading or when unavailable.
-    avatars: std::collections::HashMap<u64, Option<Arc<gpui::RenderImage>>>,
+    pub(super) avatars: std::collections::HashMap<u64, Option<Arc<gpui::RenderImage>>>,
     avatar_batch: Option<CancelToken>,
 }
 
 /// The GitHub user id in a numeric no-reply address (`123+login@users.noreply.github.com`).
 /// Only such an address identifies an author without an email lookup that would send
 /// repository data to a provider.
-fn noreply_user(email: &str) -> Option<u64> {
+/// A commit author's avatar: the GitHub image when one is cached, otherwise the initial on a
+/// colour derived from the email, as Desktop shows before an avatar loads.
+pub(super) fn author_avatar(
+    name: &str,
+    email: &str,
+    size: f32,
+    image: Option<Arc<gpui::RenderImage>>,
+) -> gpui::AnyElement {
+    if let Some(image) = image {
+        return gpui::img(image)
+            .flex_none()
+            .size(px(size))
+            .rounded_full()
+            .object_fit(gpui::ObjectFit::Cover)
+            .into_any_element();
+    }
+    let initial = name
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    let hue = email.bytes().fold(0u32, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(u32::from(byte))
+    }) % 360;
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px((size * 0.56).round()))
+        .font_weight(gpui::FontWeight::BOLD)
+        .bg(gpui::hsla(hue as f32 / 360., 0.45, 0.45, 1.))
+        .text_color(gpui::white())
+        .child(gpui::Text::new_inaccessible(initial.into()))
+        .into_any_element()
+}
+
+pub(super) fn noreply_user(email: &str) -> Option<u64> {
     let (id, login) = email
         .strip_suffix("@users.noreply.github.com")?
         .split_once('+')?;
@@ -170,36 +207,10 @@ impl CommitSelection {
 
 impl HistoryNavigation {
     fn commit_at<'a>(&'a self, current: &'a HistoryPage, index: usize) -> Option<&'a Commit> {
-        if let Some(commit) = index
+        index
             .checked_sub(current.offset)
             .and_then(|row| current.commits.get(row))
-        {
-            return Some(commit);
-        }
-        let (start, commits) = self.recent_pages.range(..=index).next_back()?;
-        commits.get(index - start)
     }
-
-    fn remember_page(&mut self, page: &HistoryPage, entering: usize) {
-        self.recent_pages.remove(&entering);
-        self.recent_pages
-            .insert(page.offset, Arc::clone(&page.commits));
-        if self.recent_pages.len() > RETAINED_HISTORY_PAGES
-            && let Some(offset) = self
-                .recent_pages
-                .keys()
-                .copied()
-                .max_by_key(|offset| offset.abs_diff(entering))
-        {
-            self.recent_pages.remove(&offset);
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum PageDirection {
-    Previous,
-    Next,
 }
 
 impl Shell {
@@ -756,16 +767,6 @@ impl Shell {
                 let id = commit.id.clone();
                 self.show_commit_menu(row, &id, point(px(18.), px(145.)), window, cx);
             }
-        } else if matches!(key.key.as_str(), "pageup" | "pagedown") {
-            self.change_page(
-                if key.key == "pageup" {
-                    PageDirection::Previous
-                } else {
-                    PageDirection::Next
-                },
-                window,
-                cx,
-            );
         } else if matches!(key.key.as_str(), "enter" | "space") && count > 0 {
             let row = current.unwrap_or(0);
             let id = page.commits[row].id.clone();
@@ -773,7 +774,16 @@ impl Shell {
             self.inspection_lists
                 .commit_scroll
                 .scroll_to_item(row, ScrollStrategy::Nearest);
-        } else if let Some(row) = navigation_row(key.key.as_str(), current, count) {
+        } else if let Some(row) = navigation_row(key.key.as_str(), current, count).or_else(|| {
+            const SCREEN: usize = 10;
+            match key.key.as_str() {
+                "pagedown" if count > 0 => {
+                    Some(current.map_or(0, |row| (row + SCREEN).min(count - 1)))
+                }
+                "pageup" if count > 0 => Some(current.map_or(0, |row| row.saturating_sub(SCREEN))),
+                _ => None,
+            }
+        }) {
             if !key.modifiers.shift && (key.modifiers.control || key.modifiers.platform) {
                 self.history.selection.cursor = Some(page.offset + row);
                 cx.notify();
@@ -981,21 +991,29 @@ impl Shell {
     /// Reads the avatars of the visible page's authors, as Desktop's commit list shows them.
     pub(super) fn request_history_avatars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         const BATCH: usize = 24;
-        if self.tab != Tab::History || self.history.avatar_batch.is_some() {
+        if self.history.avatar_batch.is_some() {
             return;
         }
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(page) = self.current_history() else {
-            return;
+        let author = self
+            .commit_author
+            .as_ref()
+            .and_then(|(_, person)| person.as_ref())
+            .and_then(|person| noreply_user(&person.email));
+        let history = if self.tab == Tab::History {
+            self.current_history()
+        } else {
+            None
         };
         let mut wanted = Vec::new();
-        for id in page
-            .commits
-            .iter()
-            .filter_map(|commit| noreply_user(&commit.author_email))
-        {
+        for id in author.into_iter().chain(
+            history
+                .into_iter()
+                .flat_map(|page| page.commits.iter())
+                .filter_map(|commit| noreply_user(&commit.author_email)),
+        ) {
             if !self.history.avatars.contains_key(&id) && !wanted.contains(&id) {
                 wanted.push(id);
                 if wanted.len() == BATCH {
@@ -1056,12 +1074,8 @@ impl Shell {
         self.history.page.as_ref().or_else(|| self.first_history())
     }
 
-    fn change_page(
-        &mut self,
-        direction: PageDirection,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Appends the next batch of commits, as Desktop's history list does near its end.
+    fn load_more_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay.is_some()
             || self.folder_prompt.is_some()
             || self.quitting
@@ -1069,26 +1083,7 @@ impl Shell {
         {
             return;
         }
-        let cursor = match direction {
-            PageDirection::Next => self.current_history().and_then(|page| page.next.clone()),
-            PageDirection::Previous => {
-                let total = self.history.anchors.len();
-                if total == 0 {
-                    return;
-                }
-                if total == 1 {
-                    if let Some(leaving) = self.history.page.take() {
-                        self.history.remember_page(&leaving, 0);
-                    }
-                    self.history.anchors.clear();
-                    self.history.error = None;
-                    self.discard_unavailable_selection();
-                    cx.notify();
-                    return;
-                }
-                self.history.anchors.get(total - 2).cloned()
-            }
-        };
+        let cursor = self.current_history().and_then(|page| page.next.clone());
         let registration = self
             .active
             .and_then(|repository| self.registration(repository))
@@ -1127,16 +1122,27 @@ impl Shell {
                 shell.history.task.take();
                 match result {
                     Ok(page) => {
-                        if let Some(previous) = shell.current_history().cloned() {
-                            shell.history.remember_page(&previous, page.offset);
-                        }
-                        match direction {
-                            PageDirection::Next => shell.history.anchors.push(cursor),
-                            PageDirection::Previous => {
-                                shell.history.anchors.pop();
+                        let previous = shell.current_history().cloned();
+                        shell.history.page = Some(match previous {
+                            Some(previous)
+                                if previous.offset + previous.commits.len() == page.offset =>
+                            {
+                                let mut local_only = previous.local_only;
+                                local_only.extend(page.local_only);
+                                HistoryPage {
+                                    commits: previous
+                                        .commits
+                                        .iter()
+                                        .chain(page.commits.iter())
+                                        .cloned()
+                                        .collect(),
+                                    offset: previous.offset,
+                                    next: page.next,
+                                    local_only,
+                                }
                             }
-                        }
-                        shell.history.page = Some(page);
+                            _ => page,
+                        });
                         shell.discard_unavailable_selection();
                     }
                     Err(HistoryReadError::Stale) => {
@@ -2205,7 +2211,6 @@ impl Shell {
             }
         }
         let tags = Arc::new(tags);
-        let label = format!("Commits {}–{}", page.offset + 1, page.offset + count);
         let can_navigate = active && self.history.task.is_none();
         let list_id = match self.comparison.as_ref().map(|comparison| comparison.side) {
             Some(ComparisonSide::Ahead) => "ahead-history",
@@ -2260,6 +2265,10 @@ impl Shell {
             ))
             .child(
                 uniform_list((list_id, page.offset), count, {
+                    let load_more = weak.clone();
+                    let wants_more = can_navigate
+                        && page.next.is_some()
+                        && self.history.error.is_none();
                     let rows = selected.clone();
                     let commits = page.commits.clone();
                     let local_only = page.local_only.clone();
@@ -2278,6 +2287,15 @@ impl Shell {
                         Value::Toggle(true)
                     );
                     move |range, window, cx| {
+                        // Desktop loads the next batch when the last rows come into view.
+                        if wants_more && range.end + 20 >= count {
+                            let load_more = load_more.clone();
+                            window.defer(cx, move |window, cx| {
+                                let _ = load_more.update(cx, |shell, cx| {
+                                    shell.load_more_history(window, cx)
+                                });
+                            });
+                        }
                         range
                             .map(|index| {
                                 let commit = &commits[index];
@@ -2334,20 +2352,12 @@ impl Shell {
                                         .text_color(muted_color)
                                         .child(content)
                                 };
-                                let avatar = noreply_user(&commit.author_email)
-                                    .and_then(|user| avatars.get(&user).cloned());
-                                let initial = commit
-                                    .author
-                                    .chars()
-                                    .next()
-                                    .unwrap_or('?')
-                                    .to_uppercase()
-                                    .to_string();
-                                let hue = commit
-                                    .author_email
-                                    .bytes()
-                                    .fold(0u32, |hash, byte| hash.wrapping_mul(31).wrapping_add(u32::from(byte)))
-                                    % 360;
+                                let avatar = author_avatar(
+                                    &commit.author,
+                                    &commit.author_email,
+                                    16.,
+                                    noreply_user(&commit.author_email).and_then(|user| avatars.get(&user).cloned()),
+                                );
                                 let when = crate::time::display(&commit.authored_at, absolute_dates);
                                 let commit_tags = tags.get(&commit.id).cloned().unwrap_or_default();
                                 let unpushed = !local.is_empty();
@@ -2452,27 +2462,7 @@ impl Shell {
                                                 .min_w_0()
                                                 .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
                                                 .text_color(muted_color)
-                                                .child(match avatar {
-                                                    Some(image) => gpui::img(image)
-                                                        .flex_none()
-                                                        .size(px(16.))
-                                                        .rounded_full()
-                                                        .object_fit(gpui::ObjectFit::Cover)
-                                                        .into_any_element(),
-                                                    None => div()
-                                                        .flex_none()
-                                                        .size(px(16.))
-                                                        .rounded_full()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .text_size(px(9.))
-                                                        .font_weight(gpui::FontWeight::BOLD)
-                                                        .bg(gpui::hsla(hue as f32 / 360., 0.45, 0.45, 1.))
-                                                        .text_color(gpui::white())
-                                                        .child(gpui::Text::new_inaccessible(initial.into()))
-                                                        .into_any_element(),
-                                                })
+                                                .child(avatar)
                                                 .child(
                                                     div().min_w_0().truncate().child(gpui::Text::new_inaccessible(
                                                         format!("{} • {when}", commit.author).into(),
@@ -2845,45 +2835,10 @@ impl Shell {
             .min_h_0()
             .gap_1()
             .child(list)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                            .text_color(colors.muted)
-                            .child(text!(label)),
-                    )
-                    .when(!self.history.anchors.is_empty(), |row| {
-                        row.child(button(
-                            "previous-history-page",
-                            "Previous page",
-                            can_navigate,
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                this.change_page(PageDirection::Previous, window, cx)
-                            }),
-                        ))
-                    })
-                    .when(page.next.is_some(), |row| {
-                        row.child(button(
-                            "next-history-page",
-                            "Next page",
-                            can_navigate,
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                this.change_page(PageDirection::Next, window, cx)
-                            }),
-                        ))
-                    }),
-            )
             .when(self.history.task.is_some(), |panel| {
                 panel.child(status(
                     "history-loading",
-                    "Loading history page…",
+                    "Loading more commits…",
                     false,
                     colors,
                 ))

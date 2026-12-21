@@ -556,6 +556,196 @@ impl Shell {
         }
     }
 
+    /// Reads who the next commit will be authored as, for the avatar beside the summary.
+    pub(super) fn request_commit_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != Tab::Changes || self.commit_author_pending || self.local_task.is_some() {
+            return;
+        }
+        let Some(id) = self.active else {
+            return;
+        };
+        if self
+            .commit_author
+            .as_ref()
+            .is_some_and(|(author, _)| *author == id)
+        {
+            return;
+        }
+        let (Some(registration), Some(inspection), Some(access)) = (
+            self.registration(id).cloned(),
+            self.inspection(),
+            self.services.repositories.as_ref(),
+        ) else {
+            return;
+        };
+        let expected = inspection.status.clone();
+        let service = access.service.clone();
+        self.commit_author_pending = true;
+        let read = cx.background_spawn(async move {
+            service.commit_attribution(&registration, &expected, false, &CancelToken::default())
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = read.await;
+            let _ = weak.update_in(cx, |shell, _, cx| {
+                shell.commit_author_pending = false;
+                if shell.active == Some(id) {
+                    shell.commit_author = Some((
+                        id,
+                        result
+                            .ok()
+                            .map(|review| review.author)
+                            .filter(|person| person.is_valid()),
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn commit_avatar(&self, active: bool, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
+        let person = self
+            .commit_author
+            .as_ref()
+            .filter(|(id, _)| Some(*id) == self.active)
+            .and_then(|(_, person)| person.clone());
+        let label: SharedString = match &person {
+            Some(person) => format!("Committing as {} <{}>", person.name, person.email).into(),
+            None => "No commit author is configured. Choose a commit identity.".into(),
+        };
+        let face = match &person {
+            Some(person) => super::inspection::author_avatar(
+                &person.name,
+                &person.email,
+                20.,
+                super::inspection::noreply_user(&person.email)
+                    .and_then(|user| self.history.avatars.get(&user).cloned().flatten()),
+            ),
+            None => div()
+                .flex_none()
+                .size(px(20.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(colors.surface_alt)
+                .border_1()
+                .border_color(colors.border_strong)
+                .child(crate::controls::octicon(
+                    crate::controls::Octicon::PERSON,
+                    colors.muted,
+                ))
+                .into_any_element(),
+        };
+        let tip = label.clone();
+        crate::controls::plain_button_frame(
+            "commit-avatar",
+            label,
+            active,
+            colors,
+            cx.listener(|shell, _, window, cx| shell.open_commit_identity(window, cx)),
+        )
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .flex_none()
+        .p_0()
+        .gap_0()
+        .min_h_0()
+        .border_0()
+        .rounded_full()
+        .bg(gpui::transparent_black())
+        .child(face)
+        .into_any_element()
+    }
+
+    /// Desktop's commit options menu, opened from the gear in the description's action bar.
+    fn commit_options_menu(&self, colors: Palette, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let at = self.commit_options_at?;
+        let busy = self.local_task.is_some();
+        let item =
+            |id: &'static str, label: &'static str, on: bool, toggle: fn(&mut CommitDraft)| {
+                crate::controls::menu_item(
+                    id,
+                    label,
+                    !busy,
+                    colors,
+                    cx.listener(move |shell, _, _, cx| {
+                        toggle(&mut shell.draft);
+                        shell.commit_options_at = None;
+                        cx.notify();
+                    }),
+                )
+                .role(Role::MenuItemCheckBox)
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                .pl(px(8.))
+                // The check sits before the label.
+                .flex_row_reverse()
+                .child(div().flex_none().size(px(12.)).when(on, |el| {
+                    el.child(crate::controls::octicon(
+                        crate::controls::Octicon::CHECK,
+                        colors.text,
+                    ))
+                }))
+            };
+        let menu = div()
+            .id("commit-options-menu")
+            .role(Role::Menu)
+            .aria_label("Commit options")
+            .occlude()
+            .w(px(240.))
+            .py_1()
+            .flex()
+            .flex_col()
+            .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+            .border_1()
+            .border_color(colors.border_strong)
+            .bg(colors.background)
+            .text_color(colors.text)
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|shell, _, _, cx| {
+                shell.commit_options_at = None;
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|shell, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    shell.commit_options_at = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .child(item(
+                "commit-option-sign-off",
+                "Add Signed-off-by trailer",
+                self.draft.sign_off,
+                |draft| draft.sign_off = !draft.sign_off,
+            ))
+            .child(item(
+                "commit-option-empty",
+                "Allow empty commit",
+                self.draft.allow_empty,
+                |draft| draft.allow_empty = !draft.allow_empty,
+            ))
+            .child(crate::controls::menu_separator(colors))
+            .child(item(
+                "commit-option-amend",
+                "Amend last commit",
+                self.draft.amend,
+                |draft| draft.amend = !draft.amend,
+            ));
+        Some(
+            gpui::deferred(
+                gpui::anchored()
+                    .position(at)
+                    .anchor(gpui::Anchor::BottomLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(menu),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn local_commit_available(&self) -> bool {
         self.inspection().is_some_and(|inspection| {
             inspection.operation.is_none()
@@ -597,14 +787,9 @@ impl Shell {
                         && !inspection.status.overlaps_staging(&change.path)
                 })
             });
-        let options = [
-            ("sign-off", "Sign off", self.draft.sign_off),
-            ("amend", "Amend last commit", self.draft.amend),
-            ("empty", "Allow empty commit", self.draft.allow_empty),
-        ];
         let show_coauthors =
             self.draft.show_coauthors || !self.draft.coauthors.read(cx).value().trim().is_empty();
-        let show_options = self.draft.show_options || options.iter().any(|(_, _, on)| *on);
+        let options_changed = self.draft.sign_off || self.draft.allow_empty;
         // Desktop's IdealSummaryLength.
         let long_summary = matches!(self.settings.value(Key::CommitLength), Value::Toggle(true))
             && self.draft.summary.read(cx).value().chars().count() > 50;
@@ -620,6 +805,13 @@ impl Shell {
             .flex_col()
             .gap(px(6.))
             .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(self.commit_avatar(active, colors, cx))
+                    .child(
+                div().flex_1().min_w_0().child(
                 Input::new(&self.draft.summary)
                     .aria_label("Commit summary")
                     .disabled(!active)
@@ -639,6 +831,7 @@ impl Shell {
                                 }),
                         )
                     }),
+                )),
             )
             .child(
                 div()
@@ -680,13 +873,17 @@ impl Shell {
                                 "Commit options",
                                 crate::controls::Octicon::GEAR,
                                 active,
-                                show_options,
+                                self.commit_options_at.is_some() || options_changed,
                                 colors,
-                                cx.listener(|this, _, _, cx| {
-                                    this.draft.show_options = !this.draft.show_options;
+                                cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                                    this.commit_options_at = match this.commit_options_at {
+                                        Some(_) => None,
+                                        None => Some(event.position()),
+                                    };
                                     cx.notify();
                                 }),
-                            )),
+                            )
+                            .aria_label("Configure commit options")),
                     ),
             )
             .when(show_coauthors, |form| {
@@ -705,31 +902,41 @@ impl Shell {
                     ))
                 })
             })
-            .when(show_options, |form| {
-                form.child(div().flex().flex_col().gap_1().children(options.map(
-                    |(id, label, selected)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(crate::controls::checkbox(
-                                id,
-                                label,
-                                if selected { Toggled::True } else { Toggled::False },
-                                active,
-                                colors,
-                                cx.listener(move |this, _, _, cx| {
-                                    match id {
-                                        "sign-off" => this.draft.sign_off = !this.draft.sign_off,
-                                        "amend" => this.draft.amend = !this.draft.amend,
-                                        _ => this.draft.allow_empty = !this.draft.allow_empty,
-                                    }
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(gpui::Text::new_inaccessible(label.into()))
-                    },
-                )))
+            .when(self.draft.amend, |form| {
+                form.child(
+                    div()
+                        .id("amend-notice")
+                        .role(Role::Status)
+                        .flex()
+                        .items_start()
+                        .gap(px(6.))
+                        .p(px(8.))
+                        .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.background)
+                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .child(crate::controls::octicon(crate::controls::Octicon::INFO, colors.accent))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(text!("Your changes will modify your most recent commit."))
+                                .child(crate::controls::link_button(
+                                    "stop-amending",
+                                    "Stop amending",
+                                    active,
+                                    colors,
+                                    cx.listener(|shell, _, _, cx| {
+                                        shell.draft.amend = false;
+                                        cx.notify();
+                                    }),
+                                )),
+                        ),
+                )
             })
             .when(staged, |panel| {
                 panel
@@ -804,6 +1011,7 @@ impl Shell {
                 colors,
                 cx.listener(|this, _, window, cx| this.run(Command::Submit, window, cx)),
             ).justify_center().truncate())
+            .children(self.commit_options_menu(colors, cx))
             .into_any_element()
     }
 
@@ -1405,6 +1613,8 @@ impl Shell {
             let result = worker.await;
             let _ = weak.update_in(cx, |shell, window, cx| {
                 shell.local_task.take();
+                // Any local action may change the identity; read the author again.
+                shell.commit_author = None;
                 shell.assisted_apply_cancel.take();
                 shell.sync_operation.take();
                 shell.commit_publication.take();

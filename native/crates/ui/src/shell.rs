@@ -169,7 +169,6 @@ struct CommitDraft {
     sign_off: bool,
     amend: bool,
     allow_empty: bool,
-    show_options: bool,
     show_coauthors: bool,
     _summary_subscription: Subscription,
 }
@@ -191,7 +190,6 @@ impl CommitDraft {
             sign_off: false,
             amend: false,
             allow_empty: false,
-            show_options: false,
             show_coauthors: false,
             _summary_subscription: subscription,
         }
@@ -203,6 +201,11 @@ pub struct Shell {
     settings: Preferences,
     session: Session,
     active: Option<RepositoryId>,
+    /// The resolved commit author for the active repository, shown as the commit avatar.
+    commit_author: Option<(RepositoryId, Option<desktop_core::IdentityPerson>)>,
+    commit_author_pending: bool,
+    /// Where the commit options menu opened, while it is open.
+    commit_options_at: Option<gpui::Point<gpui::Pixels>>,
     tab: Tab,
     branch: &'static str,
     overlay: Option<Overlay>,
@@ -476,6 +479,9 @@ impl Shell {
             settings,
             session: Session::default(),
             active: None,
+            commit_author: None,
+            commit_author_pending: false,
+            commit_options_at: None,
             tab: Tab::Changes,
             branch: "main",
             overlay: None,

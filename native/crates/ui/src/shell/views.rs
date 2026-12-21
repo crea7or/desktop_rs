@@ -1895,6 +1895,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.request_commit_author(window, cx);
         self.request_history_avatars(window, cx);
         let colors = Palette::new(
             self.is_dark(window),

@@ -295,6 +295,11 @@ async fn folder_command_distinguishes_cancel_from_selection(cx: &mut TestAppCont
 #[gpui::test]
 async fn splitter_shortcuts_are_local_to_the_splitter(cx: &mut TestAppContext) {
     let (shell, mut view) = open(cx).await;
+    // The splitter belongs to the sidebar, which Desktop hides until a repository is open.
+    shell.update_in(&mut view, |shell, window, cx| {
+        shell.load(RepositoryId(2), window, cx)
+    });
+    view.run_until_parked();
     let original_width = shell.update_in(&mut view, |shell, window, cx| {
         window.focus(&shell.splitter_focus, cx);
         shell.settings.sidebar

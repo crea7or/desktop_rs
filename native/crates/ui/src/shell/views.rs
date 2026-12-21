@@ -33,6 +33,8 @@ impl Shell {
             Overlay::Repositories => Some((px(repository_left), toolbar_top, px(380.))),
             Overlay::Worktrees => Some((px(repository_left), toolbar_top, px(394.))),
             Overlay::Branches => Some((px(branch_left), toolbar_top, px(400.))),
+            // Desktop lists pull requests in the same foldout, under its second tab.
+            Overlay::PullRequests => Some((px(branch_left), toolbar_top, px(480.))),
             Overlay::SyncActions => Some((px(sync_left), toolbar_top, px(210.))),
             Overlay::RowMenu => self.row_menu.as_ref().map(|menu| {
                 let position = menu.position;
@@ -113,7 +115,22 @@ impl Shell {
             | Overlay::MergeBranches
             | Overlay::SquashBranches
             | Overlay::RebaseBranches => self.picker(overlay, colors, cx),
-            Overlay::PullRequests => self.pull_requests_view(colors, cx),
+            Overlay::PullRequests => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(self.foldout_tabs(true, colors, cx))
+                .child(
+                    div()
+                        .id("pull-requests-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(px(10.))
+                        .child(self.pull_requests_view(colors, cx)),
+                )
+                .into_any_element(),
             Overlay::GitHubTutorial => self.tutorial_view(colors, cx),
             Overlay::HistoryDestination => self.history_destination_view(colors, cx),
             Overlay::ForgetMissing | Overlay::ForgetLocal => div()
@@ -264,7 +281,11 @@ impl Shell {
                     )
                     .when(is_row_menu, |menu| menu.rounded(px(4.)).p_1().gap_2())
                     .when(
-                        !is_menu && !matches!(overlay, Overlay::Repositories | Overlay::Branches),
+                        !is_menu
+                            && !matches!(
+                                overlay,
+                                Overlay::Repositories | Overlay::Branches | Overlay::PullRequests
+                            ),
                         |foldout| foldout.p_2().gap_2(),
                     )
                     .child(
@@ -1297,6 +1318,10 @@ impl Shell {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .when(
+                overlay == Overlay::Branches && self.pull_requests_available(),
+                |picker| picker.child(self.foldout_tabs(false, colors, cx)),
+            )
             .child(
                 div()
                     .flex_none()
@@ -1437,17 +1462,6 @@ impl Shell {
                                     .gap_x_4()
                                     .gap_y_1()
                                     .justify_center()
-                                    .when(self.services.github.is_some(), |actions| {
-                                        actions.child(crate::controls::link_button(
-                                            "picker-pull-requests",
-                                            "Pull requests",
-                                            self.local_task.is_none(),
-                                            colors,
-                                            cx.listener(|this, _, window, cx| {
-                                                this.open_pull_requests(window, cx)
-                                            }),
-                                        ))
-                                    })
                                     .child(crate::controls::link_button(
                                         "picker-compare-branch",
                                         "Compare branch…",
@@ -1892,6 +1906,71 @@ impl Shell {
             )
     }
 
+    /// Whether the branch foldout offers Desktop's Pull requests tab.
+    pub(super) fn pull_requests_available(&self) -> bool {
+        self.services.github.is_some() && self.inspection().is_some()
+    }
+
+    /// Desktop's Branches / Pull requests tabs at the top of the branch foldout.
+    pub(super) fn foldout_tabs(
+        &self,
+        pull_requests: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let enabled = self.local_task.is_none() && !self.quitting;
+        div()
+            .id("branch-foldout-tabs")
+            .role(Role::TabList)
+            .aria_label("Branches and pull requests")
+            .flex_none()
+            .flex()
+            .border_b_1()
+            .border_color(colors.border)
+            .children(
+                [
+                    ("branches-tab", "Branches", false),
+                    ("pull-requests", "Pull requests", true),
+                ]
+                .map(|(id, label, prs)| {
+                    let selected = prs == pull_requests;
+                    crate::controls::plain_button_frame(
+                        id,
+                        label,
+                        enabled,
+                        colors,
+                        cx.listener(move |this, _, window, cx| {
+                            if prs {
+                                if this.overlay != Some(Overlay::PullRequests) {
+                                    this.open_pull_requests(window, cx);
+                                }
+                            } else if this.overlay != Some(Overlay::Branches) {
+                                this.open(Overlay::Branches, window, cx);
+                            }
+                        }),
+                    )
+                    .child(gpui::Text::new_inaccessible(label.into()))
+                    .role(Role::Tab)
+                    .aria_selected(selected)
+                    .flex_1()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .h(px(metrics::TAB_BAR_HEIGHT))
+                    .rounded_none()
+                    .border_0()
+                    .border_b_2()
+                    .border_color(if selected {
+                        colors.tab_active
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .hover(|s| s.bg(colors.hover))
+                }),
+            )
+    }
+
     pub(super) fn sidebar_splitter(
         &self,
         enabled: bool,
@@ -2085,7 +2164,9 @@ impl Render for Shell {
                     .role(Role::Toolbar)
                     .aria_label("Repository toolbar")
                     // Desktop's welcome flow fills the window without the toolbar.
-                    .when(self.settings.onboarding != Onboarding::Ready, |bar| bar.hidden())
+                    .when(self.settings.onboarding != Onboarding::Ready, |bar| {
+                        bar.hidden()
+                    })
                     .flex()
                     .items_center()
                     .flex_none()
@@ -2196,29 +2277,6 @@ impl Render for Shell {
                     .when(
                         self.services.repositories.is_some() && self.inspection().is_some(),
                         |toolbar| toolbar.child(self.sync_controls(!has_overlay, colors, cx)),
-                    )
-                    .when(
-                        self.services.github.is_some()
-                            && self.inspection().is_some()
-                            && window.viewport_size().width >= px(800.),
-                        |toolbar| {
-                            toolbar.child(
-                                toolbar_button(
-                                    "pull-requests",
-                                    Octicon::GIT_PULL_REQUEST,
-                                    "Pull requests",
-                                    "Browse and review",
-                                    !has_overlay && self.local_task.is_none(),
-                                    self.overlay == Some(Overlay::PullRequests),
-                                    colors,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.open_pull_requests(window, cx)
-                                    }),
-                                )
-                                .w(px(190.))
-                                .flex_shrink(1.),
-                            )
-                        },
                     )
                     .when(self.services.repositories.is_none(), |toolbar| {
                         toolbar.child(

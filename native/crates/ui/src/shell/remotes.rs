@@ -684,11 +684,36 @@ impl Shell {
             && !self.refresh_pending
             && inspection.operation.is_none();
         let kind = primary_sync(&inspection.status);
-        let title = if kind == SyncKind::Push && inspection.status.upstream.is_none() {
-            "Publish branch…"
-        } else {
-            kind.label()
+        // Desktop's push/pull button: the verb and remote, then when the remote was last
+        // fetched, and the ahead/behind counts.
+        let remote = inspection
+            .status
+            .upstream
+            .as_deref()
+            .and_then(|upstream| upstream.split_once('/'))
+            .map_or("origin", |(remote, _)| remote);
+        let title = match kind {
+            SyncKind::Push | SyncKind::PushTo if inspection.status.upstream.is_none() => {
+                "Publish branch".to_owned()
+            }
+            SyncKind::Pull => format!("Pull {remote}"),
+            SyncKind::Push | SyncKind::PushTo => format!("Push {remote}"),
+            SyncKind::ForcePush => format!("Force push {remote}"),
+            SyncKind::Fetch | SyncKind::FetchPrune => format!("Fetch {remote}"),
         };
+        let fetched = std::fs::metadata(inspection.worktree.common_dir.join("FETCH_HEAD"))
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|since| since.as_secs() as i64);
+        let last_fetched = match fetched {
+            Some(then) => format!(
+                "Last fetched {}",
+                crate::time::relative(then, crate::time::now())
+            ),
+            None => "Never fetched".to_owned(),
+        };
+        let (ahead, behind) = inspection.status.divergence.unwrap_or((0, 0));
         let tracking = match (&inspection.status.upstream, inspection.status.divergence) {
             (Some(upstream), Some((0, 0))) => format!("Up to date with {upstream}"),
             (Some(_), Some((ahead, 0))) => format!("{ahead} ahead"),
@@ -720,8 +745,8 @@ impl Shell {
                 toolbar_button(
                     sync_action_id(kind),
                     icon,
-                    title,
-                    &tracking,
+                    &title,
+                    &last_fetched,
                     active,
                     false,
                     colors,
@@ -729,8 +754,33 @@ impl Shell {
                         this.preview_sync(kind, None, window, cx);
                     }),
                 )
+                .when(ahead > 0 || behind > 0, |button| {
+                    button.child(
+                        div()
+                            .id("ahead-behind")
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(colors.toolbar_hover)
+                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .when(behind > 0, |pill| {
+                                pill.child(text!(behind.to_string())).child(
+                                    octicon(Octicon::ARROW_DOWN, colors.toolbar_text).size(px(12.)),
+                                )
+                            })
+                            .when(ahead > 0, |pill| {
+                                pill.child(text!(ahead.to_string())).child(
+                                    octicon(Octicon::ARROW_UP, colors.toolbar_text).size(px(12.)),
+                                )
+                            }),
+                    )
+                })
                 .aria_description(tracking)
-                .w(px(200.))
+                .w(px(230.))
                 .flex_shrink(1.),
             )
             .child(

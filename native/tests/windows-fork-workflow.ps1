@@ -87,7 +87,8 @@ function Test-PublicationReconnect {
     $null = Control 'Confirm local Git action'
     Invoke-Control 'Confirm' 'confirm-local-action'
     $null = Wait-For 'the controlled rejection of the first push' { Test-Path -LiteralPath (Join-Path $root 'initial-push-rejected') }
-    Invoke-Control 'Pull requests' 'pull-requests'
+    Invoke-Control '' 'current-branch'
+    Select-Control 'Pull requests'
     Invoke-Control 'Publish repository…' 'github-publish-repository'
     Invoke-Control 'Connect existing…' 'github-connect-existing'
     $null = Control 'fixture/watched · Private'
@@ -108,7 +109,8 @@ try {
     Invoke-Control 'unrelated' 'current-repository'
     Select-Control 'watched'
     $null = Control 'watched'
-    Invoke-Control 'Pull requests' 'pull-requests'
+    Invoke-Control '' 'current-branch'
+    Select-Control 'Pull requests'
     if ($PublicationOnly) {
         Test-PublicationReconnect
         return

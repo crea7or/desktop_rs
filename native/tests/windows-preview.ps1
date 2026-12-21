@@ -163,7 +163,10 @@ try {
     $null = Control 'integration'
     $prefix = [Windows.Automation.AutomationElement]::NameProperty
     $visibleRows = @($window.FindAll($descendants, [Windows.Automation.Condition]::TrueCondition) |
-        Where-Object { $_.GetCurrentPropertyValue($prefix) -like 'fixture-*.txt' })
+        Where-Object {
+            # Rows can be recycled while the list is read; skip elements that vanish.
+            try { $_.GetCurrentPropertyValue($prefix) -like 'fixture-*.txt' } catch { $false }
+        })
     if ($visibleRows.Count -lt 2 -or $visibleRows.Count -ge 1000) {
         throw "Expected a virtualized subset of 1,000 rows, observed $($visibleRows.Count)."
     }

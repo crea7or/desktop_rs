@@ -124,7 +124,8 @@ function Test-CheckReconnect {
     Wait-ForMarker 'check-read-paused' 32
     Invoke-Control 'unrelated' 'current-repository'
     Select-Control 'watched'
-    Invoke-Control 'Pull requests' 'pull-requests'
+    Invoke-Control '' 'current-branch'
+    Select-Control 'Pull requests'
     Invoke-Control 'Public access' 'github-account-public'
     Wait-ForMarker 'assignment-cancelled-read' 25
     Remove-Item -LiteralPath (Join-Path $root 'pause-check-read')

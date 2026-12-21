@@ -2543,75 +2543,183 @@ impl Shell {
             .when(selected_count == 0, |panel| {
                 panel.child(text!("Select a commit or Shift-select a range."))
             })
-            .when(selected_count > 0, |panel| {
+            .when(selected_count > 1, |panel| {
                 let ids = selected
                     .iter()
                     .filter_map(|row| self.history.commit_at(page, *row))
                     .map(|commit| commit.id.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                let title = details.map_or_else(
-                    || format!("{selected_count} commits selected"),
-                    |commit| commit.summary.clone(),
-                );
                 panel.child(
-                    div().flex().items_start().gap_2()
-                        .child(div().flex_1().min_w_0().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(text!(title)))
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .child(
-                            button(
-                                "copy-selected-shas",
-                                if selected_count == 1 { "Copy SHA" } else { "Copy SHAs" },
-                                active,
-                                colors,
-                                move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(ids.clone()));
-                                },
-                            ).flex_none().text_size(px(crate::controls::metrics::FONT_SIZE_SM)),
-                        ),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(text!(format!("Showing changes from {selected_count} commits"))),
+                        )
+                        .child(crate::controls::icon_button(
+                            "copy-selected-shas",
+                            "Copy SHAs",
+                            crate::controls::Octicon::COPY,
+                            active,
+                            false,
+                            colors,
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(ids.clone()));
+                            },
+                        )),
                 )
             })
             .when_some(details, |panel, commit| {
+                let expanded = self.history.show_metadata;
+                let summary = if commit.summary.trim().is_empty() {
+                    "Empty commit message".to_owned()
+                } else {
+                    commit.summary.clone()
+                };
+                let sha = commit.id.as_str().to_owned();
+                let avatar = author_avatar(
+                    &commit.author,
+                    &commit.author_email,
+                    16.,
+                    self.history
+                        .author_avatar
+                        .as_ref()
+                        .filter(|(id, _)| id == &commit.id)
+                        .map(|(_, image)| image.clone())
+                        .or_else(|| {
+                            noreply_user(&commit.author_email)
+                                .and_then(|user| self.history.avatars.get(&user).cloned().flatten())
+                        }),
+                );
+                let meta = |id: &'static str| {
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .min_w_0()
+                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .text_color(colors.muted)
+                };
                 panel
-                    .when(!commit.body.trim().is_empty(), |panel| {
-                        panel.child(div().text_size(px(crate::controls::metrics::FONT_SIZE_SM)).child(text!(commit.body.clone())))
-                    })
+                    // Desktop's ecs-title: the summary and the expand toggle.
                     .child(
-                        div().flex().items_center().gap_2()
-                            .child(self.history.author_avatar.as_ref().filter(|(id, _)| id == &commit.id).map_or_else(
-                                || div().rounded_full().size_6().bg(colors.surface).flex().items_center().justify_center().child(text!(commit.author.chars().next().unwrap_or('?').to_ascii_uppercase().to_string())).into_any_element(),
-                                |(_, avatar)| gpui::img(avatar.clone()).size_6().rounded_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
-                            ))
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_2()
                             .child(
-                                div().flex_1().min_w_0().truncate().text_size(px(crate::controls::metrics::FONT_SIZE_SM)).text_color(colors.muted)
-                                    .child(text!(format!(
-                                        "{} committed {} · {}",
-                                        commit.author,
-                                        crate::time::display(
-                                            &commit.authored_at,
-                                            matches!(self.settings.value(Key::AbsoluteDates), Value::Toggle(true)),
-                                        ),
-                                        commit.id.short()
-                                    ))),
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .when(!expanded, |title| title.truncate())
+                                    .when(commit.summary.trim().is_empty(), |title| {
+                                        title.text_color(colors.muted)
+                                    })
+                                    .child(text!(summary)),
                             )
-                            .child(button(
+                            .child(crate::controls::icon_button(
                                 "toggle-commit-metadata",
-                                if self.history.show_metadata { "Hide details" } else { "Commit details…" },
+                                if expanded { "Collapse" } else { "Expand" },
+                                if expanded {
+                                    crate::controls::Octicon::FOLD
+                                } else {
+                                    crate::controls::Octicon::UNFOLD
+                                },
                                 active,
+                                false,
                                 colors,
                                 cx.listener(|this, _, _, cx| {
                                     this.history.show_metadata = !this.history.show_metadata;
                                     cx.notify();
                                 }),
-                            ).flex_none().text_size(px(crate::controls::metrics::FONT_SIZE_SM))),
+                            )
+                            .aria_expanded(expanded)
+                            .aria_label(if expanded {
+                                "Collapse commit details"
+                            } else {
+                                "Expand commit details"
+                            })),
                     )
-                    .when(self.history.show_metadata, |panel| {
+                    .when(!commit.body.trim().is_empty(), |panel| {
+                        panel.child(
+                            div()
+                                .id("commit-description")
+                                .when(!expanded, |body| body.max_h(px(60.)).overflow_hidden())
+                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                .child(text!(commit.body.trim().to_owned())),
+                        )
+                    })
+                    // Desktop's ecs-meta: authors, commit ref and tags.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(px(12.))
+                            .gap_y(px(4.))
+                            .child(meta("commit-authors").child(avatar).child(div().truncate().child(
+                                text!(if expanded {
+                                    format!("{} <{}>", commit.author, commit.author_email)
+                                } else {
+                                    commit.author.clone()
+                                }),
+                            )))
+                            .child(
+                                meta("commit-ref")
+                                    .child(crate::controls::octicon(crate::controls::Octicon::GIT_COMMIT, colors.muted))
+                                    .child(text!(if expanded { sha.clone() } else { commit.id.short().to_string() }))
+                                    .child({
+                                        let sha = sha.clone();
+                                        crate::controls::icon_button(
+                                            "copy-commit-sha",
+                                            "Copy the full SHA",
+                                            crate::controls::Octicon::COPY,
+                                            active,
+                                            false,
+                                            colors,
+                                            move |_, _, cx| {
+                                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(sha.clone()));
+                                            },
+                                        )
+                                        .size(px(20.))
+                                    }),
+                            )
+                            .when_some(tags.get(&commit.id), |row, tags| {
+                                row.child(
+                                    meta("commit-tags")
+                                        .child(crate::controls::octicon(crate::controls::Octicon::TAG, colors.muted))
+                                        .child(text!(tags.join(", "))),
+                                )
+                            }),
+                    )
+                    .when(expanded, |panel| {
                         let start = commit.id.clone();
                         let detach = commit.id.clone();
+                        let when = crate::time::display(
+                            &commit.authored_at,
+                            matches!(self.settings.value(Key::AbsoluteDates), Value::Toggle(true)),
+                        );
                         panel.child(
-                            div().flex().flex_col().gap_1().text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                                .child(text!(format!("Author {} <{}>", commit.author, commit.author_email)))
-                                .child(text!(format!("Committer {} <{}> · {}", commit.committer, commit.committer_email, commit.committed_at)))
-                                .child(div().truncate().child(text!(commit.id.as_str().to_owned())))
+                            div().flex().flex_col().gap_1()
+                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                .text_color(colors.muted)
+                                .child(text!(format!("Authored {when}")))
+                                .when(commit.committer_email != commit.author_email, |group| {
+                                    group.child(text!(format!(
+                                        "Committed by {} <{}>",
+                                        commit.committer, commit.committer_email
+                                    )))
+                                })
                                 .when(!commit.parents.is_empty(), |group| {
                                     group.child(text!(format!(
                                         "Parents {}",
@@ -2619,7 +2727,7 @@ impl Shell {
                                     )))
                                 })
                                 .child(
-                                    div().flex().flex_wrap().gap_1()
+                                    div().flex().flex_wrap().gap_1().pt_1()
                                         .child(button(
                                             "create-at-commit", "Create branch or tag here…", active, colors,
                                             cx.listener(move |this, _, window, cx| this.open_tools_at_commit(&start, window, cx)),
@@ -2630,18 +2738,7 @@ impl Shell {
                                                 let detail = format!("Detach HEAD at {}. Create a branch to keep subsequent commits reachable.", detach.short());
                                                 this.confirm_local(desktop_core::LocalAction::Detach(detach.clone()), detail, window, cx);
                                             }),
-                                        ))
-                                        .when_some(tags.get(&commit.id), |actions, tags| {
-                                            actions.children(tags.iter().enumerate().map(|(index, tag)| {
-                                                let name = tag.clone();
-                                                button(
-                                                    ("copy-tag", index), format!("Copy tag {tag}"), active, colors,
-                                                    move |_, _, cx| {
-                                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(name.clone()));
-                                                    },
-                                                )
-                                            }))
-                                        }),
+                                        )),
                                 ),
                         )
                     })

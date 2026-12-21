@@ -33,6 +33,7 @@ mod operations;
 mod push_recovery;
 mod refresh;
 mod remotes;
+mod repository_actions;
 mod review;
 mod spelling;
 mod suggestions;
@@ -58,6 +59,16 @@ actions!(
         Quit,
         GrowSidebar,
         ShrinkSidebar,
+        ShowBranches,
+        NewRepository,
+        CloneRepository,
+        Push,
+        Pull,
+        Fetch,
+        ShowInFileManager,
+        OpenInEditor,
+        OpenInTerminal,
+        ViewOnGitHub,
     ]
 );
 
@@ -298,19 +309,23 @@ pub struct Shell {
     _subscriptions: Vec<Subscription>,
 }
 
+/// A shortcut on the platform's primary modifier: Ctrl on Windows and Linux, Cmd on macOS.
+macro_rules! primary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 pub fn bindings(cx: &mut App) {
     let [repositories, preferences, changes, history, submit, quit] = if cfg!(target_os = "macos") {
-        [
-            "cmd-shift-p",
-            "cmd-,",
-            "cmd-1",
-            "cmd-2",
-            "cmd-enter",
-            "cmd-q",
-        ]
+        ["cmd-t", "cmd-,", "cmd-1", "cmd-2", "cmd-enter", "cmd-q"]
     } else {
         [
-            "ctrl-shift-p",
+            "ctrl-t",
             "ctrl-,",
             "ctrl-1",
             "ctrl-2",
@@ -345,6 +360,21 @@ pub fn bindings(cx: &mut App) {
         ),
         KeyBinding::new(submit, SubmitDraft, Some("DesktopNative")),
         KeyBinding::new(quit, Quit, Some("DesktopNative")),
+        // Desktop's menu accelerators (app/src/main-process/menu/build-default-menu.ts).
+        KeyBinding::new(primary!("b"), ShowBranches, Some("DesktopNative")),
+        KeyBinding::new(primary!("n"), NewRepository, Some("DesktopNative")),
+        KeyBinding::new(primary!("shift-o"), CloneRepository, Some("DesktopNative")),
+        KeyBinding::new(primary!("p"), Push, Some("DesktopNative")),
+        KeyBinding::new(primary!("shift-p"), Pull, Some("DesktopNative")),
+        KeyBinding::new(primary!("shift-t"), Fetch, Some("DesktopNative")),
+        KeyBinding::new(
+            primary!("shift-f"),
+            ShowInFileManager,
+            Some("DesktopNative"),
+        ),
+        KeyBinding::new(primary!("shift-a"), OpenInEditor, Some("DesktopNative")),
+        KeyBinding::new("ctrl-`", OpenInTerminal, Some("DesktopNative")),
+        KeyBinding::new(primary!("shift-g"), ViewOnGitHub, Some("DesktopNative")),
         KeyBinding::new("right", GrowSidebar, Some("DesktopSidebarSplitter")),
         KeyBinding::new("left", ShrinkSidebar, Some("DesktopSidebarSplitter")),
     ]);
@@ -401,7 +431,18 @@ impl Shell {
         let draft = CommitDraft::new(window, cx);
         let wake_window = window.window_handle();
         let wake_shell = cx.weak_entity();
+        let onboarding_identity = [
+            cx.new(|cx| InputState::new(window, cx).placeholder("Name")),
+            cx.new(|cx| InputState::new(window, cx).placeholder("Email")),
+        ];
         let subscriptions = vec![
+            // The identity step previews the commit as the fields change.
+            cx.subscribe(&onboarding_identity[0], |_, _, _: &InputEvent, cx| {
+                cx.notify()
+            }),
+            cx.subscribe(&onboarding_identity[1], |_, _, _: &InputEvent, cx| {
+                cx.notify()
+            }),
             cx.on_system_wake(move |cx| {
                 let _ = wake_window.update(cx, |_, window, cx| {
                     let _ = wake_shell.update(cx, |shell, cx| {
@@ -499,10 +540,7 @@ impl Shell {
             menu_section: app_menu::MenuSection::File,
             menu_focus: app_menu::MenuFocus::new(cx),
             search,
-            onboarding_identity: [
-                cx.new(|cx| InputState::new(window, cx).placeholder("Name")),
-                cx.new(|cx| InputState::new(window, cx).placeholder("Email")),
-            ],
+            onboarding_identity,
             draft,
             inactive_drafts: HashMap::new(),
             local_task: None,
@@ -1326,79 +1364,7 @@ impl Shell {
                 .child(self.command_button("retry-failed", "Retry", Command::Refresh, colors, cx))
                 .into_any_element(),
             SessionState::Closing => div().child("Closing…").into_any_element(),
-            SessionState::Empty => {
-                div()
-                    .p_5()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(text!("No repository selected"))
-                    .when_some(self.services.repositories.as_ref(), |panel, access| {
-                        panel.child(
-                            div()
-                                .text_color(colors.muted)
-                                .child(access.tool_label.clone()),
-                        )
-                    })
-                    .child(self.command_button(
-                        "choose-demo",
-                        if self.services.repositories.is_some() {
-                            "Recent repositories"
-                        } else {
-                            "Choose a simulated repository"
-                        },
-                        Command::Repositories,
-                        colors,
-                        cx,
-                    ))
-                    .child(self.command_button(
-                        "choose-folder",
-                        "Open folder…",
-                        Command::Browse,
-                        colors,
-                        cx,
-                    ))
-                    .when(self.services.repositories.is_some(), |panel| {
-                        panel.child(button(
-                            "create-local-empty",
-                            "Create repository…",
-                            self.overlay.is_none(),
-                            colors,
-                            cx.listener(|this, _, window, cx| this.open_create_local(window, cx)),
-                        ))
-                    })
-                    .when(self.services.github.is_some(), |panel| {
-                        panel.child(button(
-                            "github-tutorial-empty",
-                            "GitHub tutorial…",
-                            self.overlay.is_none(),
-                            colors,
-                            cx.listener(|shell, _, window, cx| shell.open_tutorial(window, cx)),
-                        ))
-                    })
-                    .when(self.services.repositories.is_none(), |panel| {
-                        panel.child(button(
-                            "tutorial",
-                            "Resume local tutorial",
-                            self.overlay.is_none(),
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                this.settings.tutorial_step =
-                                    this.settings.tutorial_step.saturating_add(1).min(2);
-                                this.notice = Some(
-                            match this.settings.tutorial_step {
-                                1 => "Choose a simulated repository to see Changes and History.",
-                                _ => "Open Changes and try a simulated submission.",
-                            }
-                            .into(),
-                        );
-                                this.queue_save(window, cx);
-                                cx.notify();
-                            }),
-                        ))
-                    })
-                    .into_any_element()
-            }
+            SessionState::Empty => self.no_repositories_view(colors, cx),
             SessionState::Active(_, snapshot) => {
                 if let Some(inspection) = &snapshot.inspection {
                     return self.inspect_view(inspection, colors, window, cx);
@@ -1524,35 +1490,139 @@ impl Shell {
             Onboarding::Identity => "Simulated Git identity",
             Onboarding::Ready => return div().into_any_element(),
         };
-        div().id("onboarding").p_8().flex().flex_col().gap_4()
-            .child(div().id("step-heading").role(Role::Heading).aria_level(1).text_xl().child(text!(heading)))
-            .child(match step {
-                Onboarding::Welcome => div().child("Try repository navigation and the commit form with simulated data.")
-                    .child(button("welcome-next", "Continue locally", usable, colors,
-                        cx.listener(|this, _, window, cx| this.change_step(Onboarding::Terms, window, cx)))),
-                Onboarding::Terms => div().child("The local preview uses no account or remote services.")
-                    .child(button("terms-next", "Continue", usable, colors,
-                        cx.listener(|this, _, window, cx| this.change_step(Onboarding::Privacy, window, cx)))),
-                Onboarding::Privacy => div().flex().flex_col().gap_2()
-                    .child("Choose a preference for future usage reporting. The preview sends no usage data.")
-                    .children([false, true].into_iter().map(|opt_in| button(
-                        ("privacy", usize::from(opt_in)), if opt_in { "Allow reporting" } else { "Keep reporting off" }, usable, colors,
-                        cx.listener(move |this, _, window, cx| {
-                            this.settings.telemetry_opt_in = Some(opt_in);
-                            this.change_step(Onboarding::Identity, window, cx);
-                        })))),
-                Onboarding::Identity => div().flex().flex_col().gap_2()
-                    .child("Enter an example identity or finish without one. This preview leaves Git configuration untouched.")
-                    .child(Input::new(&self.onboarding_identity[0]).aria_label("Example name").disabled(!usable))
-                    .child(Input::new(&self.onboarding_identity[1]).aria_label("Example email").disabled(!usable))
-                    .child(button("identity-next", "Finish local setup", usable, colors,
-                        cx.listener(|this, _, window, cx| {
+        let text = |message: &'static str| div().text_color(colors.muted).child(text!(message));
+        let primary = |id: &'static str, label: &'static str, click: views::ShellAction| {
+            crate::controls::primary_button(
+                id,
+                label,
+                usable,
+                colors,
+                cx.listener(move |this, _, window, cx| click(this, window, cx)),
+            )
+            .justify_center()
+            .min_w(px(160.))
+        };
+        let content = match step {
+            Onboarding::Welcome => div().flex().flex_col().gap(px(20.))
+                .child(text("Try repository navigation, Changes, History and the commit form with local repositories or simulated data. Nothing here needs an account."))
+                .child(div().flex().gap_2().child(primary("welcome-next", "Continue locally",
+                    Box::new(|this, window, cx| this.change_step(Onboarding::Terms, window, cx))))),
+            Onboarding::Terms => div().flex().flex_col().gap(px(20.))
+                .child(text("The local preview uses no account or remote services. Signing in to GitHub stays optional and can be done later from Preferences."))
+                .child(div().flex().gap_2().child(primary("terms-next", "Continue",
+                    Box::new(|this, window, cx| this.change_step(Onboarding::Privacy, window, cx))))),
+            Onboarding::Privacy => div().flex().flex_col().gap(px(20.))
+                .child(text("Choose a preference for future usage reporting. The preview sends no usage data."))
+                .child(div().flex().gap_2().children([false, true].into_iter().map(|opt_in| {
+                    let click = cx.listener(move |this, _, window, cx| {
+                        this.settings.telemetry_opt_in = Some(opt_in);
+                        this.change_step(Onboarding::Identity, window, cx);
+                    });
+                    let label = if opt_in { "Allow reporting" } else { "Keep reporting off" };
+                    if opt_in {
+                        button(("privacy", usize::from(opt_in)), label, usable, colors, click).justify_center().min_w(px(160.))
+                    } else {
+                        crate::controls::primary_button(("privacy", usize::from(opt_in)), label, usable, colors, click).justify_center().min_w(px(160.))
+                    }
+                }))),
+            Onboarding::Identity => {
+                let name = self.onboarding_identity[0].read(cx).value().trim().to_owned();
+                let email = self.onboarding_identity[1].read(cx).value().trim().to_owned();
+                let shown = if name.is_empty() { "Your name".to_owned() } else { name.clone() };
+                div().flex().flex_col().gap(px(12.))
+                    .child(text("Enter an example identity or finish without one. This preview leaves Git configuration untouched."))
+                    .child(crate::controls::field("Name", colors).child(Input::new(&self.onboarding_identity[0]).aria_label("Example name").disabled(!usable)))
+                    .child(crate::controls::field("Email", colors).child(Input::new(&self.onboarding_identity[1]).aria_label("Example email").disabled(!usable)))
+                    // Desktop's configure-git preview: how a commit by this identity will look.
+                    .child(
+                        div().id("identity-preview").flex().flex_col().gap(px(6.)).pt_2()
+                            .child(div().text_size(px(crate::controls::metrics::FONT_SIZE_SM)).text_color(colors.muted)
+                                .child(text!("This is how your commits will look in History")))
+                            .child(
+                                div().flex().items_center().gap(px(8.)).p(px(10.)).rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+                                    .border_1().border_color(colors.border).bg(colors.background)
+                                    .child(inspection::author_avatar(&shown, &email, 20., None))
+                                    .child(div().flex().flex_col().min_w_0()
+                                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(text!("Fix all the things")))
+                                        .child(div().truncate().text_size(px(crate::controls::metrics::FONT_SIZE_SM)).text_color(colors.muted)
+                                            .child(text!(format!("{shown} • just now"))))),
+                            ),
+                    )
+                    .child(div().flex().gap_2().pt_2().child(primary("identity-next", "Finish local setup",
+                        Box::new(|this, window, cx| {
                             for field in &this.onboarding_identity {
                                 field.update(cx, |field, cx| field.set_value("", window, cx));
                             }
                             this.change_step(Onboarding::Ready, window, cx);
-                        }))),
-                Onboarding::Ready => div(),
-            }).into_any_element()
+                        }))))
+            }
+            Onboarding::Ready => div(),
+        };
+        // Desktop's welcome layout: content and two small illustrations on the left, the
+        // large illustration on a dark panel to the right.
+        div()
+            .id("onboarding")
+            .size_full()
+            .flex()
+            .child(
+                div()
+                    .relative()
+                    .w(gpui::relative(0.6))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .p(px(40.))
+                    .child(
+                        gpui::img(crate::illustrations::welcome_left_top())
+                            .absolute()
+                            .right(px(80.))
+                            .top(px(40.))
+                            .w(gpui::relative(0.2))
+                            .h(gpui::relative(0.25))
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                    .child(
+                        gpui::img(crate::illustrations::welcome_left_bottom())
+                            .absolute()
+                            .right(px(10.))
+                            .bottom(px(10.))
+                            .w(gpui::relative(0.4))
+                            .h(gpui::relative(0.4))
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(500.))
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(20.))
+                            .child(
+                                div()
+                                    .id("step-heading")
+                                    .role(Role::Heading)
+                                    .aria_level(1)
+                                    .text_size(px(28.))
+                                    .font_weight(gpui::FontWeight::LIGHT)
+                                    .child(text!(heading)),
+                            )
+                            .child(content),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .overflow_hidden()
+                    .pt(px(40.))
+                    .pl(px(40.))
+                    .bg(gpui::rgb(0x28373b))
+                    .child(
+                        gpui::img(crate::illustrations::welcome_right())
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover),
+                    ),
+            )
+            .into_any_element()
     }
 }

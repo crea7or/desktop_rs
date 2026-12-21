@@ -1310,14 +1310,7 @@ impl Shell {
             Tab::Changes => {
                 let (files, actions) = self.change_view(inspection, active, colors, cx);
                 let review = if inspection.status.changes.is_empty() {
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(colors.muted)
-                        .child("No local changes")
-                        .into_any_element()
+                    self.no_changes_view(inspection, active, colors, cx)
                 } else {
                     self.review_view(active, colors, cx, actions)
                 };

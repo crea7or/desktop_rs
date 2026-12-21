@@ -1,4 +1,5 @@
 mod controls;
+mod illustrations;
 mod shell;
 mod time;
 

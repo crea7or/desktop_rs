@@ -567,98 +567,142 @@ impl Shell {
             && self.folder_prompt.is_none()
             && !self.registration_edit
             && !self.quitting;
+        let real = self.services.repositories.is_some();
+        let name = self
+            .missing_registration()
+            .map(super::inspection::registration_label)
+            .unwrap_or_else(|| "this repository".into());
+        // Desktop's missing-repository view: a centred title, where it was last seen with a
+        // "Check again" link, and a row of buttons.
         div()
-            .p_5()
+            .id("missing-repository-view")
+            .size_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(text!(if self.services.repositories.is_some() {
-                "The saved repository folder is unavailable."
-            } else {
-                "This simulated repository is missing."
-            }))
-            .when_some(self.missing_registration(), |panel, registration| {
-                panel.child(text!(registration.path.to_string_lossy().into_owned()))
-            })
+            .items_center()
+            .justify_center()
+            .gap(px(20.))
+            .p(px(40.))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(self.command_button(
-                        "retry-missing",
-                        "Retry",
-                        Command::Refresh,
-                        colors,
-                        cx,
-                    ))
-                    .when(self.missing_registration().is_some(), |row| {
-                        row.child(button(
-                            "locate-missing",
-                            "Locate repository…",
-                            enabled,
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                if let Some(registration) = this.missing_registration().cloned()
-                                    && this.command_enabled(Command::Browse)
-                                    && this.overlay.is_none()
-                                {
-                                    this.open_folder(
-                                        RepositoryFolder::Picker(Some(registration)),
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            }),
-                        ))
-                        .child(button(
-                            "reclone-missing",
-                            "Clone again…",
-                            enabled,
-                            colors,
-                            cx.listener(|this, _, window, cx| this.open_reclone(window, cx)),
-                        ))
-                        .when(
-                            self.missing_registration()
-                                .is_some_and(Registration::can_open_main),
-                            |row| {
-                                row.child(button(
-                                    "open-main-worktree",
-                                    "Open main worktree",
-                                    enabled,
-                                    colors,
-                                    cx.listener(|this, _, window, cx| {
-                                        if let Some(registration) =
-                                            this.missing_registration().cloned()
-                                            && this.command_enabled(Command::Browse)
-                                            && this.overlay.is_none()
-                                        {
-                                            this.open_folder(
-                                                RepositoryFolder::Main(registration),
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                    }),
-                                ))
-                            },
-                        )
-                        .child(button(
-                            "forget-missing",
-                            "Forget…",
-                            enabled,
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                if this.missing_registration().is_some()
-                                    && this.command_enabled(Command::Browse)
-                                    && this.overlay.is_none()
-                                {
-                                    this.open(Overlay::ForgetMissing, window, cx);
-                                }
-                            }),
-                        ))
-                    }),
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .max_w(px(560.))
+                    .child(
+                        div()
+                            .id("missing-title")
+                            .role(Role::Heading)
+                            .text_size(px(20.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(text!(if real {
+                                format!("Can't find \"{name}\"")
+                            } else {
+                                "This simulated repository is missing.".into()
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap_1()
+                            .text_color(colors.muted)
+                            .when_some(self.missing_registration(), |details, registration| {
+                                details.child(text!("It was last seen at")).child(
+                                    div()
+                                        .font_family(if cfg!(windows) {
+                                            "Consolas"
+                                        } else {
+                                            "Menlo"
+                                        })
+                                        .text_color(colors.text)
+                                        .child(text!(format!(
+                                            "{}.",
+                                            registration.path.to_string_lossy()
+                                        ))),
+                                )
+                            })
+                            .child(crate::controls::link_button(
+                                "retry-missing",
+                                "Check again.",
+                                self.command_enabled(Command::Refresh),
+                                colors,
+                                cx.listener(|this, _, window, cx| {
+                                    this.run(Command::Refresh, window, cx)
+                                }),
+                            )),
+                    ),
             )
+            .child(div().flex().flex_wrap().justify_center().gap_2().when(
+                self.missing_registration().is_some(),
+                |row| {
+                    row.child(crate::controls::primary_button(
+                        "locate-missing",
+                        "Locate…",
+                        enabled,
+                        colors,
+                        cx.listener(|this, _, window, cx| {
+                            if let Some(registration) = this.missing_registration().cloned()
+                                && this.command_enabled(Command::Browse)
+                                && this.overlay.is_none()
+                            {
+                                this.open_folder(
+                                    RepositoryFolder::Picker(Some(registration)),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }),
+                    ))
+                    .child(button(
+                        "reclone-missing",
+                        "Clone again",
+                        enabled,
+                        colors,
+                        cx.listener(|this, _, window, cx| this.open_reclone(window, cx)),
+                    ))
+                    .when(
+                        self.missing_registration()
+                            .is_some_and(Registration::can_open_main),
+                        |row| {
+                            row.child(button(
+                                "open-main-worktree",
+                                "Open main worktree",
+                                enabled,
+                                colors,
+                                cx.listener(|this, _, window, cx| {
+                                    if let Some(registration) = this.missing_registration().cloned()
+                                        && this.command_enabled(Command::Browse)
+                                        && this.overlay.is_none()
+                                    {
+                                        this.open_folder(
+                                            RepositoryFolder::Main(registration),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            ))
+                        },
+                    )
+                    .child(button(
+                        "forget-missing",
+                        "Remove",
+                        enabled,
+                        colors,
+                        cx.listener(|this, _, window, cx| {
+                            if this.missing_registration().is_some()
+                                && this.command_enabled(Command::Browse)
+                                && this.overlay.is_none()
+                            {
+                                this.open(Overlay::ForgetMissing, window, cx);
+                            }
+                        }),
+                    ))
+                },
+            ))
             .into_any_element()
     }
 
@@ -1975,6 +2019,36 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|this, _: &Quit, window, cx| this.run(Command::Quit, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &ShowBranches, window, cx| {
+                this.run(Command::Branches, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NewRepository, window, cx| {
+                this.shortcut_new_repository(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CloneRepository, window, cx| {
+                this.shortcut_clone_repository(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Push, window, cx| {
+                this.shortcut_sync(desktop_core::SyncKind::Push, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Pull, window, cx| {
+                this.shortcut_sync(desktop_core::SyncKind::Pull, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Fetch, window, cx| {
+                this.shortcut_sync(desktop_core::SyncKind::Fetch, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowInFileManager, window, cx| {
+                this.show_in_file_manager(window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &OpenInEditor, window, cx| this.open_in_editor(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &OpenInTerminal, window, cx| {
+                    this.open_in_terminal(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ViewOnGitHub, _, cx| this.view_on_github(cx)))
             .on_mouse_move(
                 cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
                     if this.dragging {
@@ -2010,6 +2084,8 @@ impl Render for Shell {
                     .id("toolbar")
                     .role(Role::Toolbar)
                     .aria_label("Repository toolbar")
+                    // Desktop's welcome flow fills the window without the toolbar.
+                    .when(self.settings.onboarding != Onboarding::Ready, |bar| bar.hidden())
                     .flex()
                     .items_center()
                     .flex_none()
@@ -2264,7 +2340,9 @@ impl Render for Shell {
                     .flex()
                     .when(
                         self.settings.onboarding == Onboarding::Ready
-                            && self.inspection().is_none(),
+                            && self.inspection().is_none()
+                            // Desktop's get-started view fills the window.
+                            && !matches!(self.session.state(), SessionState::Empty),
                         |el| {
                             el.child(
                                 div()
@@ -2344,4 +2422,4 @@ struct DialogAction {
 }
 
 /// A deferred action on the shell, such as a branch context-menu item.
-type ShellAction = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
+pub(super) type ShellAction = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;

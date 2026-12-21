@@ -51,6 +51,12 @@ pub(super) struct PullRequests {
 }
 
 impl PullRequests {
+    pub(super) fn has_selected_remote(&self) -> bool {
+        self.remotes.get(self.selected).is_some()
+    }
+}
+
+impl PullRequests {
     fn clear_avatars(&mut self) {
         self.avatar_reads.cancel();
         self.avatar_reads = CancelToken::default();
@@ -872,7 +878,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn open_github_page(&self, page: GitHubPage<'_>, cx: &Context<Self>) {
+    pub(super) fn open_github_page(&self, page: GitHubPage<'_>, cx: &Context<Self>) {
         if let Some(service) = &self.services.github
             && let Some(state) = &self.github
             && let Some((remote, _)) = state.remotes.get(state.selected)

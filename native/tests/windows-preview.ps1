@@ -198,7 +198,7 @@ try {
     $owner.WaitForExit()
     $restart = Start-Preview 'restart' -Visible
     $window = Window-Of $restart
-    $null = Control 'No repository selected'
+    $null = Control "Let's get started!"
     Invoke-Control 'Menu' 'application-menu'
     Invoke-Control 'Preferences…'
     Assert-Chosen 'Theme: Dark'

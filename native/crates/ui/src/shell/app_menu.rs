@@ -155,6 +155,7 @@ impl Shell {
                             |this, window, cx| this.open_create_local(window, cx),
                             cx,
                         )
+                        .child(accelerator(keys("Ctrl+N", "⌘N")))
                         .into_any_element(),
                     );
                 }
@@ -179,6 +180,7 @@ impl Shell {
                             |this, window, cx| this.open_clone_local(window, cx),
                             cx,
                         )
+                        .child(accelerator(keys("Ctrl+Shift+O", "⇧⌘O")))
                         .into_any_element(),
                     );
                 }
@@ -229,9 +231,14 @@ impl Shell {
                         "menu-repos",
                         "Repository list",
                         Command::Repositories,
-                        Some(keys("Ctrl+Shift+P", "⇧⌘P")),
+                        Some(keys("Ctrl+T", "⌘T")),
                     ),
-                    ("menu-branches", "Branches list", Command::Branches, None),
+                    (
+                        "menu-branches",
+                        "Branches list",
+                        Command::Branches,
+                        Some(keys("Ctrl+B", "⌘B")),
+                    ),
                 ] {
                     items.push(
                         self.command_item(id, label, command, shortcut, colors, cx)
@@ -269,6 +276,7 @@ impl Shell {
                             },
                             cx,
                         )
+                        .child(accelerator(keys("Ctrl+Shift+F", "⇧⌘F")))
                         .into_any_element(),
                     );
                     if cfg!(windows)
@@ -294,6 +302,7 @@ impl Shell {
                                 },
                                 cx,
                             )
+                            .child(accelerator(keys("Ctrl+`", "⌃`")))
                             .into_any_element(),
                         );
                     }
@@ -318,6 +327,7 @@ impl Shell {
                                 },
                                 cx,
                             )
+                            .child(accelerator(keys("Ctrl+Shift+A", "⇧⌘A")))
                             .into_any_element(),
                         );
                     }

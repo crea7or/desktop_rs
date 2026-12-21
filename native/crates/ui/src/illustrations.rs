@@ -1,0 +1,25 @@
+//! Desktop's colour illustrations, embedded and rendered as SVG images.
+
+use gpui::{Image, ImageFormat};
+use std::sync::{Arc, OnceLock};
+
+macro_rules! illustration {
+    ($name:ident, $file:literal) => {
+        pub(crate) fn $name() -> Arc<Image> {
+            static IMAGE: OnceLock<Arc<Image>> = OnceLock::new();
+            IMAGE
+                .get_or_init(|| {
+                    Arc::new(Image::from_bytes(
+                        ImageFormat::Svg,
+                        include_bytes!(concat!("../assets/illustrations/", $file)).to_vec(),
+                    ))
+                })
+                .clone()
+        }
+    };
+}
+
+illustration!(paper_stack, "paper-stack.svg");
+illustration!(welcome_left_top, "welcome-illustration-left-top.svg");
+illustration!(welcome_left_bottom, "welcome-illustration-left-bottom.svg");
+illustration!(welcome_right, "welcome-illustration-right.svg");

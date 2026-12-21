@@ -1,0 +1,35 @@
+[package]
+name = "desktop-native"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+notification-fixture = ["dep:log"]
+assisted-fixture = []
+
+[dependencies]
+desktop-core.workspace = true
+desktop-git.workspace = true
+desktop-github.workspace = true
+desktop-storage.workspace = true
+desktop-platform.workspace = true
+desktop-ui.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+anyhow.workspace = true
+copilot-sdk = { version = "=2.0.16", default-features = false, features = ["local-runtime"] }
+serde_json.workspace = true
+serde.workspace = true
+url = "2.5"
+tempfile.workspace = true
+tokio = { version = "1", features = ["rt", "time"] }
+log = { version = "0.4", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }

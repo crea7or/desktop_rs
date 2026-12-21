@@ -1,0 +1,66 @@
+name: Native foundation
+
+on:
+  push:
+    paths: ['native/**', '.github/workflows/native-foundation.yml']
+  pull_request:
+    paths: ['native/**', '.github/workflows/native-foundation.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: native
+
+jobs:
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain
+      - run: cargo fmt --all -- --check
+      - name: Verify dependency boundaries
+        shell: pwsh
+        run: ./scripts/check-dependencies.ps1
+      - run: cargo test --locked -p desktop-core -p desktop-storage -p desktop-platform
+
+  gui:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux desktop build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1
+      - run: rustup show active-toolchain
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --locked
+      - name: Verify Windows package resources
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'desktop-native.zip'
+          ./packaging/windows/package-preview.ps1 -Executable target/debug/desktop-native.exe -Destination $zip
+          $install = Join-Path $env:RUNNER_TEMP 'desktop-native-installed'
+          Expand-Archive -LiteralPath $zip -DestinationPath $install
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & (Join-Path $install 'desktop-native.exe') --check-install
+            if ($LASTEXITCODE) { throw 'Installed resources were not found' }
+          } finally {
+            Pop-Location
+          }

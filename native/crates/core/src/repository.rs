@@ -1,0 +1,1153 @@
+use crate::{CancelToken, Registration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub trait RepositoryWatch: Send {}
+
+pub trait RepositoryService: Send + Sync {
+    fn capture_conflict_suggestion(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _operation: &OperationDetails,
+        _path: &GitPath,
+        _snapshot_id: String,
+        _cancel: &CancelToken,
+    ) -> Result<crate::CapturedConflict, String> {
+        Err("Conflict assistance is unavailable.".into())
+    }
+
+    fn capture_assisted_content(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _selection: &[crate::AssistedSelectedPath],
+        _cancel: &CancelToken,
+    ) -> Result<crate::AssistedCapture, String> {
+        Err("Assisted content capture is unavailable.".into())
+    }
+
+    fn capture_assisted_index(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::StagedBasis, String> {
+        Err("Assisted commit capture is unavailable.".into())
+    }
+
+    fn github_prune_candidates(
+        &self,
+        _registration: &Registration,
+        _remote: &crate::GitHubRemote,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<crate::GitHubPruneCandidate>, String> {
+        Err("Branch pruning review is unavailable.".into())
+    }
+    fn collaboration_remotes(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<RemoteInventory, String> {
+        Err("GitHub remote association is unavailable.".into())
+    }
+    fn compare_pull_paths(
+        &self,
+        _registration: &Registration,
+        _range: &ComparisonRange,
+        _cancel: &CancelToken,
+    ) -> Result<(BranchComparison, Vec<Change>), String> {
+        Err("Local pull request preview is unavailable.".into())
+    }
+    fn github_assignment(
+        &self,
+        _registration: &Registration,
+        _origin: &str,
+    ) -> Result<Option<crate::GitHubAccount>, String> {
+        Ok(None)
+    }
+
+    fn assign_github_account(
+        &self,
+        _registration: &Registration,
+        _origin: &str,
+        _account: Option<&crate::GitHubAccount>,
+    ) -> Result<(), String> {
+        Err("Repository account assignment is unavailable.".into())
+    }
+    fn review_history_edit(
+        &self,
+        _registration: &Registration,
+        _edit: &crate::HistoryEdit,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::ReplayReview, String> {
+        Err("History editing is unavailable.".into())
+    }
+
+    fn review_cherry_pick_destination(
+        &self,
+        _registration: &Registration,
+        _destination: &crate::CherryPickDestination,
+        _commits: &[ObjectId],
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::ReplayReview, String> {
+        Err("Cherry-pick destinations are unavailable.".into())
+    }
+
+    fn review_reset(
+        &self,
+        _registration: &Registration,
+        _target: &ObjectId,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::ResetReview, String> {
+        Err("Reset review is unavailable.".into())
+    }
+
+    fn review_squash_merge(
+        &self,
+        _registration: &Registration,
+        _source: &Reference,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::MergeReview, String> {
+        Err("Squash merge is unavailable.".into())
+    }
+
+    fn review_rebase(
+        &self,
+        _registration: &Registration,
+        _source: &Reference,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::ReplayReview, String> {
+        Err("Rebase is unavailable.".into())
+    }
+
+    fn worktrees(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<WorktreeEntry>, String> {
+        Err("Linked worktree inspection is unavailable.".into())
+    }
+
+    fn create_worktree(
+        &self,
+        _registration: &Registration,
+        _request: CreateWorktree,
+        _cancel: &CancelToken,
+    ) -> Result<PathBuf, String> {
+        Err("Linked worktree creation is unavailable.".into())
+    }
+
+    fn edit_worktree(
+        &self,
+        _registration: &Registration,
+        _entry: &WorktreeEntry,
+        _edit: WorktreeEdit,
+        _cancel: &CancelToken,
+    ) -> Result<WorktreeEditResult, String> {
+        Err("Linked worktree editing is unavailable.".into())
+    }
+
+    fn review_replay(
+        &self,
+        _registration: &Registration,
+        _kind: crate::ReplayKind,
+        _commits: &[ObjectId],
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::ReplayReview, String> {
+        Err("History operations are unavailable.".into())
+    }
+    fn review_merge(
+        &self,
+        _registration: &Registration,
+        _source: &Reference,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::MergeReview, String> {
+        Err("Merge is unavailable.".into())
+    }
+
+    fn review_operation_step(
+        &self,
+        _registration: &Registration,
+        _step: &crate::OperationStep,
+        _operation: &OperationDetails,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::OperationStepReview, String> {
+        Err("Merge recovery is unavailable.".into())
+    }
+
+    fn clone_local(
+        &self,
+        _request: CloneRepository,
+        _cancel: &CancelToken,
+    ) -> Result<Registration, String> {
+        Err("Local clone is unavailable.".into())
+    }
+
+    fn reclone_missing(
+        &self,
+        _registration: &Registration,
+        _request: CloneRepository,
+        _cancel: &CancelToken,
+    ) -> Result<Registration, String> {
+        Err("Re-cloning missing repositories is unavailable.".into())
+    }
+
+    fn review_sync(
+        &self,
+        _registration: &Registration,
+        _kind: SyncKind,
+        _remote: Option<&str>,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<SyncReview, String> {
+        Err("Synchronization is unavailable.".into())
+    }
+
+    fn review_remote_edit(
+        &self,
+        _registration: &Registration,
+        _edit: RemoteEdit,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<RemoteEditReview, String> {
+        Err("Remote editing is unavailable.".into())
+    }
+
+    fn review_remote_ref(
+        &self,
+        _registration: &Registration,
+        _edit: RemoteRefEdit,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<RemoteRefReview, String> {
+        Err("Remote branch and tag changes are unavailable.".into())
+    }
+
+    fn remote_inventory(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<RemoteInventory, String> {
+        Err("Remote configuration is unavailable.".into())
+    }
+
+    fn pending_tags(
+        &self,
+        _registration: &Registration,
+        _remote: &str,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<PendingTag>, String> {
+        Err("Remote tag inspection is unavailable.".into())
+    }
+
+    fn review_ssh_host(
+        &self,
+        _registration: &Registration,
+        _remote: &str,
+        _push: bool,
+        _key: &str,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<SshHostReview, String> {
+        Err("SSH host approval is unavailable.".into())
+    }
+
+    fn sync_preferences(&self, _registration: &Registration) -> Result<SyncPreferences, String> {
+        Err("Repository synchronization preferences are unavailable.".into())
+    }
+
+    fn background_fetch(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Option<crate::LocalOutcome> {
+        None
+    }
+
+    fn capture_index(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::StagedBasis, String> {
+        Err("Staged commit review is unavailable.".into())
+    }
+    fn commit_identity(
+        &self,
+        _registration: &Registration,
+    ) -> Result<crate::CommitIdentity, String> {
+        Err("Commit identity settings are unavailable.".into())
+    }
+    fn recovery_review(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<crate::RecoveryReview, String> {
+        Err("Native recovery inspection is unavailable.".into())
+    }
+    fn stash_files(
+        &self,
+        _registration: &Registration,
+        _stash: &ObjectId,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<crate::StashFile>, String> {
+        Err("Stash inspection is unavailable.".into())
+    }
+    fn commit_attribution(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _amend: bool,
+        _cancel: &CancelToken,
+    ) -> Result<crate::CommitAttribution, String> {
+        Err("Commit identity is unavailable.".into())
+    }
+    fn launch_tool(
+        &self,
+        _registration: &Registration,
+        _tool: crate::ToolLaunch,
+        _cancel: &CancelToken,
+    ) -> Result<(), String> {
+        Err("The external tool is unavailable.".into())
+    }
+    fn local_path(
+        &self,
+        _registration: &Registration,
+        _path: Option<&GitPath>,
+        _cancel: &CancelToken,
+    ) -> Result<PathBuf, String> {
+        Err("The local path is unavailable.".into())
+    }
+    fn capture_commit(
+        &self,
+        _registration: &Registration,
+        _status: &Status,
+        _paths: &[Change],
+        _cancel: &CancelToken,
+    ) -> Result<crate::CommitBasis, String> {
+        Err("The commit selection could not be captured.".into())
+    }
+    fn create_local(
+        &self,
+        _request: crate::CreateRepository,
+        _cancel: &CancelToken,
+    ) -> Result<Registration, String> {
+        Err("Repository creation is unavailable.".into())
+    }
+    fn mutate_local(
+        &self,
+        _registration: &Registration,
+        _request: crate::LocalRequest,
+        _cancel: &CancelToken,
+    ) -> crate::LocalOutcome {
+        crate::LocalOutcome::Refused("Local writes are unavailable.".into())
+    }
+    fn open(&self, path: &Path, cancel: &CancelToken) -> Result<Registration, String>;
+    fn locate(
+        &self,
+        registration: &Registration,
+        path: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Registration, String>;
+    fn forget(&self, registration: &Registration) -> Result<(), String>;
+    fn diff(
+        &self,
+        registration: &Registration,
+        query: &DiffQuery,
+        expanded_limit: bool,
+        cancel: &CancelToken,
+    ) -> Result<DiffReview, DiffError>;
+    fn set_alias(
+        &self,
+        registration: &Registration,
+        alias: Option<String>,
+    ) -> Result<Registration, String>;
+    fn open_main(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<Registration, String>;
+    fn changed_paths(
+        &self,
+        registration: &Registration,
+        commits: &[Commit],
+        cancel: &CancelToken,
+    ) -> Result<Vec<Change>, String>;
+    fn watch(
+        &self,
+        worktree: &Worktree,
+        invalidate: Box<dyn Fn() + Send>,
+    ) -> Result<Box<dyn RepositoryWatch>, String>;
+    fn history_page(
+        &self,
+        registration: &Registration,
+        cursor: &HistoryCursor,
+        cancel: &CancelToken,
+    ) -> Result<HistoryPage, HistoryReadError>;
+    fn compare(
+        &self,
+        registration: &Registration,
+        range: &ComparisonRange,
+        cancel: &CancelToken,
+    ) -> Result<BranchComparison, HistoryReadError>;
+    fn comparison_page(
+        &self,
+        registration: &Registration,
+        range: &ComparisonRange,
+        side: ComparisonSide,
+        cursor: &HistoryCursor,
+        cancel: &CancelToken,
+    ) -> Result<HistoryPage, HistoryReadError>;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConflictSide {
+    #[default]
+    Ours,
+    Theirs,
+    Base,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiffQuery {
+    Worktree {
+        head: Option<ObjectId>,
+        change: Change,
+        conflict: ConflictSide,
+    },
+    Staged {
+        head: Option<ObjectId>,
+        change: Change,
+    },
+    Commit {
+        id: ObjectId,
+        first_parent: Option<ObjectId>,
+        path: GitPath,
+    },
+    Revisions {
+        base: Option<ObjectId>,
+        tip: ObjectId,
+        path: GitPath,
+    },
+    MergeBase {
+        base: ObjectId,
+        tip: ObjectId,
+        path: GitPath,
+    },
+}
+
+impl DiffQuery {
+    pub fn path(&self) -> &GitPath {
+        match self {
+            Self::Worktree { change, .. } | Self::Staged { change, .. } => &change.path,
+            Self::Commit { path, .. }
+            | Self::Revisions { path, .. }
+            | Self::MergeBase { path, .. } => path,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiffError {
+    Changed,
+    Large,
+    Unavailable(String),
+}
+
+pub struct DiffReview {
+    pub document: crate::diff::Document,
+    pub selection_unavailable: Option<&'static str>,
+    pub basis: &'static str,
+    pub images: Option<Result<DiffImages, String>>,
+}
+
+#[derive(PartialEq, Eq)]
+pub struct DiffImages {
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum HistoryReadError {
+    Stale,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worktree {
+    pub root: PathBuf,
+    pub git_dir: PathBuf,
+    pub common_dir: PathBuf,
+    pub object_format: ObjectFormat,
+    pub shallow: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectFormat {
+    Sha1,
+    Sha256,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ObjectId(String);
+
+impl ObjectId {
+    pub fn parse(bytes: &[u8], format: ObjectFormat) -> Option<Self> {
+        let length = match format {
+            ObjectFormat::Sha1 => 40,
+            ObjectFormat::Sha256 => 64,
+        };
+        (bytes.len() == length && bytes.iter().all(u8::is_ascii_hexdigit))
+            .then(|| Self(String::from_utf8_lossy(bytes).into_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn short(&self) -> &str {
+        &self.0[..8]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct GitPath(Vec<u8>);
+
+impl GitPath {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Display for GitPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use fmt::Write;
+        for character in String::from_utf8_lossy(&self.0).chars() {
+            match character {
+                '\t' => f.write_str("\\t")?,
+                '\r' => f.write_str("\\r")?,
+                '\n' => f.write_str("\\n")?,
+                c if c.is_control() => write!(f, "{}", c.escape_unicode())?,
+                c => f.write_char(c)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Tracked,
+    Renamed,
+    Conflicted,
+    Untracked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub path: GitPath,
+    pub original: Option<GitPath>,
+    pub kind: ChangeKind,
+    pub index: u8,
+    pub worktree: u8,
+    pub submodule: Option<[u8; 4]>,
+}
+
+impl Change {
+    pub fn is_staged(&self) -> bool {
+        self.kind != ChangeKind::Untracked && self.index != b'.'
+    }
+
+    pub fn description(&self) -> String {
+        match self.kind {
+            ChangeKind::Untracked => "Untracked".into(),
+            ChangeKind::Conflicted => "Conflicted".into(),
+            _ => {
+                let name = |code| match code {
+                    b'A' => "Added",
+                    b'M' => "Modified",
+                    b'D' => "Deleted",
+                    b'R' => "Renamed",
+                    b'C' => "Copied",
+                    b'T' => "Type changed",
+                    _ => "Changed",
+                };
+                match (self.index, self.worktree) {
+                    (b'.', b'.') => "Changed".into(),
+                    (index, b'.') => format!("Staged {}", name(index).to_lowercase()),
+                    (b'.', worktree) => name(worktree).into(),
+                    (index, worktree) => {
+                        format!("Staged {} · {}", name(index).to_lowercase(), name(worktree))
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub branch: Option<String>,
+    pub head: Option<ObjectId>,
+    pub upstream: Option<String>,
+    pub divergence: Option<(u64, u64)>,
+    pub changes: Vec<Change>,
+}
+
+impl Status {
+    pub fn overlaps_staging(&self, path: &GitPath) -> bool {
+        fn overlaps(first: &[u8], second: &[u8]) -> bool {
+            first == second
+                || first
+                    .strip_prefix(second)
+                    .is_some_and(|rest| rest.starts_with(b"/"))
+                || second
+                    .strip_prefix(first)
+                    .is_some_and(|rest| rest.starts_with(b"/"))
+        }
+
+        let overlaps_path = |other: &GitPath| {
+            if cfg!(windows) {
+                let path = String::from_utf8_lossy(path.bytes()).to_lowercase();
+                let other = String::from_utf8_lossy(other.bytes()).to_lowercase();
+                overlaps(path.as_bytes(), other.as_bytes())
+            } else {
+                overlaps(path.bytes(), other.bytes())
+            }
+        };
+        self.changes
+            .iter()
+            .filter(|change| change.is_staged())
+            .any(|change| {
+                overlaps_path(&change.path) || change.original.as_ref().is_some_and(overlaps_path)
+            })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    pub name: String,
+    pub object: ObjectId,
+    pub upstream: Option<String>,
+    pub worktree: Option<GitPath>,
+    pub symbolic_target: Option<String>,
+    pub tag_commit: Option<ObjectId>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RemoteInventory {
+    pub remotes: Vec<ConfiguredRemote>,
+    pub has_rewrites: bool,
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub divergence: Option<(u64, u64)>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ConfiguredRemote {
+    pub name: String,
+    /// Display values only. Git configuration supplies execution targets.
+    pub fetch_urls: Vec<String>,
+    /// Display values for explicitly configured push URLs.
+    pub push_urls: Vec<String>,
+    pub default_branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncKind {
+    Fetch,
+    FetchPrune,
+    Pull,
+    Push,
+    PushTo,
+    ForcePush,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SyncPreferences {
+    pub push_after_commit: bool,
+    pub background_fetch: bool,
+}
+
+impl SyncKind {
+    pub fn is_fetch(self) -> bool {
+        matches!(self, Self::Fetch | Self::FetchPrune)
+    }
+
+    pub fn is_push(self) -> bool {
+        matches!(self, Self::Push | Self::PushTo | Self::ForcePush)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fetch => "Fetch",
+            Self::FetchPrune => "Fetch and prune",
+            Self::Pull => "Pull",
+            Self::Push => "Push",
+            Self::PushTo => "Push branch to remote",
+            Self::ForcePush => "Force push with lease",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SyncReview {
+    pub kind: SyncKind,
+    pub remote: String,
+    pub peer: RemoteEndpoint,
+    pub branch: Option<SyncBranch>,
+    pub fetch_refs: Vec<String>,
+    pub pull_strategy: Option<PullStrategy>,
+    pub rewrite: Option<PushRewrite>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PushRewrite {
+    pub incoming: u64,
+    pub outgoing: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullStrategy {
+    FastForwardOnly,
+    Merge { no_fast_forward: bool },
+    Rebase,
+    InteractiveRebase,
+    PreserveMerges,
+}
+
+impl PullStrategy {
+    pub fn rebase_mode(self) -> Option<crate::RebaseMode> {
+        match self {
+            Self::Rebase => Some(crate::RebaseMode::Linear),
+            Self::InteractiveRebase => Some(crate::RebaseMode::Interactive),
+            Self::PreserveMerges => Some(crate::RebaseMode::PreserveMerges),
+            _ => None,
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::FastForwardOnly => "Fast-forward only. Refuse to integrate divergent histories.",
+            Self::Merge {
+                no_fast_forward: false,
+            } => "Fast-forward if possible. Merge divergent histories.",
+            Self::Merge {
+                no_fast_forward: true,
+            } => "Create a merge commit when the upstream contains new commits.",
+            Self::Rebase => {
+                "Fast-forward if possible. Rebase unpublished linear local commits when histories diverge."
+            }
+            Self::InteractiveRebase => {
+                "Fast-forward if possible. Review the replay order after fetching when histories diverge."
+            }
+            Self::PreserveMerges => {
+                "Fast-forward if possible. Replay unpublished local commits and recreate their merges when histories diverge."
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum RemoteEndpoint {
+    Disk(PathBuf),
+    Https(String),
+    Ssh(String),
+}
+
+impl RemoteEndpoint {
+    pub fn display(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Self::Disk(path) => path.to_string_lossy(),
+            Self::Https(address) | Self::Ssh(address) => address.as_str().into(),
+        }
+    }
+
+    pub fn is_online(&self) -> bool {
+        !matches!(self, Self::Disk(_))
+    }
+}
+
+impl SyncReview {
+    pub fn label(&self) -> &'static str {
+        if self.branch.as_ref().is_some_and(|branch| branch.publish) {
+            "Publish branch"
+        } else {
+            self.kind.label()
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SyncBranch {
+    pub remote_ref: String,
+    pub tracking_ref: String,
+    pub remote_tip: Option<ObjectId>,
+    pub prior_tracking_tip: Option<ObjectId>,
+    pub publish: bool,
+}
+
+pub struct CloneRepository {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub branch: Option<String>,
+    pub download_lfs: bool,
+    pub initialize_submodules: bool,
+}
+
+pub fn clone_folder_name(source: &str) -> Option<&str> {
+    let source = source.trim_end_matches(['/', '\\']);
+    let source = if let Some((_user, route)) = source.split_once('@') {
+        route
+            .split_once(':')
+            .filter(|_| !source.contains("://"))
+            .map_or(source, |(_, path)| path)
+    } else {
+        source
+    };
+    let basename = source.rsplit(['/', '\\']).next()?;
+    let name = if basename.eq_ignore_ascii_case(".git") {
+        return None;
+    } else {
+        basename.strip_suffix(".git").unwrap_or(basename)
+    };
+    valid_clone_folder_name(name).then_some(name)
+}
+
+pub fn valid_clone_folder_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.eq_ignore_ascii_case(".git")
+        || name.ends_with(['.', ' '])
+        || name
+            .chars()
+            .any(|character| character.is_control() || r#"<>:"/\|?*"#.contains(character))
+    {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    })
+}
+
+#[cfg(test)]
+mod clone_path_tests {
+    use super::*;
+
+    #[test]
+    fn derived_names_stay_one_component_on_windows() {
+        for source in [
+            "https://example.invalid/owner/Hello-World.git",
+            "git@example.invalid:owner/Hello-World.git",
+            r"C:\tests\nested\Hello-World.git",
+            r"x..\..\..\Hello-World",
+        ] {
+            assert_eq!(clone_folder_name(source), Some("Hello-World"));
+        }
+        for source in [
+            "..",
+            "",
+            ".git",
+            "https://example.invalid/owner/PRN.txt",
+            "repo/LPT¹.txt",
+            "repo/name.",
+        ] {
+            assert_eq!(clone_folder_name(source), None);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteRefEdit {
+    DeleteBranch(Reference),
+    PublishTag {
+        tag: Reference,
+        remote: Option<String>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RemoteRefReview {
+    pub edit: RemoteRefEdit,
+    pub remote: String,
+    pub peer: RemoteEndpoint,
+    pub reference: String,
+}
+
+pub struct PendingTag {
+    pub tag: Reference,
+    pub remote_tip: Option<ObjectId>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SshHostReview {
+    pub remote: String,
+    pub push: bool,
+    pub host: String,
+    pub key: String,
+    pub fingerprint: String,
+    pub peer: RemoteEndpoint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteEdit {
+    Add {
+        name: String,
+        peer: PathBuf,
+    },
+    SetFetch {
+        name: String,
+        peer: PathBuf,
+    },
+    SetPush {
+        name: String,
+        peer: PathBuf,
+    },
+    AppendUrl {
+        name: String,
+        push: bool,
+        peer: PathBuf,
+    },
+    RemoveUrl {
+        name: String,
+        push: bool,
+        index: usize,
+    },
+    Rename {
+        name: String,
+        new_name: String,
+    },
+    Remove {
+        name: String,
+    },
+}
+
+impl RemoteEdit {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Add { name, .. }
+            | Self::SetFetch { name, .. }
+            | Self::SetPush { name, .. }
+            | Self::AppendUrl { name, .. }
+            | Self::RemoveUrl { name, .. }
+            | Self::Rename { name, .. }
+            | Self::Remove { name } => name,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Add { .. } => "Add remote",
+            Self::SetFetch { .. } => "Change fetch URL",
+            Self::SetPush { .. } => "Change push URL",
+            Self::AppendUrl { push: true, .. } => "Add push URL",
+            Self::AppendUrl { push: false, .. } => "Add fetch URL",
+            Self::RemoveUrl { push: true, .. } => "Remove push URL",
+            Self::RemoveUrl { push: false, .. } => "Remove fetch URL",
+            Self::Rename { .. } => "Rename remote",
+            Self::Remove { .. } => "Remove remote",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RemoteEditReview {
+    pub edit: RemoteEdit,
+    pub basis: [u8; 32],
+    pub tracking_refs: usize,
+    pub tracking_branches: Vec<String>,
+    pub address: Option<String>,
+    pub exact_address: Option<String>,
+    pub address_count: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub id: ObjectId,
+    pub parents: Vec<ObjectId>,
+    pub author: String,
+    pub author_email: String,
+    pub authored_at: String,
+    pub committer: String,
+    pub committer_email: String,
+    pub committed_at: String,
+    pub summary: String,
+    pub body: String,
+    pub trailers: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryCursor {
+    pub tip: ObjectId,
+    pub offset: usize,
+    pub boundary: ObjectId,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryPage {
+    pub commits: Arc<[Commit]>,
+    pub offset: usize,
+    pub next: Option<HistoryCursor>,
+    pub local_only: std::collections::HashSet<ObjectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComparisonRange {
+    pub head: ObjectId,
+    pub branch: String,
+    pub base: ObjectId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComparisonSide {
+    Ahead,
+    Behind,
+}
+
+pub struct BranchComparison {
+    pub ahead: (u64, HistoryPage),
+    pub behind: (u64, HistoryPage),
+}
+
+impl BranchComparison {
+    pub fn side(&self, side: ComparisonSide) -> &(u64, HistoryPage) {
+        match side {
+            ComparisonSide::Ahead => &self.ahead,
+            ComparisonSide::Behind => &self.behind,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inspection {
+    pub stashes: Vec<crate::StashEntry>,
+    pub worktree: Worktree,
+    pub status: Status,
+    pub refs: Vec<Reference>,
+    pub history: HistoryPage,
+    pub history_error: Option<String>,
+    pub recent_branches: Vec<String>,
+    pub operation: Option<OperationDetails>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorktreeEntry {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub head: Option<ObjectId>,
+    pub main: bool,
+    pub current: bool,
+    pub locked: bool,
+    pub available: bool,
+}
+
+pub struct CreateWorktree {
+    pub path: PathBuf,
+    pub branch: String,
+    pub base: ObjectId,
+}
+
+pub enum WorktreeEdit {
+    Move(PathBuf),
+    Remove,
+}
+
+pub enum WorktreeEditResult {
+    Moved(Option<Registration>),
+    Removed(Option<crate::RepositoryId>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationKind {
+    IndexRecovery,
+    NativeRecord,
+    RecursivePull,
+    Merge,
+    SquashMerge,
+    Rebase,
+    ApplyMailbox,
+    CherryPick,
+    Revert,
+    Sequence,
+    Bisect,
+    Unidentified,
+}
+
+impl OperationKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::IndexRecovery => crate::INDEX_RECOVERY,
+            Self::NativeRecord => "Interrupted operation record",
+            Self::RecursivePull => "Recursive pull",
+            Self::Merge => "Merge",
+            Self::SquashMerge => "Squash merge",
+            Self::Rebase => "Rebase",
+            Self::ApplyMailbox => "Mailbox apply",
+            Self::CherryPick => "Cherry-pick",
+            Self::Revert => "Revert",
+            Self::Sequence => "Git sequence",
+            Self::Bisect => "Bisect",
+            Self::Unidentified => "Git operation",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationPhase {
+    InProgress,
+    Conflicts,
+    AwaitingContinuation,
+    Uncertain,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperationDetails {
+    pub kind: OperationKind,
+    pub phase: OperationPhase,
+    pub conflicts: usize,
+    pub original_head: Option<ObjectId>,
+    pub onto: Option<ObjectId>,
+    pub commits: Vec<ObjectId>,
+    pub progress: Option<(u32, u32)>,
+    pub native_actions: bool,
+    pub abort_available: bool,
+    pub skip_available: bool,
+    pub records: Option<NativeOperationRecords>,
+    pub recursive_pull: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeOperationRecords {
+    pub merge: Option<Vec<u8>>,
+    pub squash: Option<Vec<u8>>,
+    pub replay: Option<Vec<u8>>,
+}

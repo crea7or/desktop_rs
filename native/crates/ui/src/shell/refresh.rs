@@ -1,0 +1,262 @@
+use super::*;
+use desktop_core::Worktree;
+use std::time::Duration;
+
+pub(super) struct Monitoring {
+    target: Worktree,
+    _task: Task<()>,
+}
+
+impl Shell {
+    pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repository) = self.active else {
+            return;
+        };
+        if self.quitting || self.registration_edit {
+            return;
+        }
+        if self.local_task.is_some() {
+            self.refresh_pending = true;
+        } else if self.services.repositories.is_none() {
+            self.load(repository, window, cx);
+        } else if self.session_task.is_some() {
+            self.invalidate_worktree_review();
+            self.refresh_pending = true;
+        } else {
+            self.invalidate_worktree_review();
+            self.read_session(repository, true, window, cx);
+        }
+    }
+
+    pub(super) fn read_session(
+        &mut self,
+        repository: RepositoryId,
+        refreshing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (id, token) = if refreshing {
+            self.session.refresh(repository)
+        } else {
+            self.session.select(repository)
+        };
+        let registration = self.registration(repository).cloned();
+        let service = Arc::clone(&self.services.sessions);
+        let queued = std::time::Instant::now();
+        let timings = std::env::var_os("DESKTOP_NATIVE_GIT_TIMINGS").is_some();
+        let worker = cx.background_spawn(async move {
+            if timings {
+                eprintln!(
+                    "repository inspection queued {} ms",
+                    queued.elapsed().as_millis()
+                );
+            }
+            service.load(repository, registration.as_ref(), token)
+        });
+        self.session_task = Some(cx.spawn_in(window, async move |weak, cx| {
+            let result = worker.await;
+            let _ = weak.update_in(cx, |shell, window, cx| {
+                let before = shell.inspection().cloned();
+                if !shell.session.publish(id, result) {
+                    return;
+                }
+                shell.session_task.take();
+                let after = shell.inspection().cloned();
+                if let Some(after) = &after {
+                    shell.observe_tutorial(after, window, cx);
+                    shell.unavailable_repositories.remove(&repository);
+                    if !refreshing
+                        && let Some(registration) = shell.registration(repository).cloned()
+                    {
+                        shell.remember_registration(registration);
+                    }
+                    shell.error = None;
+                    shell.changes.reconcile(&after.status.changes);
+                    let history_changed = before.as_ref().is_none_or(|previous| {
+                        previous.worktree != after.worktree
+                            || previous.status.head != after.status.head
+                            || previous.status.branch != after.status.branch
+                            || previous.history != after.history
+                            || previous.history_error != after.history_error
+                    });
+                    if shell.comparison_changed(after)
+                        || (history_changed && shell.comparison.is_some())
+                    {
+                        shell.invalidate_comparison();
+                    } else if history_changed {
+                        shell.reset_history();
+                    }
+                    shell.monitor(repository, &after.worktree, before.is_none(), window, cx);
+                    shell.schedule_background_fetch(repository, window, cx);
+                    if shell.tab == Tab::Changes {
+                        shell.sync_worktree_review(window, cx);
+                    }
+                } else {
+                    shell.stop_background_fetch();
+                    shell.clear_review();
+                    if matches!(shell.session.state(), SessionState::Missing(_)) {
+                        shell.unavailable_repositories.insert(repository);
+                    }
+                    shell.reset_comparison();
+                }
+                if let SessionState::Failed(_, message) = shell.session.state() {
+                    shell.error = Some(message.clone().into());
+                    if !refreshing && shell.folder_prompt.is_none() && !shell.quitting {
+                        shell.open(Overlay::Error, window, cx);
+                    }
+                }
+                shell.finish_github_link(repository, window, cx);
+                if std::mem::take(&mut shell.refresh_pending) {
+                    shell.refresh(window, cx);
+                } else {
+                    shell.maybe_auto_suggest_conflicts(repository, window, cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn schedule_background_fetch(
+        &mut self,
+        repository: RepositoryId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.quitting || self.background_fetch.is_some() {
+            return;
+        }
+        let Some(registration) = self.registration(repository).cloned() else {
+            return;
+        };
+        let Some(access) = &self.services.repositories else {
+            return;
+        };
+        let service = Arc::clone(&access.service);
+        let executor = cx.background_executor().clone();
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            loop {
+                executor.timer(Duration::from_secs(300)).await;
+                let readiness = weak.update_in(cx, |shell, _, _| {
+                    (shell.active == Some(repository) && !shell.quitting).then(|| {
+                        shell.overlay.is_none()
+                            && !shell.registration_edit
+                            && shell.local_task.is_none()
+                            && shell.session_task.is_none()
+                            && shell
+                                .inspection()
+                                .is_some_and(|inspection| inspection.operation.is_none())
+                    })
+                });
+                match readiness {
+                    Ok(Some(true)) if !worker_cancel.is_cancelled() => {}
+                    Ok(Some(false)) => continue,
+                    _ => break,
+                }
+                let service = service.clone();
+                let registration = registration.clone();
+                let cancel = worker_cancel.clone();
+                let result = cx
+                    .background_spawn(
+                        async move { service.background_fetch(&registration, &cancel) },
+                    )
+                    .await;
+                if matches!(
+                    result,
+                    Some(
+                        desktop_core::LocalOutcome::Applied(_)
+                            | desktop_core::LocalOutcome::Inspect(_)
+                    )
+                ) {
+                    let _ = weak.update_in(cx, |shell, window, cx| {
+                        if shell.active == Some(repository) && !shell.quitting {
+                            shell.refresh(window, cx);
+                        }
+                    });
+                }
+            }
+        });
+        self.background_fetch = Some((task, cancel));
+    }
+
+    pub(super) fn stop_background_fetch(&mut self) {
+        if let Some((_, cancel)) = self.background_fetch.take() {
+            cancel.cancel();
+        }
+    }
+
+    fn monitor(
+        &mut self,
+        repository: RepositoryId,
+        worktree: &Worktree,
+        recovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.quitting
+            || (!recovered
+                && self
+                    .monitoring
+                    .as_ref()
+                    .is_some_and(|monitor| monitor.target == *worktree))
+        {
+            return;
+        }
+        let Some(access) = &self.services.repositories else {
+            return;
+        };
+        let service = Arc::clone(&access.service);
+        let target = worktree.clone();
+        let (events, receiver) = async_channel::bounded(1);
+        let initial = events.clone();
+        let worker = cx.background_spawn(async move {
+            service.watch(
+                &target,
+                Box::new(move || {
+                    let _ = events.try_send(());
+                }),
+            )
+        });
+        let executor = cx.background_executor().clone();
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            let _subscription = match worker.await {
+                Ok(subscription) => subscription,
+                Err(message) => {
+                    let _ = weak.update_in(cx, |shell, _, cx| {
+                        // A later focus or manual refresh can attempt a fresh subscription.
+                        shell.monitoring.take();
+                        shell.notice = Some(message.into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            // Read once more after registration, in case a file changed during watcher setup.
+            let _ = initial.try_send(());
+            drop(initial);
+            while receiver.recv().await.is_ok() {
+                executor.timer(Duration::from_millis(200)).await;
+                let _ = receiver.try_recv();
+                if weak
+                    .update_in(cx, |shell, window, cx| {
+                        if shell.active != Some(repository) || shell.quitting {
+                            return false;
+                        }
+                        shell.refresh(window, cx);
+                        true
+                    })
+                    .ok()
+                    != Some(true)
+                {
+                    break;
+                }
+            }
+        });
+        self.monitoring = Some(Monitoring {
+            target: worktree.clone(),
+            _task: task,
+        });
+    }
+}

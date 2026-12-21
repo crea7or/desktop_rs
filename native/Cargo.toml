@@ -1,0 +1,37 @@
+[workspace]
+members = ["crates/diff", "crates/core", "crates/git", "crates/github", "crates/storage", "crates/platform", "crates/ui", "crates/desktop"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+desktop-diff = { path = "crates/diff" }
+desktop-core = { path = "crates/core" }
+desktop-git = { path = "crates/git" }
+desktop-github = { path = "crates/github" }
+desktop-storage = { path = "crates/storage" }
+desktop-platform = { path = "crates/platform" }
+desktop-ui = { path = "crates/ui" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false }
+gpui-component = { version = "=1.0.0", default-features = false, features = ["gpui-pre"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+directories = "6"
+anyhow = "1"
+accesskit = "=0.24.1"
+async-channel = "=2.5.0"
+notify = "=9.0.1"
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

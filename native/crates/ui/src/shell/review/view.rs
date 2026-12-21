@@ -1,0 +1,967 @@
+use super::*;
+use desktop_core::diff::Syntax;
+
+/// Desktop's monospace stack resolves to Consolas on Windows.
+const MONOSPACE: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(windows) {
+    "Consolas"
+} else {
+    "Liberation Mono"
+};
+
+impl Shell {
+    pub(in crate::shell) fn review_view(
+        &self,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+        file_actions: Option<gpui::AnyElement>,
+    ) -> gpui::AnyElement {
+        let panel = div()
+            .id("file-review")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .p_2()
+            .border_color(colors.border)
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if !active
+                        || this.review.ready().is_none()
+                        || this.review_find.focus_handle(cx).is_focused(window)
+                    {
+                        return;
+                    }
+                    let count = this.review.rows.len();
+                    if count == 0 {
+                        return;
+                    }
+                    let previous = this
+                        .review
+                        .text_rows
+                        .as_ref()
+                        .map_or(0, |range| *range.end());
+                    let index = match event.keystroke.key.as_str() {
+                        "up" => previous.saturating_sub(1),
+                        "down" => (previous + 1).min(count - 1),
+                        _ => return,
+                    };
+                    this.select_review_text(index, event.keystroke.modifiers.shift, cx);
+                    cx.stop_propagation();
+                }),
+            );
+        let Some(query) = &self.review.query else {
+            return panel
+                .child(text!("Select a changed file to review its diff."))
+                .into_any_element();
+        };
+        let conflicted = matches!(query, DiffQuery::Worktree { change, .. } if change.kind == desktop_core::ChangeKind::Conflicted);
+        let submodule = match query {
+            DiffQuery::Worktree { change, .. } | DiffQuery::Staged { change, .. } => {
+                change.submodule
+            }
+            _ => None,
+        };
+        let ready = self.review.ready();
+        let (added, removed) = self.review.line_totals;
+        let mut panel = panel
+            .child(
+                div()
+                    .id("diff-header")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_none()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                    .truncate()
+                                    .child(text!(query.path().to_string())),
+                            )
+                            .when_some(ready, |name, review| {
+                                name.child(
+                                    div()
+                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .text_color(colors.muted)
+                                        .truncate()
+                                        .child(text!(review.basis)),
+                                )
+                            }),
+                    )
+                    .when(ready.is_some() && added + removed > 0, |header| {
+                        header.child(
+                            div()
+                                .id("diff-line-totals")
+                                .role(Role::Group)
+                                .aria_label(format!(
+                                    "{added} {}, {removed} {}",
+                                    if added == 1 { "addition" } else { "additions" },
+                                    if removed == 1 {
+                                        "deletion"
+                                    } else {
+                                        "deletions"
+                                    },
+                                ))
+                                .flex_none()
+                                .flex()
+                                .gap_1()
+                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                .child(
+                                    div()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .text_color(colors.status_new)
+                                        .child(format!("+{added}")),
+                                )
+                                .child(
+                                    div()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .text_color(colors.status_deleted)
+                                        .child(format!("−{removed}")),
+                                ),
+                        )
+                    })
+                    .when(file_actions.is_some(), |header| {
+                        header.child(
+                            button(
+                                "show-file-actions",
+                                "File actions…",
+                                active,
+                                colors,
+                                cx.listener(|this, _, _, cx| {
+                                    this.review.file_actions_open = !this.review.file_actions_open;
+                                    cx.notify();
+                                }),
+                            )
+                            .when(self.review.file_actions_open, |button| {
+                                button.border_color(colors.accent)
+                            }),
+                        )
+                    })
+                    .when(self.tab == Tab::History, |header| {
+                        header.child(button(
+                            "close-history-diff",
+                            "Close diff",
+                            active,
+                            colors,
+                            cx.listener(|this, _, _, cx| {
+                                this.clear_review();
+                                cx.notify();
+                            }),
+                        ))
+                    }),
+            )
+            .when_some(
+                file_actions.filter(|_| self.review.file_actions_open),
+                |panel, actions| panel.child(actions),
+            );
+        if let Some([_, commit, modified, untracked]) = submodule {
+            let mut details = vec!["Submodule"];
+            if commit == b'C' {
+                details.push("Checkout commit changed");
+            }
+            if modified == b'M' {
+                details.push("Modified files inside");
+            }
+            if untracked == b'U' {
+                details.push("Untracked files inside");
+            }
+            panel = panel.child(
+                div()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .py_1()
+                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .text_color(colors.muted)
+                    .child(text!(details.join(" · "))),
+            );
+        }
+        if conflicted {
+            let mut sides = div().flex().flex_wrap().gap_1();
+            let rebasing = self
+                .inspection()
+                .and_then(|inspection| inspection.operation.as_ref())
+                .is_some_and(|operation| operation.kind == desktop_core::OperationKind::Rebase);
+            for (id, label, side) in [
+                ("conflict-base", "Base", ConflictSide::Base),
+                (
+                    "conflict-ours",
+                    if rebasing { "Rebased branch" } else { "Ours" },
+                    ConflictSide::Ours,
+                ),
+                (
+                    "conflict-theirs",
+                    if rebasing {
+                        "Replayed commit"
+                    } else {
+                        "Theirs"
+                    },
+                    ConflictSide::Theirs,
+                ),
+            ] {
+                let selected =
+                    matches!(query, DiffQuery::Worktree { conflict, .. } if *conflict == side);
+                sides = sides.child(
+                    button(
+                        id,
+                        label,
+                        active,
+                        colors,
+                        cx.listener(move |this, _, window, cx| {
+                            if let Some(DiffQuery::Worktree { head, change, .. }) =
+                                this.review.query.clone()
+                            {
+                                this.open_review(
+                                    DiffQuery::Worktree {
+                                        head,
+                                        change,
+                                        conflict: side,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }),
+                    )
+                    .aria_toggled(if selected {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    }),
+                );
+            }
+            if self
+                .inspection()
+                .and_then(|inspection| inspection.operation.as_ref())
+                .is_some_and(|operation| operation.native_actions)
+                && let DiffQuery::Worktree { change, .. } = query
+                && change.submodule.is_none()
+            {
+                let path = change.path.clone();
+                if self.copilot_suggestions_available() {
+                    let path = path.clone();
+                    sides = sides.child(button(
+                        "suggest-conflict-resolution",
+                        "Suggest resolution…",
+                        active,
+                        colors,
+                        cx.listener(move |shell, _, window, cx| {
+                            shell.open_conflict_suggestion(Some(path.clone()), window, cx)
+                        }),
+                    ));
+                }
+                sides = sides.child(button(
+                    "stage-operation-resolution",
+                    "Mark as resolved…",
+                    active,
+                    colors,
+                    cx.listener(move |this, _, window, cx| {
+                        this.preview_operation_step(
+                            desktop_core::OperationStep::Stage(path.clone()),
+                            window,
+                            cx,
+                        );
+                    }),
+                ));
+            }
+            panel = panel.child(sides);
+        }
+        if self.review.stale {
+            return panel
+                .child(status("diff-loading", "Loading file diff…", false, colors))
+                .into_any_element();
+        }
+        let review = match &self.review.result {
+            Some(Ok(review)) => review,
+            Some(Err(error)) => {
+                let label = match error {
+                    DiffError::Changed => {
+                        "The file changed while Git read it. Refresh and review again.".to_owned()
+                    }
+                    DiffError::Large => "This diff exceeds the preview limit.".to_owned(),
+                    DiffError::Unavailable(message) => message.clone(),
+                };
+                return panel
+                    .child(status("diff-unavailable", label, true, colors))
+                    .when(
+                        matches!(error, DiffError::Large) && !self.review.expanded_limit,
+                        |panel| {
+                            panel.child(button(
+                                "load-large-diff",
+                                "Load larger diff",
+                                active,
+                                colors,
+                                cx.listener(|this, _, window, cx| {
+                                    if let Some(query) = this.review.query.clone() {
+                                        this.review.expanded_limit = true;
+                                        this.open_review(query, window, cx);
+                                    }
+                                }),
+                            ))
+                        },
+                    )
+                    .child(button(
+                        "retry-file-diff",
+                        "Retry diff",
+                        active,
+                        colors,
+                        cx.listener(|this, _, window, cx| {
+                            if this.tab == Tab::Changes {
+                                this.refresh(window, cx);
+                            } else if let Some(query) = this.review.query.clone() {
+                                this.open_review(query, window, cx);
+                            }
+                        }),
+                    ))
+                    .into_any_element();
+            }
+            None => return panel.into_any_element(),
+        };
+        if review.document.files.is_empty() {
+            return panel
+                .child(text!("There are no content differences."))
+                .into_any_element();
+        }
+        if let Some(images) = self.image_review_view(active, colors, cx) {
+            return panel.child(images).into_any_element();
+        }
+        let mode = self.review_options();
+        let eligible = review.selection_unavailable.is_none() && !mode.hide_whitespace;
+        let mut controls = div()
+            .id("diff-options-panel")
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .p_2()
+            .bg(colors.surface)
+            .gap_1();
+        for (id, label, on, option) in [
+            (
+                "diff-context",
+                "Expand context",
+                mode.expand,
+                ReviewOption::Context,
+            ),
+            (
+                "diff-whitespace",
+                "Hide whitespace changes",
+                mode.hide_whitespace,
+                ReviewOption::Whitespace,
+            ),
+        ] {
+            controls = controls.child(
+                button(
+                    id,
+                    label,
+                    active,
+                    colors,
+                    cx.listener(move |this, _, window, cx| this.review_option(option, window, cx)),
+                )
+                .aria_toggled(if on { Toggled::True } else { Toggled::False }),
+            );
+        }
+        controls = controls.child(button(
+            "copy-diff-lines",
+            "Copy lines",
+            active && self.review.text_rows.is_some(),
+            colors,
+            cx.listener(|this, _, _, cx| this.copy_review_text(cx)),
+        ));
+        controls = controls.child(button(
+            "diff-tab-width",
+            format!("Tab width {}", mode.tab_width),
+            active,
+            colors,
+            cx.listener(|this, _, window, cx| {
+                this.review_option(ReviewOption::TabWidth, window, cx)
+            }),
+        ));
+        if eligible {
+            controls = controls
+                .child(button(
+                    "include-all-diff",
+                    "Include all lines",
+                    active,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(review) = this
+                            .review
+                            .ready()
+                            .filter(|review| review.selection_unavailable.is_none())
+                        {
+                            this.review.included = review.document.changed_lines().collect();
+                            cx.notify();
+                        }
+                    }),
+                ))
+                .child(button(
+                    "exclude-all-diff",
+                    "Exclude all lines",
+                    active,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.review.included.clear();
+                        cx.notify();
+                    }),
+                ));
+            for (id, label, reverse) in [
+                ("copy-selected-patch", "Copy patch", false),
+                ("copy-reverse-patch", "Copy reverse patch", true),
+            ] {
+                controls = controls.child(button(
+                    id,
+                    label,
+                    active && !self.review.included.is_empty(),
+                    colors,
+                    cx.listener(move |this, _, _, cx| this.copy_selected_patch(reverse, cx)),
+                ));
+            }
+            let selected = active && !self.review.included.is_empty();
+            controls = controls
+                .child(button(
+                    "commit-diff-lines",
+                    "Use selected lines for commit",
+                    selected,
+                    colors,
+                    cx.listener(|this, _, _, cx| this.use_selected_lines(cx)),
+                ))
+                .child(button(
+                    "discard-diff-lines",
+                    "Discard selected lines…",
+                    selected,
+                    colors,
+                    cx.listener(|this, _, window, cx| this.confirm_discard_lines(window, cx)),
+                ));
+        }
+        let rows = Arc::clone(&self.review.rows);
+        let count = rows.len();
+        let weak = cx.weak_entity();
+        let included = self.review.included.clone();
+        let selected = self.review.text_rows.clone();
+        let found: Arc<[usize]> = self.review.matches.clone().into();
+        let current = found.get(self.review.current_match).copied();
+        let data = Arc::clone(review);
+        let highlights = Arc::clone(&self.review.highlights);
+        let minimum_width = px(
+            (self.review.max_columns * if mode.split { 2 } else { 1 } * 8
+                + if mode.split { 260 } else { 170 }) as f32,
+        );
+        panel
+            .child(
+                div()
+                    .id("diff-toolbar")
+                    .flex()
+                    .flex_wrap()
+                    .flex_none()
+                    .gap_1()
+                    .child(
+                        button(
+                            "diff-layout",
+                            "Split view",
+                            active,
+                            colors,
+                            cx.listener(|this, _, window, cx| {
+                                this.review_option(ReviewOption::Layout, window, cx)
+                            }),
+                        )
+                        .aria_toggled(if mode.split {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                        .when(mode.split, |button| button.border_color(colors.accent)),
+                    )
+                    .child(
+                        button(
+                            "diff-options",
+                            "Diff options…",
+                            active,
+                            colors,
+                            cx.listener(|this, _, _, cx| {
+                                this.review.options_open = !this.review.options_open;
+                                cx.notify();
+                            }),
+                        )
+                        .when(self.review.options_open, |button| {
+                            button.border_color(colors.accent)
+                        }),
+                    )
+                    .child(
+                        button(
+                            "show-diff-find",
+                            "Find…",
+                            active && count > 0 && review.images.is_none(),
+                            colors,
+                            cx.listener(|this, _, window, cx| this.show_diff_find(window, cx)),
+                        )
+                        .aria_description("Find in diff (Ctrl+F)"),
+                    ),
+            )
+            .when(self.review.options_open, |panel| panel.child(controls))
+            .when_some(review.selection_unavailable, |panel, message| {
+                panel.child(
+                    div()
+                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .text_color(colors.muted)
+                        .child(text!(message)),
+                )
+            })
+            .when(
+                mode.hide_whitespace && review.selection_unavailable.is_none(),
+                |panel| {
+                    panel.child(text!(
+                        "Show whitespace changes to edit line inclusion or copy a patch."
+                    ))
+                },
+            )
+            .when_some(self.review.notice, |panel, message| {
+                panel.child(status("diff-selection-notice", message, false, colors))
+            })
+            .when(self.review.find_open, |panel| {
+                panel.child(
+                    div()
+                        .id("diff-find-bar")
+                        .flex()
+                        .flex_wrap()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div().min_w_0().flex_1().child(
+                                Input::new(&self.review_find)
+                                    .aria_label("Find in diff")
+                                    .disabled(!active),
+                            ),
+                        )
+                        .child(
+                            button(
+                                "diff-find-previous",
+                                "↑",
+                                active && current.is_some(),
+                                colors,
+                                cx.listener(|this, _, _, cx| this.move_review_match(false, cx)),
+                            )
+                            .aria_label("Previous match"),
+                        )
+                        .child(
+                            button(
+                                "diff-find-next",
+                                "↓",
+                                active && current.is_some(),
+                                colors,
+                                cx.listener(|this, _, _, cx| this.move_review_match(true, cx)),
+                            )
+                            .aria_label("Next match"),
+                        )
+                        .when(!self.review_find.read(cx).value().is_empty(), |bar| {
+                            bar.child(text!(if found.is_empty() {
+                                "No matches".to_owned()
+                            } else {
+                                format!("{} of {}", self.review.current_match + 1, found.len())
+                            }))
+                        })
+                        .child(
+                            button(
+                                "close-diff-find",
+                                "×",
+                                active,
+                                colors,
+                                cx.listener(|this, _, window, cx| this.close_diff_find(window, cx)),
+                            )
+                            .aria_label("Close find"),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .id("file-diff-rows")
+                    .role(Role::List)
+                    .aria_label("Diff lines")
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .child(
+                        div().size_full().min_w(minimum_width).child(
+                            uniform_list("file-diff-lines", count, move |range, _, _| {
+                                range
+                                    .map(|index| {
+                                        let row = &rows[index];
+                                        let weak = weak.clone();
+                                        let style = div()
+                                            .id(("diff-row", index))
+                                            .h(px(20.))
+                                            .w_full()
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .text_size(px(crate::controls::metrics::FONT_SIZE));
+                                        let marked = selected
+                                            .as_ref()
+                                            .is_some_and(|range| range.contains(&index))
+                                            || found.binary_search(&index).is_ok();
+                                        let style = style.when(marked, |row| {
+                                            row.bg(colors.accent.opacity(0.17))
+                                        });
+                                        match row {
+                                            Row::Metadata { file, entry } => style
+                                                .px_2()
+                                                .gap_2()
+                                                .bg(colors.surface_alt)
+                                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                                .text_color(colors.muted)
+                                                .child(
+                                                    crate::controls::octicon(crate::controls::Octicon::INFO, colors.muted)
+                                                        .size(px(12.)),
+                                                )
+                                                .child(text!(
+                                                    String::from_utf8_lossy(
+                                                        data.document.metadata(*file, *entry)
+                                                    )
+                                                    .into_owned()
+                                                )),
+                                            Row::Hunk { file, hunk } => {
+                                                let (file, hunk) = (*file, *hunk);
+                                                style
+                                                    .px_2()
+                                                    .bg(colors.diff_hunk)
+                                                    .text_color(colors.diff_hunk_text)
+                                                    .font_family(MONOSPACE)
+                                                    .child(
+                                                        div().flex_1().min_w_0().truncate().child(
+                                                            text!(
+                                                                String::from_utf8_lossy(
+                                                                    data.document
+                                                                        .hunk_title(file, hunk)
+                                                                )
+                                                                .into_owned()
+                                                            ),
+                                                        ),
+                                                    )
+                                                    .when(eligible, |row| {
+                                                        row.child(
+                                                            button(
+                                                                ("diff-hunk-selection", index),
+                                                                "Toggle hunk inclusion",
+                                                                active,
+                                                                colors,
+                                                                move |_, _, cx| {
+                                                                    let _ = weak.update(
+                                                                        cx,
+                                                                        |shell, cx| {
+                                                                            shell.include_hunk(
+                                                                                file, hunk, cx,
+                                                                            )
+                                                                        },
+                                                                    );
+                                                                },
+                                                            )
+                                                            .py_0()
+                                                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM)),
+                                                        )
+                                                    })
+                                            }
+                                            Row::Fold { count, .. } => style.child(
+                                                button(
+                                                    ("diff-expand-fold", index),
+                                                    format!("Show {count} context lines"),
+                                                    active,
+                                                    colors,
+                                                    move |_, window, cx| {
+                                                        let _ = weak.update(cx, |shell, cx| {
+                                                            shell.review_option(
+                                                                ReviewOption::Context,
+                                                                window,
+                                                                cx,
+                                                            )
+                                                        });
+                                                    },
+                                                )
+                                                .py_0()
+                                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM)),
+                                            ),
+                                            Row::Lines { left, right } => {
+                                                let pane = |id: Option<LineId>, side| {
+                                                    let mut pane = div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .h_full()
+                                                        .flex()
+                                                        .items_center()
+                                                        .when(mode.split && side == 1, |pane| {
+                                                            pane.border_l_1()
+                                                                .border_color(colors.border)
+                                                        });
+                                                    if let Some(id) = id
+                                                        && let Some(line) = data.document.line(id)
+                                                    {
+                                                        let glyph = match line.kind {
+                                                            Kind::Added if mode.show_marks => "+",
+                                                            Kind::Removed if mode.show_marks => "−",
+                                                            _ => " ",
+                                                        };
+                                                        let source = data.document.content(line);
+                                                        let decoded = String::from_utf8_lossy(
+                                                            source.get(..4096).unwrap_or(source),
+                                                        );
+                                                        let text = decoded.replace(
+                                                            '\t',
+                                                            &" ".repeat(mode.tab_width),
+                                                        );
+                                                        let old = line
+                                                            .old
+                                                            .map(|value| value.to_string())
+                                                            .unwrap_or_default();
+                                                        let new = line
+                                                            .new
+                                                            .map(|value| value.to_string())
+                                                            .unwrap_or_default();
+                                                        let label = format!(
+                                                            "{text}{}",
+                                                            if source.len() > 4096 {
+                                                                "…"
+                                                            } else {
+                                                                ""
+                                                            }
+                                                        );
+                                                        let accessible = format!(
+                                                            "{} {old} {new} {text}{}",
+                                                            match line.kind {
+                                                                Kind::Added => "Added",
+                                                                Kind::Removed => "Removed",
+                                                                Kind::Context => "Context",
+                                                            },
+                                                            if line.no_newline {
+                                                                " · No final newline"
+                                                            } else {
+                                                                ""
+                                                            }
+                                                        );
+                                                        let text_weak = weak.clone();
+                                                        let new_side = if mode.split {
+                                                            side == 1
+                                                        } else {
+                                                            line.kind != Kind::Removed
+                                                        };
+                                                        let offset = |point: usize| {
+                                                            point
+                                                                + source[..point]
+                                                                    .iter()
+                                                                    .filter(|&&byte| byte == b'\t')
+                                                                    .count()
+                                                                    * (mode.tab_width - 1)
+                                                        };
+                                                        let spans = highlights
+                                                            .spans(id, new_side)
+                                                            .iter()
+                                                            .filter(|(range, _)| {
+                                                                range.end <= source.len().min(4096)
+                                                                    && decoded
+                                                                        .is_char_boundary(range.end)
+                                                            })
+                                                            .map(|(range, syntax)| {
+                                                                let color = match syntax {
+                                                                    Syntax::Comment => colors.syntax_comment,
+                                                                    Syntax::String => colors.syntax_string,
+                                                                    Syntax::Number => colors.syntax_number,
+                                                                    Syntax::Keyword => colors.syntax_keyword,
+                                                                    Syntax::Type => colors.syntax_type,
+                                                                };
+                                                                (
+                                                                    offset(range.start)
+                                                                        ..offset(range.end),
+                                                                    gpui::HighlightStyle {
+                                                                        color: Some(color),
+                                                                        ..Default::default()
+                                                                    },
+                                                                )
+                                                            });
+                                                        let styled = gpui::StyledText::new(label)
+                                                            .with_highlights(spans);
+                                                        let gutter_bg = match line.kind {
+                                                            Kind::Added => colors.diff_add_gutter,
+                                                            Kind::Removed => colors.diff_delete_gutter,
+                                                            Kind::Context => colors.diff_gutter,
+                                                        };
+                                                        let gutter = |number: String| {
+                                                            div()
+                                                                .w(px(50.))
+                                                                .h_full()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_end()
+                                                                .flex_none()
+                                                                .pr_2()
+                                                                .truncate()
+                                                                .bg(gutter_bg)
+                                                                .border_r_1()
+                                                                .border_color(colors.border)
+                                                                .font_family(MONOSPACE)
+                                                                .text_color(colors.diff_line_number)
+                                                                .child(
+                                                                    gpui::Text::new_inaccessible(
+                                                                        number.into(),
+                                                                    ),
+                                                                )
+                                                        };
+                                                        pane = pane
+                                                            .when(
+                                                                line.kind == Kind::Added,
+                                                                |pane| pane.bg(colors.diff_add),
+                                                            )
+                                                            .when(
+                                                                line.kind == Kind::Removed,
+                                                                |pane| pane.bg(colors.diff_delete),
+                                                            );
+                                                        if eligible && line.kind != Kind::Context {
+                                                            let line_weak = weak.clone();
+                                                            let on = included.contains(&id);
+                                                            pane = pane.child(
+                                                                button(
+                                                                    (
+                                                                        "diff-include",
+                                                                        index * 2 + side,
+                                                                    ),
+                                                                    if on { "✓" } else { " " },
+                                                                    active,
+                                                                    colors,
+                                                                    move |event, _, cx| {
+                                                                        let _ = line_weak.update(
+                                                                            cx,
+                                                                            |shell, cx| {
+                                                                                shell.include_line(
+                                                                                    id,
+                                                                                    event
+                                                                                        .modifiers()
+                                                                                        .shift,
+                                                                                    cx,
+                                                                                )
+                                                                            },
+                                                                        );
+                                                                    },
+                                                                )
+                                                                .aria_label(format!(
+                                                                    "Include {} line {}",
+                                                                    if line.kind == Kind::Added {
+                                                                        "added"
+                                                                    } else {
+                                                                        "removed"
+                                                                    },
+                                                                    line.new
+                                                                        .or(line.old)
+                                                                        .unwrap_or_default()
+                                                                ))
+                                                                .role(Role::CheckBox)
+                                                                .flex_none()
+                                                                .size(px(20.))
+                                                                .mx_1()
+                                                                .p_0()
+                                                                .text_center()
+                                                                .rounded_sm()
+                                                                .aria_toggled(if on {
+                                                                    Toggled::True
+                                                                } else {
+                                                                    Toggled::False
+                                                                }),
+                                                            );
+                                                        } else if eligible {
+                                                            pane = pane.child(
+                                                                div().w(px(28.)).flex_none(),
+                                                            );
+                                                        }
+                                                        pane = pane
+                                                            .when(
+                                                                !mode.split || side == 0,
+                                                                |pane| pane.child(gutter(old)),
+                                                            )
+                                                            .when(
+                                                                !mode.split || side == 1,
+                                                                |pane| pane.child(gutter(new)),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .w(px(16.))
+                                                                    .flex_none()
+                                                                    .text_center()
+                                                                    .font_family(MONOSPACE)
+                                                                    .text_color(colors.diff_line_number)
+                                                                    .child(glyph),
+                                                            )
+                                                            .child(
+                                                                crate::controls::plain_button_frame(
+                                                                    ("diff-text", index * 2 + side),
+                                                                    accessible,
+                                                                    active,
+                                                                    colors,
+                                                                    move |event, _, cx| {
+                                                                        let _ = text_weak.update(
+                                                                            cx,
+                                                                            |shell, cx| {
+                                                                                shell
+                                                                                .select_review_text(
+                                                                                    index,
+                                                                                    event
+                                                                                        .modifiers()
+                                                                                        .shift,
+                                                                                    cx,
+                                                                                )
+                                                                            },
+                                                                        );
+                                                                    },
+                                                                )
+                                                                .child(styled)
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .h_full()
+                                                                .p_0()
+                                                                .border_0()
+                                                                .rounded_none()
+                                                                .bg(gpui::transparent_black())
+                                                                .truncate()
+                                                                .font_family(MONOSPACE)
+                                                                .when(marked, |row| {
+                                                                    row.bg(colors.accent.opacity(
+                                                                        if current == Some(index) {
+                                                                            0.22
+                                                                        } else {
+                                                                            0.13
+                                                                        },
+                                                                    ))
+                                                                }),
+                                                            );
+                                                    }
+                                                    pane
+                                                };
+                                                if mode.split {
+                                                    style
+                                                        .child(pane(*left, 0))
+                                                        .child(pane(*right, 1))
+                                                } else {
+                                                    style.child(pane(left.or(*right), 0))
+                                                }
+                                            }
+                                        }
+                                        .role(Role::ListItem)
+                                    })
+                                    .collect()
+                            })
+                            .track_scroll(&self.review.scroll)
+                            .size_full(),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+}

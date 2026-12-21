@@ -1,0 +1,1027 @@
+//! Shared presentation primitives.
+//!
+//! Colors and metrics follow Desktop's `app/styles/_variables.scss` (light) and
+//! `app/styles/themes/_dark.scss` (dark), resolved against the Primer color system
+//! that Desktop imports. Sass `darken`/`lighten` steps are precomputed in HSL.
+
+use gpui::{
+    App, ClickEvent, Div, ElementId, Hsla, Role, SharedString, Stateful, Svg, Window, div,
+    prelude::*, px, rgb, svg,
+};
+use std::borrow::Cow;
+
+#[path = "octicons_generated.rs"]
+mod octicons_generated;
+
+/// Desktop's metrics, in pixels.
+pub mod metrics {
+    /// `--font-size`.
+    pub const FONT_SIZE: f32 = 12.;
+    /// `--font-size-sm`.
+    pub const FONT_SIZE_SM: f32 = 11.;
+    /// `--font-size-md`, used for dialog titles.
+    pub const FONT_SIZE_MD: f32 = 14.;
+    /// `--toolbar-height`.
+    pub const TOOLBAR_HEIGHT: f32 = 50.;
+    /// `--tab-bar-height`.
+    pub const TAB_BAR_HEIGHT: f32 = 29.;
+    /// `--button-height` and `--text-field-height`.
+    pub const CONTROL_HEIGHT: f32 = 25.;
+    /// `--button-border-radius`.
+    pub const BUTTON_RADIUS: f32 = 6.;
+    /// Row height of Desktop's file and commit lists.
+    pub const LIST_ROW_HEIGHT: f32 = 29.;
+    /// Default Octicon size.
+    pub const ICON_SIZE: f32 = 16.;
+}
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    /// `--background-color`.
+    pub background: Hsla,
+    /// `--box-background-color`: sidebars, lists and panels.
+    pub surface: Hsla,
+    /// `--box-border-color`.
+    pub border: Hsla,
+    /// `--text-color`.
+    pub text: Hsla,
+    /// `--text-secondary-color`.
+    pub muted: Hsla,
+    /// `--focus-color` and selection accent.
+    pub accent: Hsla,
+    /// `--color-deleted`, used for errors.
+    pub alert: Hsla,
+    /// `--box-alt-background-color`.
+    pub surface_alt: Hsla,
+    /// `--box-border-contrast-color`: control borders.
+    pub border_strong: Hsla,
+    /// `--box-hover-background-color`.
+    pub hover: Hsla,
+    /// `--box-selected-background-color` (selected row without focus).
+    pub selected: Hsla,
+    /// `--button-background`.
+    pub button: Hsla,
+    /// `--button-hover-background`.
+    pub button_hover: Hsla,
+    /// `--button-text-color`.
+    pub button_text: Hsla,
+    /// `--secondary-button-background`.
+    pub secondary: Hsla,
+    /// `--secondary-button-hover-background`.
+    pub secondary_hover: Hsla,
+    pub toolbar: Hsla,
+    pub toolbar_border: Hsla,
+    pub toolbar_text: Hsla,
+    pub toolbar_muted: Hsla,
+    pub toolbar_hover: Hsla,
+    /// `--toolbar-button-active-background-color` (an open dropdown).
+    pub toolbar_active: Hsla,
+    pub toolbar_active_text: Hsla,
+    /// `--tab-bar-active-color`.
+    pub tab_active: Hsla,
+    pub status_new: Hsla,
+    pub status_deleted: Hsla,
+    pub status_modified: Hsla,
+    pub status_renamed: Hsla,
+    pub status_conflicted: Hsla,
+    pub diff_gutter: Hsla,
+    pub diff_line_number: Hsla,
+    pub diff_add: Hsla,
+    pub diff_add_gutter: Hsla,
+    pub diff_delete: Hsla,
+    pub diff_delete_gutter: Hsla,
+    pub diff_hunk: Hsla,
+    pub diff_hunk_text: Hsla,
+    pub syntax_keyword: Hsla,
+    pub syntax_string: Hsla,
+    pub syntax_number: Hsla,
+    pub syntax_comment: Hsla,
+    pub syntax_type: Hsla,
+}
+
+/// Primer color system (primer-support 4), as imported by Desktop.
+mod primer {
+    pub const WHITE: u32 = 0xffffff;
+    pub const GRAY_100: u32 = 0xf6f8fa;
+    pub const GRAY_200: u32 = 0xe1e4e8;
+    pub const GRAY_300: u32 = 0xd1d5da;
+    pub const GRAY_400: u32 = 0x959da5;
+    pub const GRAY_500: u32 = 0x6a737d;
+    pub const GRAY_600: u32 = 0x586069;
+    pub const GRAY_700: u32 = 0x444d56;
+    pub const GRAY_800: u32 = 0x2f363d;
+    pub const GRAY_900: u32 = 0x24292e;
+    pub const BLUE: u32 = 0x0366d6;
+    pub const BLUE_000: u32 = 0xf1f8ff;
+    pub const GREEN: u32 = 0x28a745;
+    pub const GREEN_600: u32 = 0x22863a;
+    pub const RED: u32 = 0xd73a49;
+    pub const RED_000: u32 = 0xffeef0;
+    pub const RED_100: u32 = 0xffdce0;
+    pub const RED_600: u32 = 0xcb2431;
+    pub const YELLOW_700: u32 = 0xdbab09;
+    pub const ORANGE: u32 = 0xf66a0a;
+    pub const ORANGE_800: u32 = 0xc24e00;
+}
+
+impl Palette {
+    pub fn new(dark: bool, high_contrast: bool) -> Self {
+        use primer::*;
+        if high_contrast {
+            return Self::high_contrast();
+        }
+        let c = |value: u32| -> Hsla { rgb(value).into() };
+        if dark {
+            Self {
+                background: c(GRAY_900),
+                surface: c(0x1d2125),
+                border: c(0x141414),
+                text: c(GRAY_100),
+                muted: c(GRAY_400),
+                accent: c(BLUE),
+                alert: c(RED),
+                surface_alt: c(0x2b3137),
+                border_strong: c(0x717b85),
+                hover: c(GRAY_800),
+                selected: c(GRAY_700),
+                button: c(BLUE),
+                button_hover: c(0x0372ef),
+                button_text: c(WHITE),
+                secondary: c(GRAY_800),
+                secondary_hover: c(GRAY_800),
+                toolbar: c(0x1d2125),
+                toolbar_border: c(0x141414),
+                toolbar_text: c(GRAY_100),
+                toolbar_muted: c(GRAY_400),
+                toolbar_hover: c(GRAY_800),
+                toolbar_active: c(GRAY_900),
+                toolbar_active_text: c(GRAY_100),
+                tab_active: c(BLUE),
+                status_new: c(GREEN),
+                status_deleted: c(RED),
+                status_modified: c(YELLOW_700),
+                status_renamed: c(BLUE),
+                status_conflicted: c(ORANGE),
+                diff_gutter: c(0x1d2125),
+                diff_line_number: c(GRAY_400),
+                diff_add: c(0x113a1b),
+                diff_add_gutter: c(0x0b2611),
+                diff_delete: c(0x450c0f),
+                diff_delete_gutter: c(0x2f090a),
+                diff_hunk: c(0x1d2125),
+                diff_hunk_text: c(GRAY_400),
+                syntax_keyword: c(0xf97583),
+                syntax_string: c(0x9ecbff),
+                syntax_number: c(0x79b8ff),
+                syntax_comment: c(GRAY_400),
+                syntax_type: c(0xb392f0),
+            }
+        } else {
+            Self {
+                background: c(WHITE),
+                surface: c(WHITE),
+                border: c(GRAY_200),
+                text: c(GRAY_900),
+                muted: c(GRAY_500),
+                accent: c(BLUE),
+                alert: c(RED_600),
+                surface_alt: c(GRAY_100),
+                border_strong: c(0x879099),
+                hover: c(GRAY_100),
+                selected: c(0xebeef1),
+                button: c(BLUE),
+                button_hover: c(0x0372ef),
+                button_text: c(WHITE),
+                secondary: c(GRAY_100),
+                secondary_hover: c(WHITE),
+                toolbar: c(GRAY_900),
+                toolbar_border: c(GRAY_900),
+                toolbar_text: c(WHITE),
+                toolbar_muted: c(GRAY_300),
+                toolbar_hover: c(GRAY_800),
+                toolbar_active: c(WHITE),
+                toolbar_active_text: c(GRAY_900),
+                tab_active: c(BLUE),
+                status_new: c(GREEN_600),
+                status_deleted: c(RED_600),
+                status_modified: c(0xaa8507),
+                status_renamed: c(BLUE),
+                status_conflicted: c(ORANGE_800),
+                diff_gutter: c(WHITE),
+                diff_line_number: c(GRAY_700),
+                diff_add: c(0xe6ffed),
+                diff_add_gutter: c(0xcdffd8),
+                diff_delete: c(RED_000),
+                diff_delete_gutter: c(RED_100),
+                diff_hunk: c(BLUE_000),
+                diff_hunk_text: c(GRAY_600),
+                syntax_keyword: c(RED),
+                syntax_string: c(0x032f62),
+                syntax_number: c(0x005cc5),
+                syntax_comment: c(GRAY_500),
+                syntax_type: c(0x6f42c1),
+            }
+        }
+    }
+
+    /// High contrast keeps the qualified P01 contrast values for the base tokens.
+    fn high_contrast() -> Self {
+        let c = |value: u32| -> Hsla { rgb(value).into() };
+        let (black, panel, white, soft, cyan, red) = (
+            c(0x000000),
+            c(0x141414),
+            c(0xffffff),
+            c(0xdfdfdf),
+            c(0x6beaff),
+            c(0xffa1a1),
+        );
+        Self {
+            background: black,
+            surface: panel,
+            border: white,
+            text: white,
+            muted: soft,
+            accent: cyan,
+            alert: red,
+            surface_alt: panel,
+            border_strong: white,
+            hover: c(0x2a2a2a),
+            selected: c(0x333333),
+            button: cyan,
+            button_hover: c(0xa8f2ff),
+            button_text: black,
+            secondary: panel,
+            secondary_hover: c(0x2a2a2a),
+            toolbar: black,
+            toolbar_border: white,
+            toolbar_text: white,
+            toolbar_muted: soft,
+            toolbar_hover: c(0x2a2a2a),
+            toolbar_active: white,
+            toolbar_active_text: black,
+            tab_active: cyan,
+            status_new: c(0x7ee787),
+            status_deleted: red,
+            status_modified: c(0xffd866),
+            status_renamed: cyan,
+            status_conflicted: c(0xffb86b),
+            diff_gutter: black,
+            diff_line_number: soft,
+            diff_add: c(0x003a10),
+            diff_add_gutter: c(0x002a0b),
+            diff_delete: c(0x4a0008),
+            diff_delete_gutter: c(0x330005),
+            diff_hunk: panel,
+            diff_hunk_text: soft,
+            syntax_keyword: c(0xff9ac1),
+            syntax_string: c(0xa5d6ff),
+            syntax_number: c(0x79c0ff),
+            syntax_comment: soft,
+            syntax_type: c(0xd2a8ff),
+        }
+    }
+}
+
+/// An Octicon symbol from Desktop's generated table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Octicon(&'static str);
+
+impl Octicon {
+    const PREFIX: &'static str = "octicons/";
+
+    /// The asset path that [`load_asset`] serves for this symbol.
+    pub fn path(self) -> SharedString {
+        format!("{}{}.svg", Self::PREFIX, self.0).into()
+    }
+}
+
+/// Serves `octicons/<name>.svg` from the compiled table. Other paths return `None`.
+pub fn load_asset(path: &str) -> Option<Cow<'static, [u8]>> {
+    let name = path.strip_prefix(Octicon::PREFIX)?.strip_suffix(".svg")?;
+    let (_, width, height, paths) = octicons_generated::SYMBOLS
+        .iter()
+        .find(|(symbol, ..)| *symbol == name)?;
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\">"
+    );
+    for data in *paths {
+        svg.push_str("<path fill-rule=\"evenodd\" d=\"");
+        svg.push_str(data);
+        svg.push_str("\"/>");
+    }
+    svg.push_str("</svg>");
+    Some(Cow::Owned(svg.into_bytes()))
+}
+
+/// Asset names served by [`load_asset`].
+pub fn list_assets() -> Vec<SharedString> {
+    octicons_generated::SYMBOLS
+        .iter()
+        .map(|(name, ..)| format!("{}{name}.svg", Octicon::PREFIX).into())
+        .collect()
+}
+
+/// A decorative Octicon. Accessible names belong to the enclosing control.
+pub fn octicon(symbol: Octicon, color: Hsla) -> Svg {
+    svg()
+        .path(symbol.path())
+        .size(px(metrics::ICON_SIZE))
+        .flex_none()
+        .text_color(color)
+}
+
+/// Desktop's default (secondary) button.
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    button_frame(id, label.clone(), enabled, colors, click)
+        .child(gpui::Text::new_inaccessible(label))
+}
+
+/// Desktop's primary (blue) button, used for a dialog's default action and Commit.
+pub fn primary_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    plain_button_frame(id, label.clone(), enabled, colors, click)
+        .child(gpui::Text::new_inaccessible(label))
+        .bg(if enabled {
+            colors.button
+        } else {
+            colors.button.opacity(0.6)
+        })
+        .border_color(colors.button)
+        .text_color(colors.button_text)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .when(enabled, |el| {
+            el.hover(|s| s.bg(colors.button_hover))
+                .focus(|s| s.border_color(colors.accent).bg(colors.button_hover))
+        })
+}
+
+pub(crate) fn button_frame(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    plain_button_frame(id, label, enabled, colors, click)
+        .when(enabled, |el| el.hover(|s| s.bg(colors.secondary_hover)))
+}
+
+/// [`button_frame`] without a hover style, for variants that set their own. GPUI allows
+/// one hover style per element.
+pub(crate) fn plain_button_frame(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id = id.into();
+    let accessibility_id = id.to_string();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .accessibility_id(accessibility_id)
+        .aria_label(label.into())
+        .when(!enabled, |element| {
+            element.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+        })
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_h(px(metrics::CONTROL_HEIGHT))
+        .px(px(10.))
+        .py(px(2.))
+        .whitespace_nowrap()
+        .rounded(px(metrics::BUTTON_RADIUS))
+        .border_1()
+        .border_color(colors.border_strong)
+        .bg(colors.secondary)
+        .text_size(px(metrics::FONT_SIZE))
+        .text_color(if enabled { colors.text } else { colors.muted })
+        .when(!enabled, |el| el.opacity(0.6))
+        .when(enabled, |el| {
+            el.focusable()
+                .tab_stop(true)
+                .focus(|s| {
+                    s.border_color(colors.accent)
+                        .bg(colors.accent.opacity(0.15))
+                })
+                .cursor_pointer()
+                .on_click(click)
+        })
+}
+
+/// Desktop's toolbar dropdown button: icon, small description and bold value, on the
+/// toolbar's own colors. Open dropdowns use the active colors.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn toolbar_button(
+    id: &'static str,
+    icon: Octicon,
+    title: &str,
+    detail: &str,
+    enabled: bool,
+    expanded: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (fg, secondary, bg) = if expanded {
+        (
+            colors.toolbar_active_text,
+            colors.muted,
+            colors.toolbar_active,
+        )
+    } else {
+        (colors.toolbar_text, colors.toolbar_muted, colors.toolbar)
+    };
+    let id = ElementId::from(id);
+    div()
+        .id(id.clone())
+        .role(Role::Button)
+        .accessibility_id(id.to_string())
+        .aria_label(SharedString::from(title.to_owned()))
+        .when(!enabled, |element| {
+            element.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+        })
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .h_full()
+        .min_w_0()
+        .px(px(10.))
+        .border_r_1()
+        .border_color(colors.toolbar_border)
+        .bg(bg)
+        .text_color(fg)
+        .when(!enabled, |el| el.opacity(0.6))
+        .when(enabled, |el| {
+            el.focusable()
+                .tab_stop(true)
+                .focus(|s| s.bg(colors.toolbar_hover))
+                .when(!expanded, |el| el.hover(|s| s.bg(colors.toolbar_hover)))
+                .cursor_pointer()
+                .on_click(click)
+        })
+        .child(octicon(icon, fg))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .flex_1()
+                .child(
+                    div()
+                        .text_size(px(metrics::FONT_SIZE_SM))
+                        .text_color(secondary)
+                        .truncate()
+                        .child(gpui::Text::new_inaccessible(title.to_owned().into())),
+                )
+                .child(
+                    div()
+                        .text_size(px(metrics::FONT_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(gpui::Text::new_inaccessible(detail.to_owned().into())),
+                ),
+        )
+}
+
+/// A borderless square button showing only an Octicon; `label` is its accessible name
+/// and tooltip.
+pub(crate) fn icon_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    symbol: Octicon,
+    enabled: bool,
+    pressed: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    plain_button_frame(id, label, enabled, colors, click)
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+        .size(px(metrics::CONTROL_HEIGHT))
+        .flex_none()
+        .justify_center()
+        .p_0()
+        .border_0()
+        .bg(if pressed {
+            colors.selected
+        } else {
+            gpui::transparent_black()
+        })
+        .when(enabled, |el| el.hover(|s| s.bg(colors.hover)))
+        .child(octicon(
+            symbol,
+            if pressed { colors.text } else { colors.muted },
+        ))
+}
+
+/// Desktop's checkbox: a 14px box, blue when checked, with a dash for mixed state.
+pub(crate) fn checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    state: gpui::Toggled,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let on = state != gpui::Toggled::False;
+    plain_button_frame(id, label, enabled, colors, click)
+        .role(Role::CheckBox)
+        .aria_toggled(state)
+        .size(px(14.))
+        .min_h(px(14.))
+        .flex_none()
+        .justify_center()
+        .p_0()
+        .gap_0()
+        .rounded(px(3.))
+        .border_color(if on {
+            colors.button
+        } else {
+            colors.border_strong
+        })
+        .bg(if on { colors.button } else { colors.background })
+        .when(enabled, |el| {
+            el.hover(|s| {
+                s.bg(if on {
+                    colors.button_hover
+                } else {
+                    colors.hover
+                })
+            })
+        })
+        .when(on, |el| {
+            el.child(
+                octicon(
+                    if state == gpui::Toggled::Mixed {
+                        Octicon::DASH
+                    } else {
+                        Octicon::CHECK
+                    },
+                    colors.button_text,
+                )
+                .size(px(12.)),
+            )
+        })
+}
+
+/// Desktop's danger button: a default button whose label turns red, for destructive
+/// actions such as discarding changes or deleting a branch.
+pub(crate) fn danger_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    plain_button_frame(id, label.clone(), enabled, colors, click)
+        .text_color(colors.alert)
+        .when(enabled, |el| {
+            el.hover(|s| s.bg(colors.alert).text_color(colors.button_text))
+        })
+        .child(gpui::Text::new_inaccessible(label))
+}
+
+/// Desktop's `LinkButton`: borderless blue text that underlines on hover.
+pub(crate) fn link_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    plain_button_frame(id, label.clone(), enabled, colors, click)
+        .role(Role::Link)
+        .min_h_0()
+        .p_0()
+        .border_0()
+        .rounded_none()
+        .bg(gpui::transparent_black())
+        .text_color(colors.accent)
+        .when(enabled, |el| el.hover(|s| s.underline()))
+        .child(gpui::Text::new_inaccessible(label))
+}
+
+/// A row of Desktop's `List`/`FilterList`: full width, 30px, no border, highlighted when
+/// selected and on hover; keyboard focus uses the active selection color. Callers add
+/// the row's icon and text; `label` is its accessible name.
+pub(crate) fn list_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    plain_button_frame(id, label, enabled, colors, click)
+        .role(Role::ListItem)
+        .aria_selected(selected)
+        .w_full()
+        .min_w_0()
+        .min_h(px(metrics::LIST_ROW_HEIGHT + 1.))
+        .px(px(10.))
+        .py_0()
+        .gap(px(8.))
+        .flex_none()
+        .border_0()
+        .rounded_none()
+        .bg(if selected {
+            colors.selected
+        } else {
+            gpui::transparent_black()
+        })
+        .when(enabled, |el| {
+            el.hover(|s| {
+                s.bg(if selected {
+                    colors.selected
+                } else {
+                    colors.hover
+                })
+            })
+            .focus(|s| s.bg(colors.button).text_color(colors.button_text))
+        })
+}
+
+/// Desktop's `filter-list-group-header`: a semibold label above a group of list rows.
+pub(crate) fn list_header(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    colors: Palette,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .role(Role::Heading)
+        .aria_level(2)
+        .aria_label(label.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(metrics::LIST_ROW_HEIGHT))
+        .px(px(10.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(colors.text)
+        .bg(colors.surface_alt)
+        .child(gpui::Text::new_inaccessible(label))
+}
+
+/// An item of Desktop's application menu: 30px, label with an optional accelerator on
+/// the right, blue when hovered or focused, dimmed when disabled.
+pub(crate) fn menu_item(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    plain_button_frame(id, label.clone(), enabled, colors, click)
+        .role(Role::MenuItem)
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .min_h(px(30.))
+        .pl(px(20.))
+        .pr(px(10.))
+        .py_0()
+        .gap(px(10.))
+        .border_0()
+        .rounded_none()
+        .bg(gpui::transparent_black())
+        .when(!enabled, |el| el.opacity(0.4))
+        .when(enabled, |el| {
+            el.hover(|s| s.bg(colors.button).text_color(colors.button_text))
+                .focus(|s| s.bg(colors.button).text_color(colors.button_text))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(gpui::Text::new_inaccessible(label)),
+        )
+}
+
+/// The muted accelerator text shown at the right of a [`menu_item`].
+pub(crate) fn accelerator(keys: &'static str) -> Div {
+    div()
+        .flex_none()
+        .opacity(0.7)
+        .child(gpui::Text::new_inaccessible(keys.into()))
+}
+
+/// The divider between groups of menu items.
+pub(crate) fn menu_separator(colors: Palette) -> Div {
+    div().flex_none().h(px(1.)).my(px(4.)).bg(colors.border)
+}
+
+/// One option of a segmented radio group, as Desktop shows theme and tab-size choices.
+pub(crate) fn segment(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    selected: bool,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    plain_button_frame(id, label.clone(), enabled, colors, click)
+        .role(Role::RadioButton)
+        .aria_toggled(if selected {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .aria_selected(selected)
+        .justify_center()
+        .when(selected, |el| {
+            el.bg(colors.button)
+                .border_color(colors.button)
+                .text_color(colors.button_text)
+        })
+        .when(enabled && !selected, |el| {
+            el.hover(|s| s.bg(colors.secondary_hover))
+        })
+        .child(gpui::Text::new_inaccessible(text.into()))
+}
+
+/// Desktop's radio button: a 14px circle, filled blue around a white dot when selected,
+/// followed by its label. The whole row is the click target.
+pub(crate) fn radio(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    plain_button_frame(id, label.clone(), enabled, colors, click)
+        .role(Role::RadioButton)
+        .aria_toggled(if selected {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .aria_selected(selected)
+        .gap_2()
+        .px_0()
+        .border_0()
+        .bg(gpui::transparent_black())
+        .focus(|s| s.bg(colors.hover))
+        .child(
+            div()
+                .flex_none()
+                .size(px(14.))
+                .rounded_full()
+                .border_1()
+                .border_color(if selected {
+                    colors.button
+                } else {
+                    colors.border_strong
+                })
+                .bg(if selected {
+                    colors.button
+                } else {
+                    colors.background
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |circle| {
+                    circle.child(div().size(px(6.)).rounded_full().bg(colors.button_text))
+                }),
+        )
+        .child(gpui::Text::new_inaccessible(label))
+}
+
+/// Severity of a [`banner`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BannerKind {
+    Info,
+    Error,
+}
+
+/// Desktop's dialog banner: a tinted, bordered message with an icon, shown at the top of a
+/// dialog body for progress, warnings and inline errors.
+pub(crate) fn banner(
+    id: impl Into<ElementId>,
+    message: impl Into<SharedString>,
+    kind: BannerKind,
+    colors: Palette,
+) -> Stateful<Div> {
+    let message = message.into();
+    let (tint, icon) = match kind {
+        BannerKind::Info => (colors.accent, Octicon::INFO),
+        BannerKind::Error => (colors.alert, Octicon::STOP),
+    };
+    div()
+        .id(id)
+        .role(if kind == BannerKind::Error {
+            Role::Alert
+        } else {
+            Role::Status
+        })
+        .aria_label(message.clone())
+        .flex()
+        .items_start()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded(px(metrics::BUTTON_RADIUS))
+        .border_1()
+        .border_color(tint.opacity(0.5))
+        .bg(tint.opacity(0.1))
+        .text_color(colors.text)
+        .child(octicon(icon, tint))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(gpui::Text::new_inaccessible(message)),
+        )
+}
+
+/// A form row: a label above its control, with an optional muted description below,
+/// following Desktop's `TextBox` and `Select` layout.
+pub(crate) fn field(label: &'static str, colors: Palette) -> Div {
+    div().flex().flex_col().gap_1().child(
+        div()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(colors.text)
+            .child(gpui::Text::new_inaccessible(label.into())),
+    )
+}
+
+/// A section heading inside a dialog, like the headings in Desktop's Repository Settings.
+pub(crate) fn section_heading(label: &'static str, colors: Palette) -> Div {
+    div()
+        .flex_none()
+        .pb_1()
+        .border_b_1()
+        .border_color(colors.border)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(colors.text)
+        .child(gpui::Text::new_inaccessible(label.into()))
+}
+
+/// A bordered box of [`list_row`]s, as Desktop frames lists inside dialogs.
+pub(crate) fn list_box(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    colors: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::List)
+        .aria_label(label)
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(metrics::BUTTON_RADIUS))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.background)
+}
+
+/// Muted explanatory text under a dialog field or section.
+pub(crate) fn hint(text: impl Into<SharedString>, colors: Palette) -> Div {
+    div()
+        .text_size(px(metrics::FONT_SIZE_SM))
+        .text_color(colors.muted)
+        .child(gpui::Text::new_inaccessible(text.into()))
+}
+
+/// Desktop's path label: dimmed directory followed by the file name.
+pub(crate) fn path_label(path: &str, colors: Palette) -> Div {
+    let (directory, name) = match path.rfind('/') {
+        Some(split) => (&path[..=split], &path[split + 1..]),
+        None => ("", path),
+    };
+    div()
+        .flex()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .when(!directory.is_empty(), |el| {
+            el.child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .truncate()
+                    .text_color(colors.muted)
+                    .child(gpui::Text::new_inaccessible(directory.to_owned().into())),
+            )
+        })
+        .child(
+            div()
+                .flex_none()
+                .max_w_full()
+                .truncate()
+                .child(gpui::Text::new_inaccessible(name.to_owned().into())),
+        )
+}
+
+/// The file-status icon Desktop shows beside a changed path.
+pub(crate) fn change_status_icon(change: &desktop_core::Change, colors: Palette) -> Svg {
+    use desktop_core::ChangeKind;
+    let codes = [change.index, change.worktree];
+    let (symbol, color) = match change.kind {
+        ChangeKind::Conflicted => (Octicon::ALERT, colors.status_conflicted),
+        ChangeKind::Renamed => (Octicon::DIFF_RENAMED, colors.status_renamed),
+        ChangeKind::Untracked => (Octicon::DIFF_ADDED, colors.status_new),
+        ChangeKind::Tracked if codes.contains(&b'D') => {
+            (Octicon::DIFF_REMOVED, colors.status_deleted)
+        }
+        ChangeKind::Tracked if codes.contains(&b'A') || codes.contains(&b'C') => {
+            (Octicon::DIFF_ADDED, colors.status_new)
+        }
+        ChangeKind::Tracked if codes.contains(&b'R') => {
+            (Octicon::DIFF_RENAMED, colors.status_renamed)
+        }
+        ChangeKind::Tracked => (Octicon::DIFF_MODIFIED, colors.status_modified),
+    };
+    octicon(symbol, color)
+}
+
+pub fn status(
+    id: &'static str,
+    message: impl Into<SharedString>,
+    error: bool,
+    colors: Palette,
+) -> Stateful<Div> {
+    let message = message.into();
+    div()
+        .id(id)
+        .role(if error { Role::Alert } else { Role::Status })
+        .aria_label(message.clone())
+        .text_color(if error { colors.alert } else { colors.muted })
+        .a11y_synthetic_children(move |tree| {
+            let node = tree.parent_node();
+            node.set_live(if error {
+                accesskit::Live::Assertive
+            } else {
+                accesskit::Live::Polite
+            });
+            node.set_live_atomic();
+        })
+        .child(gpui::Text::new_inaccessible(message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn octicon_assets_render_known_symbols() {
+        let svg = load_asset(&Octicon::REPO.path()).expect("repo symbol");
+        let svg = std::str::from_utf8(&svg).unwrap();
+        assert!(svg.starts_with("<svg") && svg.contains("<path") && svg.ends_with("</svg>"));
+        assert!(load_asset("octicons/not-a-symbol.svg").is_none());
+        assert!(load_asset("refresh.svg").is_none());
+        assert_eq!(list_assets().len(), octicons_generated::SYMBOLS.len());
+    }
+
+    #[test]
+    fn themes_keep_text_readable() {
+        fn luminance(color: Hsla) -> f32 {
+            let rgba = color.to_rgb();
+            let channel = |v: f32| {
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(rgba.r) + 0.7152 * channel(rgba.g) + 0.0722 * channel(rgba.b)
+        }
+        fn contrast(a: Hsla, b: Hsla) -> f32 {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+        for (dark, high) in [(false, false), (true, false), (true, true)] {
+            let p = Palette::new(dark, high);
+            assert!(contrast(p.text, p.background) >= 7.0);
+            assert!(contrast(p.text, p.surface) >= 7.0);
+            assert!(contrast(p.toolbar_text, p.toolbar) >= 7.0);
+            assert!(contrast(p.button_text, p.button) >= 4.5);
+            assert!(contrast(p.muted, p.background) >= 3.0);
+        }
+    }
+}

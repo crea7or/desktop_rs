@@ -1,0 +1,313 @@
+use super::*;
+use desktop_core::{SessionOutcome, Snapshot};
+use gpui::{AppContext, EntityInputHandler, TestAppContext, VisualTestContext};
+
+#[gpui::test]
+async fn component_dropdown_and_dialog_use_the_same_form_and_restore_selection(
+    cx: &mut TestAppContext,
+) {
+    use gpui_component::{
+        IndexPath, WindowExt,
+        select::{Select, SelectState},
+    };
+
+    let (shell, mut view) = open(cx).await;
+    let selected = shell.update_in(&mut view, |shell, window, cx| {
+        let selected = cx.new(|cx| {
+            SelectState::new(BRANCHES.to_vec(), Some(IndexPath::default()), window, cx)
+                .searchable(true)
+        });
+        let summary = shell.draft.summary.clone();
+        let description = shell.draft.description.clone();
+        window.open_dialog(cx, {
+            let selected = selected.clone();
+            move |dialog, _, _| {
+                dialog.title("Submit simulated draft?").child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(Select::new(&selected))
+                        .child(Input::new(&summary).aria_label("Commit summary"))
+                        .child(Textarea::new(&description).aria_label("Commit description")),
+                )
+            }
+        });
+        selected
+    });
+    view.run_until_parked();
+    shell.update_in(&mut view, |_, window, cx| {
+        assert!(window.has_active_dialog(cx));
+        assert_eq!(selected.read(cx).selected_value(), Some(&"main"));
+        selected.update(cx, |control, cx| {
+            control.set_selected_index(Some(IndexPath::default().row(1)), window, cx);
+        });
+        assert_eq!(selected.read(cx).selected_value(), Some(&"integration"));
+        window.close_dialog(cx);
+    });
+    view.run_until_parked();
+    shell.update_in(&mut view, |shell, window, cx| {
+        assert!(!window.has_active_dialog(cx));
+        assert_eq!(shell.branch, "main");
+        assert_eq!(shell.simulated_submissions, 0);
+    });
+}
+
+struct Ready;
+
+impl SessionService for Ready {
+    fn load(
+        &self,
+        _: RepositoryId,
+        _: Option<&Registration>,
+        _: desktop_core::CancelToken,
+    ) -> SessionOutcome {
+        SessionOutcome::Ready(Snapshot {
+            rows: 8,
+            inspection: None,
+        })
+    }
+}
+
+async fn open(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
+    let window = cx
+        .update(|cx| {
+            crate::init_components(cx);
+            bindings(cx);
+            cx.open_window(Default::default(), |window, cx| {
+                let mut settings = Preferences::default();
+                settings.onboarding = Onboarding::Ready;
+                let services = ShellServices {
+                    sessions: Arc::new(Ready),
+                    repositories: None,
+                    github: None,
+                    github_check_poll_interval: None,
+                    github_toast: None,
+                    assisted: None,
+                    managed_copilot: None,
+                    save: Arc::new(|_| Ok(())),
+                    capabilities: Capabilities::default(),
+                };
+                let shell = cx.new(|cx| Shell::new(settings, services, window, cx));
+                crate::component_root(shell, window, cx)
+            })
+        })
+        .await
+        .unwrap();
+    cx.run_until_parked();
+    let shell = cx.update(|cx| {
+        window
+            .update(cx, |root, _, _| {
+                root.view().clone().downcast::<Shell>().unwrap()
+            })
+            .unwrap()
+    });
+    (shell, VisualTestContext::from_window(*window, cx))
+}
+
+#[gpui::test]
+async fn picker_keyboard_focus_restores_and_blocks_background_actions(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    let before = shell.update_in(&mut window, |_, window, cx| window.focused(cx));
+    window.dispatch_action(OpenRepositories);
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert_eq!(shell.overlay, Some(Overlay::Repositories));
+        assert!(shell.search.focus_handle(cx).is_focused(window));
+    });
+    window.simulate_input("second");
+    let (changes, history) = if cfg!(target_os = "macos") {
+        ("cmd-1", "cmd-2")
+    } else {
+        ("ctrl-1", "ctrl-2")
+    };
+    window.simulate_keystrokes(history);
+    shell.update_in(&mut window, |shell, _, cx| {
+        assert!(shell.tab == Tab::Changes);
+        assert_eq!(shell.search.read(cx).value().as_str(), "second");
+    });
+    window.dispatch_action(CancelOverlay);
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert!(shell.overlay.is_none());
+        assert_eq!(window.focused(cx).as_ref(), before.as_ref());
+        assert_eq!(shell.active, None);
+    });
+    window.simulate_keystrokes(history);
+    shell.update_in(&mut window, |shell, _, _| {
+        assert!(shell.tab == Tab::History)
+    });
+    window.simulate_keystrokes(changes);
+    shell.update_in(&mut window, |shell, _, _| {
+        assert!(shell.tab == Tab::Changes)
+    });
+    window.dispatch_action(OpenRepositories);
+    shell.update_in(&mut window, |shell, _, cx| {
+        assert!(shell.search.read(cx).value().is_empty());
+    });
+}
+
+#[gpui::test]
+async fn composition_prevents_submit_and_cjk_emoji_survive_undo(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.load(RepositoryId(2), window, cx)
+    });
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert!(matches!(shell.session.state(), SessionState::Active(..)));
+        shell
+            .draft
+            .summary
+            .update(cx, |state, cx| state.set_value("Fix 🧑‍💻", window, cx));
+        shell.draft.description.update(cx, |state, cx| {
+            state.set_value("First line\n", window, cx);
+            state.replace_and_mark_text_in_range(None, "ni", Some(2..2), window, cx);
+            assert!(state.is_composing());
+        });
+        window.focus(&shell.draft.description.focus_handle(cx), cx);
+    });
+    window.dispatch_action(SubmitDraft);
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert!(shell.overlay.is_none());
+        shell.draft.description.update(cx, |state, cx| {
+            state.replace_text_in_range(None, "你好", window, cx);
+            assert!(!state.is_composing());
+            assert!(state.value().contains("你好"));
+        });
+    });
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    window.simulate_keystrokes(undo);
+    shell.update_in(&mut window, |shell, _, cx| {
+        assert_eq!(
+            shell.draft.description.read(cx).value().as_str(),
+            "First line\n"
+        );
+        assert_eq!(shell.draft.summary.read(cx).value().as_str(), "Fix 🧑‍💻");
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("行\n👩‍💻 cafe\u{301}".into()));
+    });
+    let paste = if cfg!(target_os = "macos") {
+        "cmd-a cmd-v"
+    } else {
+        "ctrl-a ctrl-v"
+    };
+    window.simulate_keystrokes(paste);
+    shell.update_in(&mut window, |shell, _, cx| {
+        assert_eq!(
+            shell.draft.description.read(cx).value().as_str(),
+            "行\n👩‍💻 cafe\u{301}"
+        );
+    });
+    window.simulate_keystrokes("backspace");
+    shell.update_in(&mut window, |shell, _, cx| {
+        assert_eq!(
+            shell.draft.description.read(cx).value().as_str(),
+            "行\n👩‍💻 caf"
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("👩‍💻".into()));
+    });
+    window.simulate_keystrokes(paste);
+    window.simulate_keystrokes("backspace");
+    shell.update_in(&mut window, |shell, _, cx| {
+        assert!(shell.draft.description.read(cx).value().is_empty());
+    });
+    window.dispatch_action(SubmitDraft);
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert_eq!(shell.overlay, Some(Overlay::ConfirmDraft));
+        shell.simulate_submission(window, cx);
+        shell.simulate_submission(window, cx);
+        assert_eq!(shell.simulated_submissions, 1);
+        assert!(shell.draft.summary.read(cx).value().is_empty());
+        assert!(shell.draft.description.read(cx).value().is_empty());
+    });
+}
+
+#[gpui::test]
+async fn draft_follows_repository_and_survives_refresh(cx: &mut TestAppContext) {
+    let (shell, mut view) = open(cx).await;
+    shell.update_in(&mut view, |shell, window, cx| {
+        let first = RepositoryId(1);
+        let second = RepositoryId(2);
+        shell.load(first, window, cx);
+        let first_editor = shell.draft.summary.clone();
+        first_editor.update(cx, |editor, cx| editor.set_value("First draft", window, cx));
+        shell.load(first, window, cx);
+        assert_eq!(shell.draft.summary, first_editor);
+
+        shell.load(second, window, cx);
+        assert!(shell.draft.summary.read(cx).value().is_empty());
+        shell.draft.description.update(cx, |editor, cx| {
+            editor.set_value("Second draft", window, cx);
+        });
+
+        shell.load(first, window, cx);
+        assert_eq!(shell.draft.summary, first_editor);
+        assert_eq!(shell.draft.summary.read(cx).value().as_str(), "First draft");
+        assert!(shell.draft.description.read(cx).value().is_empty());
+        shell.load(second, window, cx);
+        assert_eq!(
+            shell.draft.description.read(cx).value().as_str(),
+            "Second draft"
+        );
+    });
+}
+
+#[gpui::test]
+async fn folder_command_distinguishes_cancel_from_selection(cx: &mut TestAppContext) {
+    let (shell, mut view) = open(cx).await;
+    view.dispatch_action(OpenFolder);
+    view.run_until_parked();
+    assert!(cx.did_prompt_for_paths());
+    shell.update_in(&mut view, |shell, _, _| {
+        assert!(!shell.command_enabled(Command::Browse));
+    });
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories);
+        assert!(!options.files && !options.multiple);
+        None
+    });
+    view.run_until_parked();
+    shell.update_in(&mut view, |shell, _, _| {
+        assert!(shell.command_enabled(Command::Browse));
+        assert!(shell.notice.is_none());
+    });
+
+    view.dispatch_action(OpenFolder);
+    view.run_until_parked();
+    cx.simulate_path_prompt_response(|_| Some(vec![std::env::temp_dir().join("fixture")]));
+    view.run_until_parked();
+    shell.update_in(&mut view, |shell, _, _| {
+        assert!(shell.command_enabled(Command::Browse));
+        assert!(
+            shell
+                .notice
+                .as_ref()
+                .unwrap()
+                .starts_with("Folder selected.")
+        );
+        assert_eq!(shell.active, None);
+    });
+}
+
+#[gpui::test]
+async fn splitter_shortcuts_are_local_to_the_splitter(cx: &mut TestAppContext) {
+    let (shell, mut view) = open(cx).await;
+    let original_width = shell.update_in(&mut view, |shell, window, cx| {
+        window.focus(&shell.splitter_focus, cx);
+        shell.settings.sidebar
+    });
+    view.run_until_parked();
+    view.simulate_keystrokes("left");
+    let width = shell.update_in(&mut view, |shell, _, _| shell.settings.sidebar);
+    assert_eq!(width, original_width - 16);
+    view.dispatch_action(OpenRepositories);
+    view.run_until_parked();
+    view.simulate_input("second");
+    view.simulate_keystrokes("left");
+    shell.update_in(&mut view, |shell, _, _| {
+        assert_eq!(shell.settings.sidebar, width);
+    });
+}

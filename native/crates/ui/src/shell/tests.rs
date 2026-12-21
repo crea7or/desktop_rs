@@ -311,3 +311,46 @@ async fn splitter_shortcuts_are_local_to_the_splitter(cx: &mut TestAppContext) {
         assert_eq!(shell.settings.sidebar, width);
     });
 }
+
+#[gpui::test]
+async fn commits_skip_review_like_desktop_unless_a_safeguard_applies(cx: &mut TestAppContext) {
+    use desktop_core::{
+        CommitAttribution, CommitIdentity, CommitIntent, CommitSelection, IdentityPerson,
+        LocalAction, WorkingIndex,
+    };
+    let person = || IdentityPerson {
+        name: "Mona".into(),
+        email: "mona@example.com".into(),
+    };
+    let commit = |amend: bool, sign: bool, index: WorkingIndex| {
+        LocalAction::Commit(CommitIntent {
+            attribution: Some(CommitAttribution {
+                identity: CommitIdentity::Git,
+                author: person(),
+                committer: person(),
+                sign,
+            }),
+            summary: "Fix".into(),
+            body: String::new(),
+            coauthors: Vec::new(),
+            sign_off: false,
+            amend,
+            allow_empty: false,
+            selection: CommitSelection::Working {
+                whole: Vec::new(),
+                partial: Vec::new(),
+                basis: None,
+                index,
+            },
+        })
+    };
+    let (shell, mut view) = open(cx).await;
+    shell.update_in(&mut view, |shell, _, _| {
+        assert!(shell.commits_without_review(&commit(false, false, WorkingIndex::Clean)));
+        assert!(!shell.commits_without_review(&commit(true, false, WorkingIndex::Clean)));
+        assert!(!shell.commits_without_review(&commit(false, true, WorkingIndex::Clean)));
+        assert!(!shell.commits_without_review(&commit(false, false, WorkingIndex::Preserve(None))));
+        shell.settings.set(Key::ReviewCommits, Value::Toggle(true));
+        assert!(!shell.commits_without_review(&commit(false, false, WorkingIndex::Clean)));
+    });
+}

@@ -492,6 +492,70 @@ impl Shell {
         cx.notify();
     }
 
+    /// Desktop commits without a review step. The native review stays for amends, signed
+    /// commits, questionable identities, commits that keep the index as it is, and when the
+    /// "Review commits before committing" preference is on.
+    pub(super) fn commits_without_review(&self, action: &LocalAction) -> bool {
+        let LocalAction::Commit(intent) = action else {
+            return false;
+        };
+        !matches!(self.settings.value(Key::ReviewCommits), Value::Toggle(true))
+            && !intent.amend
+            && matches!(
+                &intent.selection,
+                CommitSelection::Working {
+                    index: WorkingIndex::Clean,
+                    ..
+                }
+            )
+            && intent.attribution.as_ref().is_some_and(|review| {
+                !review.sign && review.author.is_valid() && review.committer.is_valid()
+            })
+    }
+
+    /// The commit button's label, worded as Desktop words it unless commits are reviewed.
+    fn commit_button_label(&self) -> String {
+        let branch = self
+            .inspection()
+            .and_then(|inspection| inspection.status.branch.as_deref());
+        if matches!(self.settings.value(Key::ReviewCommits), Value::Toggle(true)) {
+            return match (self.draft.amend, branch) {
+                (true, _) => "Review amend…".into(),
+                (false, Some(branch)) => format!("Review commit to {branch}…"),
+                (false, None) => "Review commit…".into(),
+            };
+        }
+        let busy = self.local_task.is_some();
+        if self.draft.amend {
+            return if busy {
+                "Amending last commit…"
+            } else {
+                "Amend last commit"
+            }
+            .into();
+        }
+        if busy {
+            return "Committing…".into();
+        }
+        let files = self.inspection().map_or(0, |inspection| {
+            inspection
+                .status
+                .changes
+                .iter()
+                .filter(|change| self.changes.includes(change))
+                .count()
+        });
+        let files = match files {
+            0 => String::new(),
+            1 => "1 file ".into(),
+            count => format!("{count} files "),
+        };
+        match branch {
+            Some(branch) => format!("Commit {files}to {branch}"),
+            None => "Commit".into(),
+        }
+    }
+
     pub(super) fn local_commit_available(&self) -> bool {
         self.inspection().is_some_and(|inspection| {
             inspection.operation.is_none()
@@ -541,6 +605,9 @@ impl Shell {
         let show_coauthors =
             self.draft.show_coauthors || !self.draft.coauthors.read(cx).value().trim().is_empty();
         let show_options = self.draft.show_options || options.iter().any(|(_, _, on)| *on);
+        // Desktop's IdealSummaryLength.
+        let long_summary = matches!(self.settings.value(Key::CommitLength), Value::Toggle(true))
+            && self.draft.summary.read(cx).value().chars().count() > 50;
         div()
             .id("commit-composer")
             .p(px(10.))
@@ -555,7 +622,23 @@ impl Shell {
             .child(
                 Input::new(&self.draft.summary)
                     .aria_label("Commit summary")
-                    .disabled(!active),
+                    .disabled(!active)
+                    .when(long_summary, |input| {
+                        input.suffix(
+                            div()
+                                .id("summary-length-hint")
+                                .role(Role::Image)
+                                .aria_label(SUMMARY_HINT)
+                                .child(crate::controls::octicon(
+                                    crate::controls::Octicon::LIGHT_BULB,
+                                    colors.status_modified,
+                                ))
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(SUMMARY_HINT)
+                                        .build(window, cx)
+                                }),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -716,11 +799,7 @@ impl Shell {
             })
             .child(crate::controls::primary_button(
                 "commit-local",
-                match (self.draft.amend, self.inspection().and_then(|inspection| inspection.status.branch.as_deref())) {
-                    (true, _) => "Review amend…".into(),
-                    (false, Some(branch)) => format!("Review commit to {branch}…"),
-                    (false, None) => "Review commit…".into(),
-                },
+                self.commit_button_label(),
                 enabled && !self.draft.summary.read(cx).value().trim().is_empty(),
                 colors,
                 cx.listener(|this, _, window, cx| this.run(Command::Submit, window, cx)),
@@ -1017,13 +1096,17 @@ impl Shell {
                                 }
                             }
                             shell.notice = None;
-                            shell.show_local_confirmation(
-                                registration,
-                                request,
-                                detail,
-                                window,
-                                cx,
-                            );
+                            if shell.commits_without_review(&request.action) {
+                                shell.execute_local_request(registration, request, window, cx);
+                            } else {
+                                shell.show_local_confirmation(
+                                    registration,
+                                    request,
+                                    detail,
+                                    window,
+                                    cx,
+                                );
+                            }
                         }
                         Err(message) => {
                             shell.notice = Some(message.into());
@@ -2012,3 +2095,5 @@ impl Shell {
         }
     }
 }
+
+const SUMMARY_HINT: &str = "Great commit summaries contain fewer than 50 characters. Place extra information in the description field.";

@@ -91,6 +91,7 @@ pub enum Key {
     CustomShell,
     UseCustomEditor,
     UseCustomShell,
+    ReviewCommits,
 }
 
 pub struct Setting {
@@ -129,7 +130,7 @@ impl Setting {
 }
 
 impl Key {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Theme,
         Self::PromptDiscard,
         Self::PromptRemove,
@@ -158,6 +159,7 @@ impl Key {
         Self::CustomShell,
         Self::UseCustomEditor,
         Self::UseCustomShell,
+        Self::ReviewCommits,
     ];
 
     pub fn setting(self) -> Setting {
@@ -353,6 +355,14 @@ impl Key {
                 Integrations,
                 Scope::Profile,
                 Some(Capability::ExternalTools),
+                Toggle(false),
+            ),
+            // Desktop commits directly; the native review step is opt-in.
+            ReviewCommits => (
+                "Review commits before committing",
+                Behavior,
+                Scope::Profile,
+                None,
                 Toggle(false),
             ),
         };

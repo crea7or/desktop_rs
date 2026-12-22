@@ -64,3 +64,36 @@ jobs:
           } finally {
             Pop-Location
           }
+
+  windows-smoke:
+    # The UI Automation smoke test (tests/windows-preview.ps1) drives the installed preview
+    # through the foundation demo. GitHub's Windows runners run jobs in an interactive desktop
+    # session, which UI Automation needs.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain
+      - run: cargo build --locked -p desktop-native
+      - name: Package and install the preview
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'desktop-native.zip'
+          ./packaging/windows/package-preview.ps1 -Executable target/debug/desktop-native.exe -Destination $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'desktop-native-installed')
+      - name: UI Automation smoke test
+        shell: pwsh
+        run: |
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uia-smoke')
+          $executable = Join-Path $env:RUNNER_TEMP 'desktop-native-installed/desktop-native.exe'
+          ./tests/windows-preview.ps1 -Executable $executable -ScratchRoot $scratch.FullName -TimeoutScale 3
+      - name: Keep the smoke test's process logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-smoke-logs
+          path: |
+            ${{ runner.temp }}/uia-smoke/*.err
+            ${{ runner.temp }}/uia-smoke/*.out
+            ${{ runner.temp }}/uia-smoke/process-profile/diagnostics.log
+          if-no-files-found: ignore

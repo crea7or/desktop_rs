@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][string]$ScratchRoot
+    [Parameter(Mandatory)][string]$ScratchRoot,
+    # Multiplies every wait, for slower machines such as CI runners starting a cold executable.
+    [ValidateRange(1, 10)][int]$TimeoutScale = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,7 +35,7 @@ function Start-Preview {
 
 function Wait-For {
     param([string]$Description, [scriptblock]$Condition)
-    $deadline = (Get-Date).AddSeconds(8)
+    $deadline = (Get-Date).AddSeconds(8 * $TimeoutScale)
     do {
         $result = & $Condition
         if ($result) { return $result }
@@ -131,15 +133,19 @@ function Window-Of {
     $owned = [Windows.Automation.AndCondition]::new(
         [Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, $Process.Id),
         [Windows.Automation.PropertyCondition]::new($element::ClassNameProperty, 'Zed::Window'))
+    # Resolve the window again until it exposes content: an element resolved before GPUI
+    # registers its accessibility provider comes from the default window proxy and never
+    # gains children.
     Wait-For 'native window' {
         if ($Process.HasExited) { throw "Native process exited early: $($Process.ExitCode)." }
-        $element::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $owned)
+        $found = $element::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $owned)
+        if ($found -and $found.FindFirst($descendants, [Windows.Automation.Condition]::TrueCondition)) { $found }
     }
 }
 
 function Has-Exited {
     param([Diagnostics.Process]$Process, [int]$Expected = 0)
-    if (!$Process.WaitForExit(8000) -or $Process.ExitCode -ne $Expected) {
+    if (!$Process.WaitForExit(8000 * $TimeoutScale) -or $Process.ExitCode -ne $Expected) {
         throw "Unexpected native process termination, expected exit $Expected."
     }
 }

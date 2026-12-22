@@ -1,9 +1,9 @@
 use desktop_core::{
-    BranchComparison, CancelToken, Change, Commit, CommitReceipt, ComparisonRange, ComparisonSide,
-    CreateRepository, HistoryCursor, HistoryPage, HistoryReadError, LocalAction, LocalOutcome,
-    LocalRequest, Registration, RegistrationLocation, RepositoryId, RepositoryService,
-    RepositoryWatch, SessionOutcome, SessionService, Snapshot, SyncKind, SyncPreferences,
-    SyncReview, Worktree,
+    AssistedSources, BranchComparison, CancelToken, Change, Commit, CommitReceipt, ComparisonRange,
+    ComparisonSide, CreateRepository, HistoryCursor, HistoryPage, HistoryReadError, LocalAction,
+    LocalOutcome, LocalRequest, LocalWrites, Registration, RegistrationLocation, RemoteOperations,
+    RepositoryId, RepositoryReads, RepositoryWatch, SessionOutcome, SessionService, Snapshot,
+    SyncKind, SyncPreferences, SyncReview, Worktree,
 };
 use desktop_git::{Error, Git};
 use desktop_storage::Store;
@@ -325,24 +325,7 @@ fn failed(error: impl std::fmt::Display) -> desktop_core::ServiceError {
     error.to_string().into()
 }
 
-impl RepositoryService for GitRepositories {
-    fn github_prune_candidates(
-        &self,
-        registration: &Registration,
-        remote: &desktop_core::GitHubRemote,
-        cancel: &CancelToken,
-    ) -> Result<Vec<desktop_core::GitHubPruneCandidate>, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.github_prune_candidates(
-                &worktree,
-                remote,
-                std::time::SystemTime::now(),
-                cancel,
-            ))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
+impl RepositoryReads for GitRepositories {
     fn summary(
         &self,
         registration: &Registration,
@@ -368,52 +351,258 @@ impl RepositoryService for GitRepositories {
         })
         .map_err(desktop_core::ServiceError::from)
     }
-    fn collaboration_remotes(
+
+    fn worktrees(
         &self,
         registration: &Registration,
         cancel: &CancelToken,
-    ) -> Result<desktop_core::RemoteInventory, desktop_core::ServiceError> {
+    ) -> Result<Vec<desktop_core::WorktreeEntry>, desktop_core::ServiceError> {
         self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.collaboration_remotes(&worktree, cancel))
+            Ok::<_, Error>(self.git.list_worktrees(&worktree, cancel))
         })
         .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
-    fn compare_pull_paths(
+
+    fn commit_identity(
+        &self,
+        registration: &Registration,
+    ) -> Result<desktop_core::CommitIdentity, desktop_core::ServiceError> {
+        self.store
+            .lock()
+            .map_err(|_| "The native profile is unavailable.".to_owned())?
+            .commit_identity(registration)
+            .map_err(failed)
+    }
+
+    fn recovery_review(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::RecoveryReview, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.recovery_review(&worktree, cancel))
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn stash_files(
+        &self,
+        registration: &Registration,
+        stash: &desktop_core::ObjectId,
+        cancel: &CancelToken,
+    ) -> Result<Vec<desktop_core::StashFile>, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.stash_files(&worktree, stash, cancel))
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn ignore_file(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<Option<String>, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.ignore_file(&worktree))
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn local_path(
+        &self,
+        registration: &Registration,
+        path: Option<&desktop_core::GitPath>,
+        cancel: &CancelToken,
+    ) -> Result<std::path::PathBuf, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.local_path(&worktree, path))
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn diff(
+        &self,
+        registration: &Registration,
+        query: &desktop_core::DiffQuery,
+        expanded_limit: bool,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::DiffReview, desktop_core::DiffError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.diff_review_with_limit(
+                &worktree,
+                query,
+                expanded_limit,
+                cancel,
+            ))
+        })
+        .map_err(|error| desktop_core::DiffError::Unavailable(error.to_string()))?
+    }
+
+    fn open(
+        &self,
+        path: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Registration, desktop_core::ServiceError> {
+        let worktree = self
+            .git
+            .discover(path, cancel)
+            .map_err(desktop_core::ServiceError::from)?;
+        let location = self
+            .location(&worktree, cancel)
+            .map_err(desktop_core::ServiceError::from)?;
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
+        self.store
+            .lock()
+            .map_err(|_| "The profile writer is unavailable.".to_owned())?
+            .register_worktree(&worktree, location)
+            .map_err(failed)
+    }
+
+    fn locate(
+        &self,
+        registration: &Registration,
+        path: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Registration, desktop_core::ServiceError> {
+        let worktree = self
+            .git
+            .discover(path, cancel)
+            .map_err(desktop_core::ServiceError::from)?;
+        let location = self
+            .location(&worktree, cancel)
+            .map_err(desktop_core::ServiceError::from)?;
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| "The profile writer is unavailable.".to_owned())?;
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
+        store
+            .relocate(registration, &worktree, location)
+            .map_err(failed)
+    }
+
+    fn forget(&self, registration: &Registration) -> Result<(), desktop_core::ServiceError> {
+        self.store
+            .lock()
+            .map_err(|_| "The profile writer is unavailable.".to_owned())?
+            .forget(registration)
+            .map_err(failed)
+    }
+
+    fn set_alias(
+        &self,
+        registration: &Registration,
+        alias: Option<String>,
+    ) -> Result<Registration, desktop_core::ServiceError> {
+        self.store
+            .lock()
+            .map_err(|_| "The profile writer is unavailable.".to_owned())?
+            .set_alias(registration, alias)
+            .map_err(failed)
+    }
+
+    fn open_main(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<Registration, desktop_core::ServiceError> {
+        let Some((worktree, expected)) = self.saved_main(registration, cancel) else {
+            return Err(
+                "The main worktree location is unavailable. Use Open Folder to choose it.".into(),
+            );
+        };
+        let location = self
+            .location(&worktree, cancel)
+            .map_err(desktop_core::ServiceError::from)?;
+        if worktree.root == registration.path
+            || worktree.git_dir != worktree.common_dir
+            || location.common_identity != expected
+        {
+            return Err("The saved main worktree points to a different repository.".into());
+        }
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| "The profile writer is unavailable.".to_owned())?;
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
+        store.register_worktree(&worktree, location).map_err(failed)
+    }
+
+    fn changed_paths(
+        &self,
+        registration: &Registration,
+        commits: &[Commit],
+        cancel: &CancelToken,
+    ) -> Result<Vec<Change>, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            self.git
+                .changed_paths_for_commits(&worktree, commits, cancel)
+        })
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn watch(
+        &self,
+        worktree: &Worktree,
+        invalidate: Box<dyn Fn() + Send>,
+    ) -> Result<Box<dyn RepositoryWatch>, desktop_core::ServiceError> {
+        desktop_platform::watch_worktree(worktree, invalidate).map_err(|_| {
+            "Folder monitoring is unavailable. You can refresh the repository with F5.".into()
+        })
+    }
+
+    fn history_page(
+        &self,
+        registration: &Registration,
+        cursor: &HistoryCursor,
+        cancel: &CancelToken,
+    ) -> Result<HistoryPage, HistoryReadError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            self.git.history_page(&worktree, cursor, cancel)
+        })
+        .map_err(history_error)
+    }
+
+    fn compare(
         &self,
         registration: &Registration,
         range: &ComparisonRange,
         cancel: &CancelToken,
-    ) -> Result<(BranchComparison, Vec<Change>), desktop_core::ServiceError> {
+    ) -> Result<BranchComparison, HistoryReadError> {
         self.read_worktree(registration, cancel, |worktree| {
-            self.git.compare_pull_paths(&worktree, range, cancel)
+            self.git.compare(&worktree, range, cancel)
         })
-        .map_err(desktop_core::ServiceError::from)
-    }
-    fn github_assignment(
-        &self,
-        registration: &Registration,
-        origin: &str,
-    ) -> Result<Option<desktop_core::GitHubAccount>, desktop_core::ServiceError> {
-        self.store
-            .lock()
-            .map_err(|_| "The profile reader is unavailable.")?
-            .github_assignment(registration, origin)
-            .map_err(|_| "Could not read the repository's GitHub assignment.".into())
+        .map_err(history_error)
     }
 
-    fn assign_github_account(
+    fn comparison_page(
         &self,
         registration: &Registration,
-        origin: &str,
-        account: Option<&desktop_core::GitHubAccount>,
-    ) -> Result<(), desktop_core::ServiceError> {
-        self.store
-            .lock()
-            .map_err(|_| "The profile writer is unavailable.")?
-            .assign_github_account(registration, origin, account)
-            .map_err(|_| "Could not save the repository's GitHub assignment.".into())
+        range: &ComparisonRange,
+        side: ComparisonSide,
+        cursor: &HistoryCursor,
+        cancel: &CancelToken,
+    ) -> Result<HistoryPage, HistoryReadError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            self.git
+                .comparison_page(&worktree, range, side, cursor, cancel)
+        })
+        .map_err(history_error)
     }
+}
+
+impl LocalWrites for GitRepositories {
     fn review_reset(
         &self,
         registration: &Registration,
@@ -427,6 +616,7 @@ impl RepositoryService for GitRepositories {
         .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
+
     fn review_squash_merge(
         &self,
         registration: &Registration,
@@ -574,17 +764,6 @@ impl RepositoryService for GitRepositories {
         .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
-    fn worktrees(
-        &self,
-        registration: &Registration,
-        cancel: &CancelToken,
-    ) -> Result<Vec<desktop_core::WorktreeEntry>, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.list_worktrees(&worktree, cancel))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
 
     fn create_worktree(
         &self,
@@ -672,213 +851,6 @@ impl RepositoryService for GitRepositories {
         .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
-    fn review_ssh_host(
-        &self,
-        registration: &Registration,
-        remote: &str,
-        push: bool,
-        key: &str,
-        expected: &desktop_core::Status,
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::SshHostReview, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(
-                self.git
-                    .review_ssh_host(&worktree, remote, push, key, expected, cancel),
-            )
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-    fn pending_tags(
-        &self,
-        registration: &Registration,
-        remote: &str,
-        cancel: &CancelToken,
-    ) -> Result<Vec<desktop_core::PendingTag>, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.pending_tags(&worktree, remote, cancel))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-    fn review_remote_ref(
-        &self,
-        registration: &Registration,
-        edit: desktop_core::RemoteRefEdit,
-        expected: &desktop_core::Status,
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::RemoteRefReview, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(
-                self.git
-                    .review_remote_ref(&worktree, edit, expected, cancel),
-            )
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-
-    fn review_remote_edit(
-        &self,
-        registration: &Registration,
-        edit: desktop_core::RemoteEdit,
-        expected: &desktop_core::Status,
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::RemoteEditReview, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(
-                self.git
-                    .review_remote_edit(&worktree, edit, expected, cancel),
-            )
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-
-    fn clone_local(
-        &self,
-        request: desktop_core::CloneRepository,
-        cancel: &CancelToken,
-    ) -> Result<Registration, desktop_core::ServiceError> {
-        self.with_destination(&request.destination, |target| {
-            self.git.clone_repository(target, &request, cancel)?;
-            self.open(target, &CancelToken::default()).map_err(|error| {
-                desktop_core::ServiceError::new(error.kind, format!("The clone is on disk, but registration failed. Open its folder to retry registration. {error}"))
-            })
-        })
-    }
-
-    fn reclone_missing(
-        &self,
-        registration: &Registration,
-        request: desktop_core::CloneRepository,
-        cancel: &CancelToken,
-    ) -> Result<Registration, desktop_core::ServiceError> {
-        if !registration
-            .path
-            .symlink_metadata()
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        {
-            return Err(
-                "The original folder now exists. Refresh or locate it before re-cloning.".into(),
-            );
-        }
-        self.with_destination(&request.destination, |target| {
-            self.git.clone_repository(target, &request, cancel)?;
-            let verify = CancelToken::default();
-            let register = || -> Result<Registration, desktop_core::ServiceError> {
-                let worktree = self
-                    .git
-                    .discover(target, &verify)
-                    .map_err(desktop_core::ServiceError::from)?;
-                let location = self
-                    .location(&worktree, &verify)
-                    .map_err(desktop_core::ServiceError::from)?;
-                if registration.path != worktree.root
-                    && !registration
-                        .path
-                        .symlink_metadata()
-                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-                {
-                    return Err("The original folder reappeared.".into());
-                }
-                self.store
-                    .lock()
-                    .map_err(|_| "The profile writer is unavailable.".to_owned())?
-                    .replace_missing_worktree(registration, &worktree, location)
-                    .map_err(failed)
-            };
-            register().map_err(|error| {
-                desktop_core::ServiceError::new(
-                    error.kind,
-                    format!("The clone is on disk, but the registration was not replaced. {error}"),
-                )
-            })
-        })
-    }
-
-    fn review_sync(
-        &self,
-        registration: &Registration,
-        kind: desktop_core::SyncKind,
-        remote: Option<&str>,
-        expected: &desktop_core::Status,
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::SyncReview, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(
-                self.git
-                    .review_sync(&worktree, kind, remote, expected, cancel),
-            )
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-
-    fn remote_inventory(
-        &self,
-        registration: &Registration,
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::RemoteInventory, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            self.git.remote_inventory(&worktree, cancel)
-        })
-        .map_err(desktop_core::ServiceError::from)
-    }
-
-    fn capture_conflict_suggestion(
-        &self,
-        registration: &Registration,
-        expected: &desktop_core::Status,
-        operation: &desktop_core::OperationDetails,
-        path: &desktop_core::GitPath,
-        snapshot_id: String,
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::CapturedConflict, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.capture_conflict_suggestion(
-                &worktree,
-                expected,
-                operation,
-                path,
-                snapshot_id,
-                cancel,
-            ))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-
-    fn capture_assisted_content(
-        &self,
-        registration: &Registration,
-        expected: &desktop_core::Status,
-        selection: &[desktop_core::AssistedSelectedPath],
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::AssistedCapture, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(
-                self.git
-                    .capture_assisted_content(&worktree, expected, selection, cancel),
-            )
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-
-    fn capture_assisted_index(
-        &self,
-        registration: &Registration,
-        expected: &desktop_core::Status,
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::StagedBasis, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.capture_assisted_index(&worktree, expected, cancel))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
 
     fn capture_index(
         &self,
@@ -892,50 +864,7 @@ impl RepositoryService for GitRepositories {
         .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
-    fn commit_identity(
-        &self,
-        registration: &Registration,
-    ) -> Result<desktop_core::CommitIdentity, desktop_core::ServiceError> {
-        self.store
-            .lock()
-            .map_err(|_| "The native profile is unavailable.".to_owned())?
-            .commit_identity(registration)
-            .map_err(failed)
-    }
-    fn recovery_review(
-        &self,
-        registration: &Registration,
-        cancel: &CancelToken,
-    ) -> Result<desktop_core::RecoveryReview, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.recovery_review(&worktree, cancel))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-    fn stash_files(
-        &self,
-        registration: &Registration,
-        stash: &desktop_core::ObjectId,
-        cancel: &CancelToken,
-    ) -> Result<Vec<desktop_core::StashFile>, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.stash_files(&worktree, stash, cancel))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
-    fn ignore_file(
-        &self,
-        registration: &Registration,
-        cancel: &CancelToken,
-    ) -> Result<Option<String>, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.ignore_file(&worktree))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
+
     fn save_ignore_file(
         &self,
         registration: &Registration,
@@ -949,6 +878,7 @@ impl RepositoryService for GitRepositories {
         .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
+
     fn commit_attribution(
         &self,
         registration: &Registration,
@@ -971,6 +901,7 @@ impl RepositoryService for GitRepositories {
         .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
+
     fn launch_tool(
         &self,
         registration: &Registration,
@@ -1005,18 +936,7 @@ impl RepositoryService for GitRepositories {
         })
         .map_err(desktop_core::ServiceError::from)?
     }
-    fn local_path(
-        &self,
-        registration: &Registration,
-        path: Option<&desktop_core::GitPath>,
-        cancel: &CancelToken,
-    ) -> Result<std::path::PathBuf, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.local_path(&worktree, path))
-        })
-        .map_err(desktop_core::ServiceError::from)?
-        .map_err(desktop_core::ServiceError::from)
-    }
+
     fn capture_commit(
         &self,
         registration: &Registration,
@@ -1030,6 +950,7 @@ impl RepositoryService for GitRepositories {
         .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
+
     fn create_local(
         &self,
         request: CreateRepository,
@@ -1248,6 +1169,232 @@ impl RepositoryService for GitRepositories {
         };
         LocalOutcome::Applied(format!("{local} {detail}"))
     }
+}
+
+impl RemoteOperations for GitRepositories {
+    fn github_prune_candidates(
+        &self,
+        registration: &Registration,
+        remote: &desktop_core::GitHubRemote,
+        cancel: &CancelToken,
+    ) -> Result<Vec<desktop_core::GitHubPruneCandidate>, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.github_prune_candidates(
+                &worktree,
+                remote,
+                std::time::SystemTime::now(),
+                cancel,
+            ))
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn collaboration_remotes(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::RemoteInventory, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.collaboration_remotes(&worktree, cancel))
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn compare_pull_paths(
+        &self,
+        registration: &Registration,
+        range: &ComparisonRange,
+        cancel: &CancelToken,
+    ) -> Result<(BranchComparison, Vec<Change>), desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            self.git.compare_pull_paths(&worktree, range, cancel)
+        })
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn github_assignment(
+        &self,
+        registration: &Registration,
+        origin: &str,
+    ) -> Result<Option<desktop_core::GitHubAccount>, desktop_core::ServiceError> {
+        self.store
+            .lock()
+            .map_err(|_| "The profile reader is unavailable.")?
+            .github_assignment(registration, origin)
+            .map_err(|_| "Could not read the repository's GitHub assignment.".into())
+    }
+
+    fn assign_github_account(
+        &self,
+        registration: &Registration,
+        origin: &str,
+        account: Option<&desktop_core::GitHubAccount>,
+    ) -> Result<(), desktop_core::ServiceError> {
+        self.store
+            .lock()
+            .map_err(|_| "The profile writer is unavailable.")?
+            .assign_github_account(registration, origin, account)
+            .map_err(|_| "Could not save the repository's GitHub assignment.".into())
+    }
+
+    fn review_ssh_host(
+        &self,
+        registration: &Registration,
+        remote: &str,
+        push: bool,
+        key: &str,
+        expected: &desktop_core::Status,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::SshHostReview, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(
+                self.git
+                    .review_ssh_host(&worktree, remote, push, key, expected, cancel),
+            )
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn pending_tags(
+        &self,
+        registration: &Registration,
+        remote: &str,
+        cancel: &CancelToken,
+    ) -> Result<Vec<desktop_core::PendingTag>, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.pending_tags(&worktree, remote, cancel))
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn review_remote_ref(
+        &self,
+        registration: &Registration,
+        edit: desktop_core::RemoteRefEdit,
+        expected: &desktop_core::Status,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::RemoteRefReview, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(
+                self.git
+                    .review_remote_ref(&worktree, edit, expected, cancel),
+            )
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn review_remote_edit(
+        &self,
+        registration: &Registration,
+        edit: desktop_core::RemoteEdit,
+        expected: &desktop_core::Status,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::RemoteEditReview, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(
+                self.git
+                    .review_remote_edit(&worktree, edit, expected, cancel),
+            )
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn clone_local(
+        &self,
+        request: desktop_core::CloneRepository,
+        cancel: &CancelToken,
+    ) -> Result<Registration, desktop_core::ServiceError> {
+        self.with_destination(&request.destination, |target| {
+            self.git.clone_repository(target, &request, cancel)?;
+            self.open(target, &CancelToken::default()).map_err(|error| {
+                desktop_core::ServiceError::new(error.kind, format!("The clone is on disk, but registration failed. Open its folder to retry registration. {error}"))
+            })
+        })
+    }
+
+    fn reclone_missing(
+        &self,
+        registration: &Registration,
+        request: desktop_core::CloneRepository,
+        cancel: &CancelToken,
+    ) -> Result<Registration, desktop_core::ServiceError> {
+        if !registration
+            .path
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(
+                "The original folder now exists. Refresh or locate it before re-cloning.".into(),
+            );
+        }
+        self.with_destination(&request.destination, |target| {
+            self.git.clone_repository(target, &request, cancel)?;
+            let verify = CancelToken::default();
+            let register = || -> Result<Registration, desktop_core::ServiceError> {
+                let worktree = self
+                    .git
+                    .discover(target, &verify)
+                    .map_err(desktop_core::ServiceError::from)?;
+                let location = self
+                    .location(&worktree, &verify)
+                    .map_err(desktop_core::ServiceError::from)?;
+                if registration.path != worktree.root
+                    && !registration
+                        .path
+                        .symlink_metadata()
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                {
+                    return Err("The original folder reappeared.".into());
+                }
+                self.store
+                    .lock()
+                    .map_err(|_| "The profile writer is unavailable.".to_owned())?
+                    .replace_missing_worktree(registration, &worktree, location)
+                    .map_err(failed)
+            };
+            register().map_err(|error| {
+                desktop_core::ServiceError::new(
+                    error.kind,
+                    format!("The clone is on disk, but the registration was not replaced. {error}"),
+                )
+            })
+        })
+    }
+
+    fn review_sync(
+        &self,
+        registration: &Registration,
+        kind: desktop_core::SyncKind,
+        remote: Option<&str>,
+        expected: &desktop_core::Status,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::SyncReview, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(
+                self.git
+                    .review_sync(&worktree, kind, remote, expected, cancel),
+            )
+        })
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn remote_inventory(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::RemoteInventory, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            self.git.remote_inventory(&worktree, cancel)
+        })
+        .map_err(desktop_core::ServiceError::from)
+    }
 
     fn sync_preferences(
         &self,
@@ -1286,180 +1433,59 @@ impl RepositoryService for GitRepositories {
         }
         Some(self.mutate_local(registration, request, cancel))
     }
+}
 
-    fn diff(
+impl AssistedSources for GitRepositories {
+    fn capture_conflict_suggestion(
         &self,
         registration: &Registration,
-        query: &desktop_core::DiffQuery,
-        expanded_limit: bool,
+        expected: &desktop_core::Status,
+        operation: &desktop_core::OperationDetails,
+        path: &desktop_core::GitPath,
+        snapshot_id: String,
         cancel: &CancelToken,
-    ) -> Result<desktop_core::DiffReview, desktop_core::DiffError> {
+    ) -> Result<desktop_core::CapturedConflict, desktop_core::ServiceError> {
         self.read_worktree(registration, cancel, |worktree| {
-            Ok::<_, Error>(self.git.diff_review_with_limit(
+            Ok::<_, Error>(self.git.capture_conflict_suggestion(
                 &worktree,
-                query,
-                expanded_limit,
+                expected,
+                operation,
+                path,
+                snapshot_id,
                 cancel,
             ))
         })
-        .map_err(|error| desktop_core::DiffError::Unavailable(error.to_string()))?
-    }
-
-    fn open(
-        &self,
-        path: &Path,
-        cancel: &CancelToken,
-    ) -> Result<Registration, desktop_core::ServiceError> {
-        let worktree = self
-            .git
-            .discover(path, cancel)
-            .map_err(desktop_core::ServiceError::from)?;
-        let location = self
-            .location(&worktree, cancel)
-            .map_err(desktop_core::ServiceError::from)?;
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled.into());
-        }
-        self.store
-            .lock()
-            .map_err(|_| "The profile writer is unavailable.".to_owned())?
-            .register_worktree(&worktree, location)
-            .map_err(failed)
-    }
-
-    fn locate(
-        &self,
-        registration: &Registration,
-        path: &Path,
-        cancel: &CancelToken,
-    ) -> Result<Registration, desktop_core::ServiceError> {
-        let worktree = self
-            .git
-            .discover(path, cancel)
-            .map_err(desktop_core::ServiceError::from)?;
-        let location = self
-            .location(&worktree, cancel)
-            .map_err(desktop_core::ServiceError::from)?;
-        let store = self
-            .store
-            .lock()
-            .map_err(|_| "The profile writer is unavailable.".to_owned())?;
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled.into());
-        }
-        store
-            .relocate(registration, &worktree, location)
-            .map_err(failed)
-    }
-
-    fn forget(&self, registration: &Registration) -> Result<(), desktop_core::ServiceError> {
-        self.store
-            .lock()
-            .map_err(|_| "The profile writer is unavailable.".to_owned())?
-            .forget(registration)
-            .map_err(failed)
-    }
-
-    fn set_alias(
-        &self,
-        registration: &Registration,
-        alias: Option<String>,
-    ) -> Result<Registration, desktop_core::ServiceError> {
-        self.store
-            .lock()
-            .map_err(|_| "The profile writer is unavailable.".to_owned())?
-            .set_alias(registration, alias)
-            .map_err(failed)
-    }
-
-    fn open_main(
-        &self,
-        registration: &Registration,
-        cancel: &CancelToken,
-    ) -> Result<Registration, desktop_core::ServiceError> {
-        let Some((worktree, expected)) = self.saved_main(registration, cancel) else {
-            return Err(
-                "The main worktree location is unavailable. Use Open Folder to choose it.".into(),
-            );
-        };
-        let location = self
-            .location(&worktree, cancel)
-            .map_err(desktop_core::ServiceError::from)?;
-        if worktree.root == registration.path
-            || worktree.git_dir != worktree.common_dir
-            || location.common_identity != expected
-        {
-            return Err("The saved main worktree points to a different repository.".into());
-        }
-        let store = self
-            .store
-            .lock()
-            .map_err(|_| "The profile writer is unavailable.".to_owned())?;
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled.into());
-        }
-        store.register_worktree(&worktree, location).map_err(failed)
-    }
-
-    fn changed_paths(
-        &self,
-        registration: &Registration,
-        commits: &[Commit],
-        cancel: &CancelToken,
-    ) -> Result<Vec<Change>, desktop_core::ServiceError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            self.git
-                .changed_paths_for_commits(&worktree, commits, cancel)
-        })
+        .map_err(desktop_core::ServiceError::from)?
         .map_err(desktop_core::ServiceError::from)
     }
 
-    fn watch(
-        &self,
-        worktree: &Worktree,
-        invalidate: Box<dyn Fn() + Send>,
-    ) -> Result<Box<dyn RepositoryWatch>, desktop_core::ServiceError> {
-        desktop_platform::watch_worktree(worktree, invalidate).map_err(|_| {
-            "Folder monitoring is unavailable. You can refresh the repository with F5.".into()
-        })
-    }
-
-    fn history_page(
+    fn capture_assisted_content(
         &self,
         registration: &Registration,
-        cursor: &HistoryCursor,
+        expected: &desktop_core::Status,
+        selection: &[desktop_core::AssistedSelectedPath],
         cancel: &CancelToken,
-    ) -> Result<HistoryPage, HistoryReadError> {
+    ) -> Result<desktop_core::AssistedCapture, desktop_core::ServiceError> {
         self.read_worktree(registration, cancel, |worktree| {
-            self.git.history_page(&worktree, cursor, cancel)
+            Ok::<_, Error>(
+                self.git
+                    .capture_assisted_content(&worktree, expected, selection, cancel),
+            )
         })
-        .map_err(history_error)
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
     }
 
-    fn compare(
+    fn capture_assisted_index(
         &self,
         registration: &Registration,
-        range: &ComparisonRange,
+        expected: &desktop_core::Status,
         cancel: &CancelToken,
-    ) -> Result<BranchComparison, HistoryReadError> {
+    ) -> Result<desktop_core::StagedBasis, desktop_core::ServiceError> {
         self.read_worktree(registration, cancel, |worktree| {
-            self.git.compare(&worktree, range, cancel)
+            Ok::<_, Error>(self.git.capture_assisted_index(&worktree, expected, cancel))
         })
-        .map_err(history_error)
-    }
-
-    fn comparison_page(
-        &self,
-        registration: &Registration,
-        range: &ComparisonRange,
-        side: ComparisonSide,
-        cursor: &HistoryCursor,
-        cancel: &CancelToken,
-    ) -> Result<HistoryPage, HistoryReadError> {
-        self.read_worktree(registration, cancel, |worktree| {
-            self.git
-                .comparison_page(&worktree, range, side, cursor, cancel)
-        })
-        .map_err(history_error)
+        .map_err(desktop_core::ServiceError::from)?
+        .map_err(desktop_core::ServiceError::from)
     }
 }

@@ -11,7 +11,7 @@ mod notification_fixture;
 mod repositories;
 
 use anyhow::{Context, Result, bail};
-use desktop_core::{Activation, CancelToken, RepositoryService, SessionService};
+use desktop_core::{Activation, CancelToken, RepositoryReads, SessionService};
 use desktop_git::Git;
 use desktop_platform::{Instance, NativeProcess, Paths, Resource, resolve_git};
 use desktop_storage::Store;

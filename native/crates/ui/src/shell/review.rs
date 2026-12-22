@@ -189,7 +189,7 @@ pub(super) struct DiffView {
     pub(super) context: DiffContext,
     /// Where the last diff came from, so the view can load it again (another conflict
     /// side, a larger limit, a retry).
-    source: Option<(Registration, Arc<dyn RepositoryService>)>,
+    source: Option<(Registration, Arc<dyn desktop_core::RepositoryReads>)>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -315,7 +315,7 @@ impl DiffView {
         &mut self,
         query: DiffQuery,
         registration: Registration,
-        service: Arc<dyn RepositoryService>,
+        service: Arc<dyn desktop_core::RepositoryReads>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

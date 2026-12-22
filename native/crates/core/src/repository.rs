@@ -7,54 +7,8 @@ use std::{
 
 pub trait RepositoryWatch: Send {}
 
-pub trait RepositoryService: Send + Sync {
-    fn capture_conflict_suggestion(
-        &self,
-        _registration: &Registration,
-        _expected: &Status,
-        _operation: &OperationDetails,
-        _path: &GitPath,
-        _snapshot_id: String,
-        _cancel: &CancelToken,
-    ) -> Result<crate::CapturedConflict, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Conflict assistance is unavailable.",
-        ))
-    }
-
-    fn capture_assisted_content(
-        &self,
-        _registration: &Registration,
-        _expected: &Status,
-        _selection: &[crate::AssistedSelectedPath],
-        _cancel: &CancelToken,
-    ) -> Result<crate::AssistedCapture, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Assisted content capture is unavailable.",
-        ))
-    }
-
-    fn capture_assisted_index(
-        &self,
-        _registration: &Registration,
-        _expected: &Status,
-        _cancel: &CancelToken,
-    ) -> Result<crate::StagedBasis, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Assisted commit capture is unavailable.",
-        ))
-    }
-
-    fn github_prune_candidates(
-        &self,
-        _registration: &Registration,
-        _remote: &crate::GitHubRemote,
-        _cancel: &CancelToken,
-    ) -> Result<Vec<crate::GitHubPruneCandidate>, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Branch pruning review is unavailable.",
-        ))
-    }
+/// Reads of repository state: registrations, status, history, diffs, worktrees and watches.
+pub trait RepositoryReads: Send + Sync {
     /// What the repository list shows for a repository that is not open: its origin and the
     /// indicators. Reads local state only.
     fn summary(
@@ -66,43 +20,139 @@ pub trait RepositoryService: Send + Sync {
             "Repository summaries are unavailable.",
         ))
     }
-    fn collaboration_remotes(
+
+    fn worktrees(
         &self,
         _registration: &Registration,
         _cancel: &CancelToken,
-    ) -> Result<RemoteInventory, crate::ServiceError> {
+    ) -> Result<Vec<WorktreeEntry>, crate::ServiceError> {
         Err(crate::ServiceError::unavailable(
-            "GitHub remote association is unavailable.",
+            "Linked worktree inspection is unavailable.",
         ))
-    }
-    fn compare_pull_paths(
-        &self,
-        _registration: &Registration,
-        _range: &ComparisonRange,
-        _cancel: &CancelToken,
-    ) -> Result<(BranchComparison, Vec<Change>), crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Local pull request preview is unavailable.",
-        ))
-    }
-    fn github_assignment(
-        &self,
-        _registration: &Registration,
-        _origin: &str,
-    ) -> Result<Option<crate::GitHubAccount>, crate::ServiceError> {
-        Ok(None)
     }
 
-    fn assign_github_account(
+    fn commit_identity(
         &self,
         _registration: &Registration,
-        _origin: &str,
-        _account: Option<&crate::GitHubAccount>,
-    ) -> Result<(), crate::ServiceError> {
+    ) -> Result<crate::CommitIdentity, crate::ServiceError> {
         Err(crate::ServiceError::unavailable(
-            "Repository account assignment is unavailable.",
+            "Commit identity settings are unavailable.",
         ))
     }
+
+    fn recovery_review(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<crate::RecoveryReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Native recovery inspection is unavailable.",
+        ))
+    }
+
+    fn stash_files(
+        &self,
+        _registration: &Registration,
+        _stash: &ObjectId,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<crate::StashFile>, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Stash inspection is unavailable.",
+        ))
+    }
+
+    /// The root `.gitignore`, or `None` when the repository has none.
+    fn ignore_file(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<Option<String>, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Ignored files are unavailable.",
+        ))
+    }
+
+    fn local_path(
+        &self,
+        _registration: &Registration,
+        _path: Option<&GitPath>,
+        _cancel: &CancelToken,
+    ) -> Result<PathBuf, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "The local path is unavailable.",
+        ))
+    }
+
+    fn open(&self, path: &Path, cancel: &CancelToken) -> Result<Registration, crate::ServiceError>;
+
+    fn locate(
+        &self,
+        registration: &Registration,
+        path: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Registration, crate::ServiceError>;
+
+    fn forget(&self, registration: &Registration) -> Result<(), crate::ServiceError>;
+
+    fn diff(
+        &self,
+        registration: &Registration,
+        query: &DiffQuery,
+        expanded_limit: bool,
+        cancel: &CancelToken,
+    ) -> Result<DiffReview, DiffError>;
+
+    fn set_alias(
+        &self,
+        registration: &Registration,
+        alias: Option<String>,
+    ) -> Result<Registration, crate::ServiceError>;
+
+    fn open_main(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<Registration, crate::ServiceError>;
+
+    fn changed_paths(
+        &self,
+        registration: &Registration,
+        commits: &[Commit],
+        cancel: &CancelToken,
+    ) -> Result<Vec<Change>, crate::ServiceError>;
+
+    fn watch(
+        &self,
+        worktree: &Worktree,
+        invalidate: Box<dyn Fn() + Send>,
+    ) -> Result<Box<dyn RepositoryWatch>, crate::ServiceError>;
+
+    fn history_page(
+        &self,
+        registration: &Registration,
+        cursor: &HistoryCursor,
+        cancel: &CancelToken,
+    ) -> Result<HistoryPage, HistoryReadError>;
+
+    fn compare(
+        &self,
+        registration: &Registration,
+        range: &ComparisonRange,
+        cancel: &CancelToken,
+    ) -> Result<BranchComparison, HistoryReadError>;
+
+    fn comparison_page(
+        &self,
+        registration: &Registration,
+        range: &ComparisonRange,
+        side: ComparisonSide,
+        cursor: &HistoryCursor,
+        cancel: &CancelToken,
+    ) -> Result<HistoryPage, HistoryReadError>;
+}
+
+/// Local writes, the reviews that precede them, and local tools.
+pub trait LocalWrites: Send + Sync {
     fn review_history_edit(
         &self,
         _registration: &Registration,
@@ -162,16 +212,6 @@ pub trait RepositoryService: Send + Sync {
         Err(crate::ServiceError::unavailable("Rebase is unavailable."))
     }
 
-    fn worktrees(
-        &self,
-        _registration: &Registration,
-        _cancel: &CancelToken,
-    ) -> Result<Vec<WorktreeEntry>, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Linked worktree inspection is unavailable.",
-        ))
-    }
-
     fn create_worktree(
         &self,
         _registration: &Registration,
@@ -207,6 +247,7 @@ pub trait RepositoryService: Send + Sync {
             "History operations are unavailable.",
         ))
     }
+
     fn review_merge(
         &self,
         _registration: &Registration,
@@ -227,6 +268,136 @@ pub trait RepositoryService: Send + Sync {
     ) -> Result<crate::OperationStepReview, crate::ServiceError> {
         Err(crate::ServiceError::unavailable(
             "Merge recovery is unavailable.",
+        ))
+    }
+
+    fn capture_index(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _cancel: &CancelToken,
+    ) -> Result<crate::StagedBasis, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Staged commit review is unavailable.",
+        ))
+    }
+
+    /// Replaces the root `.gitignore` with `text`, refusing when it no longer matches `original`.
+    fn save_ignore_file(
+        &self,
+        _registration: &Registration,
+        _original: Option<&str>,
+        _text: &str,
+        _cancel: &CancelToken,
+    ) -> Result<(), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Ignored files are unavailable.",
+        ))
+    }
+
+    fn commit_attribution(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _amend: bool,
+        _cancel: &CancelToken,
+    ) -> Result<crate::CommitAttribution, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Commit identity is unavailable.",
+        ))
+    }
+
+    fn launch_tool(
+        &self,
+        _registration: &Registration,
+        _tool: crate::ToolLaunch,
+        _cancel: &CancelToken,
+    ) -> Result<(), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "The external tool is unavailable.",
+        ))
+    }
+
+    fn capture_commit(
+        &self,
+        _registration: &Registration,
+        _status: &Status,
+        _paths: &[Change],
+        _cancel: &CancelToken,
+    ) -> Result<crate::CommitBasis, crate::ServiceError> {
+        Err("The commit selection could not be captured.".into())
+    }
+
+    fn create_local(
+        &self,
+        _request: crate::CreateRepository,
+        _cancel: &CancelToken,
+    ) -> Result<Registration, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Repository creation is unavailable.",
+        ))
+    }
+
+    fn mutate_local(
+        &self,
+        _registration: &Registration,
+        _request: crate::LocalRequest,
+        _cancel: &CancelToken,
+    ) -> crate::LocalOutcome {
+        crate::LocalOutcome::Refused("Local writes are unavailable.".into())
+    }
+}
+
+/// Remotes: clone, synchronization, remote editing and GitHub assignment.
+pub trait RemoteOperations: Send + Sync {
+    fn github_prune_candidates(
+        &self,
+        _registration: &Registration,
+        _remote: &crate::GitHubRemote,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<crate::GitHubPruneCandidate>, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Branch pruning review is unavailable.",
+        ))
+    }
+
+    fn collaboration_remotes(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<RemoteInventory, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "GitHub remote association is unavailable.",
+        ))
+    }
+
+    fn compare_pull_paths(
+        &self,
+        _registration: &Registration,
+        _range: &ComparisonRange,
+        _cancel: &CancelToken,
+    ) -> Result<(BranchComparison, Vec<Change>), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Local pull request preview is unavailable.",
+        ))
+    }
+
+    fn github_assignment(
+        &self,
+        _registration: &Registration,
+        _origin: &str,
+    ) -> Result<Option<crate::GitHubAccount>, crate::ServiceError> {
+        Ok(None)
+    }
+
+    fn assign_github_account(
+        &self,
+        _registration: &Registration,
+        _origin: &str,
+        _account: Option<&crate::GitHubAccount>,
+    ) -> Result<(), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Repository account assignment is unavailable.",
         ))
     }
 
@@ -339,179 +510,57 @@ pub trait RepositoryService: Send + Sync {
     ) -> Option<crate::LocalOutcome> {
         None
     }
+}
 
-    fn capture_index(
+/// Captures of repository content for assisted commit messages and conflict suggestions.
+pub trait AssistedSources: Send + Sync {
+    fn capture_conflict_suggestion(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _operation: &OperationDetails,
+        _path: &GitPath,
+        _snapshot_id: String,
+        _cancel: &CancelToken,
+    ) -> Result<crate::CapturedConflict, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Conflict assistance is unavailable.",
+        ))
+    }
+
+    fn capture_assisted_content(
+        &self,
+        _registration: &Registration,
+        _expected: &Status,
+        _selection: &[crate::AssistedSelectedPath],
+        _cancel: &CancelToken,
+    ) -> Result<crate::AssistedCapture, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Assisted content capture is unavailable.",
+        ))
+    }
+
+    fn capture_assisted_index(
         &self,
         _registration: &Registration,
         _expected: &Status,
         _cancel: &CancelToken,
     ) -> Result<crate::StagedBasis, crate::ServiceError> {
         Err(crate::ServiceError::unavailable(
-            "Staged commit review is unavailable.",
+            "Assisted commit capture is unavailable.",
         ))
     }
-    fn commit_identity(
-        &self,
-        _registration: &Registration,
-    ) -> Result<crate::CommitIdentity, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Commit identity settings are unavailable.",
-        ))
-    }
-    fn recovery_review(
-        &self,
-        _registration: &Registration,
-        _cancel: &CancelToken,
-    ) -> Result<crate::RecoveryReview, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Native recovery inspection is unavailable.",
-        ))
-    }
-    fn stash_files(
-        &self,
-        _registration: &Registration,
-        _stash: &ObjectId,
-        _cancel: &CancelToken,
-    ) -> Result<Vec<crate::StashFile>, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Stash inspection is unavailable.",
-        ))
-    }
-    /// The root `.gitignore`, or `None` when the repository has none.
-    fn ignore_file(
-        &self,
-        _registration: &Registration,
-        _cancel: &CancelToken,
-    ) -> Result<Option<String>, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Ignored files are unavailable.",
-        ))
-    }
-    /// Replaces the root `.gitignore` with `text`, refusing when it no longer matches `original`.
-    fn save_ignore_file(
-        &self,
-        _registration: &Registration,
-        _original: Option<&str>,
-        _text: &str,
-        _cancel: &CancelToken,
-    ) -> Result<(), crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Ignored files are unavailable.",
-        ))
-    }
-    fn commit_attribution(
-        &self,
-        _registration: &Registration,
-        _expected: &Status,
-        _amend: bool,
-        _cancel: &CancelToken,
-    ) -> Result<crate::CommitAttribution, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Commit identity is unavailable.",
-        ))
-    }
-    fn launch_tool(
-        &self,
-        _registration: &Registration,
-        _tool: crate::ToolLaunch,
-        _cancel: &CancelToken,
-    ) -> Result<(), crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "The external tool is unavailable.",
-        ))
-    }
-    fn local_path(
-        &self,
-        _registration: &Registration,
-        _path: Option<&GitPath>,
-        _cancel: &CancelToken,
-    ) -> Result<PathBuf, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "The local path is unavailable.",
-        ))
-    }
-    fn capture_commit(
-        &self,
-        _registration: &Registration,
-        _status: &Status,
-        _paths: &[Change],
-        _cancel: &CancelToken,
-    ) -> Result<crate::CommitBasis, crate::ServiceError> {
-        Err("The commit selection could not be captured.".into())
-    }
-    fn create_local(
-        &self,
-        _request: crate::CreateRepository,
-        _cancel: &CancelToken,
-    ) -> Result<Registration, crate::ServiceError> {
-        Err(crate::ServiceError::unavailable(
-            "Repository creation is unavailable.",
-        ))
-    }
-    fn mutate_local(
-        &self,
-        _registration: &Registration,
-        _request: crate::LocalRequest,
-        _cancel: &CancelToken,
-    ) -> crate::LocalOutcome {
-        crate::LocalOutcome::Refused("Local writes are unavailable.".into())
-    }
-    fn open(&self, path: &Path, cancel: &CancelToken) -> Result<Registration, crate::ServiceError>;
-    fn locate(
-        &self,
-        registration: &Registration,
-        path: &Path,
-        cancel: &CancelToken,
-    ) -> Result<Registration, crate::ServiceError>;
-    fn forget(&self, registration: &Registration) -> Result<(), crate::ServiceError>;
-    fn diff(
-        &self,
-        registration: &Registration,
-        query: &DiffQuery,
-        expanded_limit: bool,
-        cancel: &CancelToken,
-    ) -> Result<DiffReview, DiffError>;
-    fn set_alias(
-        &self,
-        registration: &Registration,
-        alias: Option<String>,
-    ) -> Result<Registration, crate::ServiceError>;
-    fn open_main(
-        &self,
-        registration: &Registration,
-        cancel: &CancelToken,
-    ) -> Result<Registration, crate::ServiceError>;
-    fn changed_paths(
-        &self,
-        registration: &Registration,
-        commits: &[Commit],
-        cancel: &CancelToken,
-    ) -> Result<Vec<Change>, crate::ServiceError>;
-    fn watch(
-        &self,
-        worktree: &Worktree,
-        invalidate: Box<dyn Fn() + Send>,
-    ) -> Result<Box<dyn RepositoryWatch>, crate::ServiceError>;
-    fn history_page(
-        &self,
-        registration: &Registration,
-        cursor: &HistoryCursor,
-        cancel: &CancelToken,
-    ) -> Result<HistoryPage, HistoryReadError>;
-    fn compare(
-        &self,
-        registration: &Registration,
-        range: &ComparisonRange,
-        cancel: &CancelToken,
-    ) -> Result<BranchComparison, HistoryReadError>;
-    fn comparison_page(
-        &self,
-        registration: &Registration,
-        range: &ComparisonRange,
-        side: ComparisonSide,
-        cursor: &HistoryCursor,
-        cancel: &CancelToken,
-    ) -> Result<HistoryPage, HistoryReadError>;
+}
+
+/// Everything a repository offers. Shell holds one and hands surfaces the capability they need.
+pub trait RepositoryService:
+    RepositoryReads + LocalWrites + RemoteOperations + AssistedSources
+{
+}
+
+impl<T: RepositoryReads + LocalWrites + RemoteOperations + AssistedSources> RepositoryService
+    for T
+{
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

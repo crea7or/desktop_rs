@@ -64,7 +64,7 @@ impl Fixture {
 
     pub(super) fn seed(
         &self,
-        service: &dyn RepositoryService,
+        service: &dyn desktop_core::RepositoryService,
         settings: &mut Preferences,
     ) -> Result<Registration> {
         let registration = service

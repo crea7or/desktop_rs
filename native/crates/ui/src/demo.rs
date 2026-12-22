@@ -5,7 +5,7 @@
 use desktop_core::{
     BranchComparison, CancelToken, Change, ChangeKind, Commit, ComparisonRange, ComparisonSide,
     DiffError, DiffQuery, DiffReview, GitPath, HistoryCursor, HistoryPage, HistoryReadError,
-    Inspection, ObjectFormat, ObjectId, Reference, Registration, RepositoryId, RepositoryService,
+    Inspection, ObjectFormat, ObjectId, Reference, Registration, RepositoryId, RepositoryReads,
     RepositoryWatch, ServiceError, SessionOutcome, SessionService, Snapshot, Status, Worktree,
 };
 use std::path::{Path, PathBuf};
@@ -183,7 +183,14 @@ fn unavailable(action: &str) -> ServiceError {
     ServiceError::unavailable(format!("{action} is unavailable in the demo."))
 }
 
-impl RepositoryService for DemoRepositories {
+// The demo refuses writes, remote work and assisted captures through the services' defaults.
+impl desktop_core::LocalWrites for DemoRepositories {}
+
+impl desktop_core::RemoteOperations for DemoRepositories {}
+
+impl desktop_core::AssistedSources for DemoRepositories {}
+
+impl RepositoryReads for DemoRepositories {
     fn open(&self, _: &Path, _: &CancelToken) -> Result<Registration, ServiceError> {
         Err(unavailable("Adding a repository"))
     }

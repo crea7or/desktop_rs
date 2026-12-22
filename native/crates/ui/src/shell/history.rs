@@ -145,7 +145,7 @@ pub(super) struct HistoryContext {
     pub(super) repository: Option<RepositoryId>,
     pub(super) inspection: Option<Arc<Inspection>>,
     pub(super) registration: Option<Registration>,
-    pub(super) service: Option<Arc<dyn RepositoryService>>,
+    pub(super) service: Option<Arc<dyn desktop_core::RepositoryReads>>,
     pub(super) github: Option<Arc<dyn desktop_core::GitHubService>>,
     pub(super) colors: Palette,
     pub(super) date_style: Option<crate::time::DateStyle>,
@@ -2174,7 +2174,8 @@ impl Shell {
             repository: self.active,
             inspection: self.inspection().cloned(),
             registration: self.active.and_then(|id| self.registration(id)).cloned(),
-            service: Some(Arc::clone(&self.services.repositories.service)),
+            service: Some(self.services.repositories.service.clone()
+                as Arc<dyn desktop_core::RepositoryReads>),
             github: self.services.github.clone(),
             colors: colors.unwrap_or_else(|| self.history.read(cx).context.colors),
             date_style: self.date_style(),

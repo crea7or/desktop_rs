@@ -62,6 +62,18 @@ function Control {
     Wait-For $Name { Find-Control $Name }
 }
 
+function Expand-Control {
+    param([string]$Name, [string]$Id)
+    $pattern = Wait-For "expandable $Name" {
+        $target = Find-Control $Name $Id
+        $expandable = $null
+        if ($target -and $target.Current.IsEnabled -and $target.TryGetCurrentPattern(
+            [Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expandable
+        )) { $expandable }
+    }
+    $pattern.Expand()
+}
+
 function Invoke-Control {
     param([string]$Name, [string]$Id)
     $pattern = Wait-For "invokable $Name" {
@@ -181,14 +193,14 @@ try {
     Invoke-Control 'Close' 'dialog-close'
     Write-Output "PASS onboarding, repository, branch, $($visibleRows.Count) exposed rows of 1,000, tabs, form, mixed toggle and error dialog"
 
-    Invoke-Control 'Menu' 'application-menu'
+    Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Preferences…'
     Assert-Chosen 'Theme: System'
     Choose-Control 'Theme: Dark'
     Assert-Chosen 'Theme: Dark'
     Invoke-Control 'Close' 'dialog-close'
     Write-Output 'PASS changed theme in Preferences'
-    Invoke-Control 'Menu' 'application-menu'
+    Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Quit' 'menu-quit'
     $null = Control 'Quit Desktop Native?'
     Has-Exited (Start-Preview 'during-quit')
@@ -202,7 +214,7 @@ try {
     $restart = Start-Preview 'restart' -Visible
     $window = Window-Of $restart
     $null = Control "Let's get started!"
-    Invoke-Control 'Menu' 'application-menu'
+    Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Preferences…'
     Assert-Chosen 'Theme: Dark'
     Invoke-Control 'Reset this section'
@@ -210,7 +222,7 @@ try {
     Invoke-Control 'Close' 'dialog-close'
     Invoke-Control 'Choose a simulated repository'
     Select-Control 'Example project'
-    Invoke-Control 'Menu' 'application-menu'
+    Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Quit' 'menu-quit'
     Has-Exited $restart
     if (@(Select-String -LiteralPath $log '^profile_owner_acquired$').Count -ne 2) {

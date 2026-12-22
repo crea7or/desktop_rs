@@ -37,6 +37,7 @@ mod repository_actions;
 mod review;
 mod spelling;
 mod suggestions;
+mod title_bar;
 mod tutorial;
 mod views;
 mod worktrees;
@@ -48,6 +49,11 @@ actions!(
         PreviousFocus,
         CancelOverlay,
         OpenMenu,
+        OpenFileMenu,
+        OpenViewMenu,
+        OpenRepositoryMenu,
+        OpenBranchMenu,
+        OpenHelpMenu,
         OpenRepositories,
         OpenFolder,
         OpenPreferences,
@@ -355,6 +361,12 @@ pub fn bindings(cx: &mut App) {
         KeyBinding::new("shift-tab", PreviousFocus, Some("DesktopNative")),
         KeyBinding::new("escape", CancelOverlay, Some("DesktopNative")),
         KeyBinding::new("alt-a", OpenMenu, Some("DesktopNative")),
+        // The access keys of Desktop's menu bar (&File, &View, &Repository, &Branch, &Help).
+        KeyBinding::new("alt-f", OpenFileMenu, Some("DesktopNative")),
+        KeyBinding::new("alt-v", OpenViewMenu, Some("DesktopNative")),
+        KeyBinding::new("alt-r", OpenRepositoryMenu, Some("DesktopNative")),
+        KeyBinding::new("alt-b", OpenBranchMenu, Some("DesktopNative")),
+        KeyBinding::new("alt-h", OpenHelpMenu, Some("DesktopNative")),
         KeyBinding::new(repositories, OpenRepositories, Some("DesktopNative")),
         KeyBinding::new(folder, OpenFolder, Some("DesktopNative")),
         KeyBinding::new(preferences, OpenPreferences, Some("DesktopNative")),

@@ -296,7 +296,36 @@ impl Octicon {
 }
 
 /// Serves `octicons/<name>.svg` from the compiled table. Other paths return `None`.
+/// Desktop's Windows 10-replica window control glyphs (`app/src/ui/window/window-controls.tsx`).
+pub(crate) const WINDOW_CONTROL_PREFIX: &str = "window-controls/";
+
+fn window_control_svg(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "minimize" => "M 0,5 10,5 10,6 0,6 Z",
+        "maximize" => "M 0,0 0,10 10,10 10,0 Z M 1,1 9,1 9,9 1,9 Z",
+        "restore" => {
+            "m 2,1e-5 0,2 -2,0 0,8 8,0 0,-2 2,0 0,-8 z m 1,1 6,0 0,6 -1,0 0,-5 -5,0 z m -2,2 6,0 0,6 -6,0 z"
+        }
+        "close" => {
+            "M 0,0 0,0.7 4.3,5 0,9.3 0,10 0.7,10 5,5.7 9.3,10 10,10 10,9.3 5.7,5 10,0.7 10,0 9.3,0 5,4.3 0.7,0 Z"
+        }
+        _ => return None,
+    })
+}
+
 pub fn load_asset(path: &str) -> Option<Cow<'static, [u8]>> {
+    if let Some(name) = path
+        .strip_prefix(WINDOW_CONTROL_PREFIX)
+        .and_then(|name| name.strip_suffix(".svg"))
+    {
+        let data = window_control_svg(name)?;
+        return Some(Cow::Owned(
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" width=\"10\" height=\"10\"><path d=\"{data}\"/></svg>"
+            )
+            .into_bytes(),
+        ));
+    }
     let name = path.strip_prefix(Octicon::PREFIX)?.strip_suffix(".svg")?;
     let (_, width, height, paths) = octicons_generated::SYMBOLS
         .iter()

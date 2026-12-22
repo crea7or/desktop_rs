@@ -633,7 +633,12 @@ fn run() -> Result<()> {
         cx.set_app_identity(app_identity, "Desktop Native");
         gpui_component_init(cx);
         let bounds = desktop_ui::restored_bounds(settings.window, cx);
-        let titlebar = TitlebarOptions { title: Some("Desktop Native".into()), ..Default::default() };
+        // Desktop draws its own title bar on Windows and Linux and keeps the system one on macOS.
+        let titlebar = TitlebarOptions {
+            title: Some("Desktop Native".into()),
+            appears_transparent: !cfg!(target_os = "macos"),
+            ..Default::default()
+        };
         let window_diagnostics = startup.clone();
         let window = cx.open_window(
             WindowOptions {

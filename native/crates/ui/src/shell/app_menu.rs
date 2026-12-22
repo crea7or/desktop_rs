@@ -85,6 +85,33 @@ impl Shell {
             Some(index) if forward => Some((index + 1) % len),
             Some(index) => Some((index + len - 1) % len),
         };
+        if super::title_bar::TITLE_BAR {
+            // Desktop's menu bar: Left and Right open the neighbouring menu, Up and Down move
+            // through the open one.
+            match key {
+                "left" | "right" => {
+                    let index = sections
+                        .iter()
+                        .position(|section| *section == self.menu_section);
+                    let Some(next) = step(index, sections.len(), key == "right") else {
+                        return false;
+                    };
+                    self.menu_section = sections[next];
+                    // Item handles are reused in render order, so the first one will be the
+                    // new menu's first item.
+                    window.focus(&self.menu_focus.items[0].clone(), cx);
+                }
+                "up" | "down" => {
+                    let Some(next) = step(in_items, items.len(), key == "down") else {
+                        return false;
+                    };
+                    window.focus(&items[next].clone(), cx);
+                }
+                _ => return false,
+            }
+            cx.notify();
+            return true;
+        }
         match (key, in_section, in_items) {
             ("up" | "down", Some(_), _) => {
                 let Some(next) = step(in_section, sections.len(), key == "down") else {
@@ -117,15 +144,9 @@ impl Shell {
         true
     }
 
-    pub(super) fn app_menu(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
-        self.menu_focus.rendered.set(0);
-        let idle = self.local_task.is_none();
+    /// The menus that have items now, in Desktop's order.
+    pub(super) fn menu_sections(&self) -> Vec<MenuSection> {
         let inspection = self.inspection();
-        let on_branch = inspection.is_some_and(|inspection| {
-            inspection.operation.is_none()
-                && inspection.status.branch.is_some()
-                && inspection.status.head.is_some()
-        });
         let mut sections = vec![MenuSection::File, MenuSection::View];
         if inspection.is_some() || self.command_enabled(Command::RenameRepository) {
             sections.push(MenuSection::Repository);
@@ -136,6 +157,19 @@ impl Shell {
         if self.services.github.is_some() {
             sections.push(MenuSection::Help);
         }
+        sections
+    }
+
+    pub(super) fn app_menu(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
+        self.menu_focus.rendered.set(0);
+        let idle = self.local_task.is_none();
+        let inspection = self.inspection();
+        let on_branch = inspection.is_some_and(|inspection| {
+            inspection.operation.is_none()
+                && inspection.status.branch.is_some()
+                && inspection.status.head.is_some()
+        });
+        let sections = self.menu_sections();
         let open = if sections.contains(&self.menu_section) {
             self.menu_section
         } else {
@@ -481,6 +515,21 @@ impl Shell {
                 );
             }
         }
+        let pane = div()
+            .id("application-menu-items")
+            .role(Role::Group)
+            .aria_label(open.label())
+            .flex_1()
+            .min_w_0()
+            .py_1()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .children(items);
+        if super::title_bar::TITLE_BAR {
+            // The menu bar in the title bar holds the sections; the pane holds one menu.
+            return pane.into_any_element();
+        }
         div()
             .flex()
             .min_h_0()
@@ -518,19 +567,7 @@ impl Shell {
                         .child(octicon(Octicon::CHEVRON_RIGHT, colors.muted).size(px(12.)))
                     })),
             )
-            .child(
-                div()
-                    .id("application-menu-items")
-                    .role(Role::Group)
-                    .aria_label(open.label())
-                    .flex_1()
-                    .min_w_0()
-                    .py_1()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .children(items),
-            )
+            .child(pane)
             .into_any_element()
     }
 }
@@ -577,7 +614,18 @@ impl MenuSection {
         }
     }
 
-    fn label(self) -> &'static str {
+    /// The id of this menu's button in the title bar's menu bar.
+    pub(super) fn bar_id(self) -> &'static str {
+        match self {
+            Self::File => "menu-bar-file",
+            Self::View => "menu-bar-view",
+            Self::Repository => "menu-bar-repository",
+            Self::Branch => "menu-bar-branch",
+            Self::Help => "menu-bar-help",
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::File => "File",
             Self::View => "View",

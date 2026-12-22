@@ -215,7 +215,7 @@ try {
         -RedirectStandardError (Join-Path $root 'app.err') -RedirectStandardOutput (Join-Path $root 'app.out')
     $window = Window-Of $process
     $null = Control 'unrelated'
-    Invoke-Control 'Menu' 'application-menu'
+    Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Preferences…'
     $null = Control 'Preferences'
     Wait-ForMarker 'baseline-read' 40

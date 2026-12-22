@@ -315,7 +315,7 @@ try {
             [System.Windows.Forms.SendKeys]::SendWait($Shortcut)
         }
         function Open-ConflictPreference {
-            Invoke-Control 'Menu' 'application-menu'
+            Expand-Control 'File' 'menu-bar-file'
             Invoke-Control 'Preferences' 'menu-prefs'
             $null = Control 'Preferences'
             $toggle = Wait-For 'the Integrations controls' {

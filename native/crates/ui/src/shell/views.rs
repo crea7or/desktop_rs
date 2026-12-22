@@ -5,7 +5,8 @@ use desktop_core::LocalAction;
 const TOOLBAR_HEIGHT: f32 = metrics::TOOLBAR_HEIGHT;
 const TOOLBAR_PADDING: f32 = 0.;
 const TOOLBAR_GAP: f32 = 0.;
-const MENU_WIDTH: f32 = 50.;
+/// The toolbar's Menu button, where the title bar has no menu bar (macOS).
+const MENU_WIDTH: f32 = if super::title_bar::TITLE_BAR { 0. } else { 50. };
 const REPOSITORY_WIDTH: f32 = 250.;
 const BRANCH_WIDTH: f32 = 230.;
 
@@ -27,8 +28,18 @@ impl Shell {
             Overlay::RowMenu | Overlay::Menu | Overlay::SyncActions
         );
         let viewport = window.viewport_size();
-        let toolbar_top = px(TOOLBAR_HEIGHT);
+        let toolbar_top = px(super::title_bar::chrome_top() + TOOLBAR_HEIGHT);
         let popup = match overlay {
+            // In the menu bar, Desktop opens one menu pane under its button.
+            Overlay::Menu if super::title_bar::TITLE_BAR => {
+                let left = self
+                    .menu_bar_layout(window)
+                    .into_iter()
+                    .find(|(section, _, _)| *section == self.menu_section)
+                    .map_or(0., |(_, left, _)| left);
+                // The overlay layer starts under the title bar (see below), so this is its top.
+                Some((px(left), px(0.), px(270.)))
+            }
             Overlay::Menu => Some((px(TOOLBAR_PADDING), toolbar_top, px(470.))),
             Overlay::Repositories => Some((px(repository_left), toolbar_top, px(380.))),
             Overlay::Worktrees => Some((px(repository_left), toolbar_top, px(394.))),
@@ -400,10 +411,20 @@ impl Shell {
                         ),
                 ),
         };
+        // A menu of the menu bar leaves the bar uncovered, so the pointer can move across the
+        // other menus and the window can still be dragged by its caption.
+        let below_title_bar = overlay == Overlay::Menu && super::title_bar::TITLE_BAR;
         div()
             .id("overlay")
             .absolute()
-            .size_full()
+            .when(below_title_bar, |layer| {
+                layer
+                    .top(px(super::title_bar::TITLE_BAR_HEIGHT))
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+            })
+            .when(!below_title_bar, |layer| layer.size_full())
             .flex()
             .occlude()
             .when(!is_popup, |layer| {
@@ -2385,6 +2406,21 @@ impl Render for Shell {
                     this.run(Command::OpenMenu, window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &OpenFileMenu, window, cx| {
+                this.open_menu_section(app_menu::MenuSection::File, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenViewMenu, window, cx| {
+                this.open_menu_section(app_menu::MenuSection::View, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenRepositoryMenu, window, cx| {
+                this.open_menu_section(app_menu::MenuSection::Repository, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenBranchMenu, window, cx| {
+                this.open_menu_section(app_menu::MenuSection::Branch, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenHelpMenu, window, cx| {
+                this.open_menu_section(app_menu::MenuSection::Help, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenRepositories, window, cx| {
                 this.run(Command::Repositories, window, cx)
             }))
@@ -2483,6 +2519,9 @@ impl Render for Shell {
                     }
                 }),
             )
+            .when(super::title_bar::TITLE_BAR, |shell| {
+                shell.child(self.title_bar(colors, window, cx))
+            })
             .child(
                 div()
                     .id("toolbar")
@@ -2502,45 +2541,48 @@ impl Render for Shell {
                     .text_color(colors.toolbar_text)
                     .border_b_1()
                     .border_color(colors.toolbar_border)
-                    .child({
-                        let enabled = !has_overlay && self.command_enabled(Command::OpenMenu);
-                        let expanded = self.overlay == Some(Overlay::Menu);
-                        crate::controls::plain_button_frame(
-                            "application-menu",
-                            "Menu",
-                            enabled,
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                this.run(Command::OpenMenu, window, cx)
-                            }),
-                        )
-                        .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Menu (Alt+A)").build(window, cx)
-                        })
-                        .w(px(MENU_WIDTH))
-                        .h_full()
-                        .flex_none()
-                        .justify_center()
-                        .rounded_none()
-                        .border_0()
-                        .border_r_1()
-                        .border_color(colors.toolbar_border)
-                        .bg(if expanded {
-                            colors.toolbar_active
-                        } else {
-                            colors.toolbar
-                        })
-                        .when(enabled && !expanded, |el| {
-                            el.hover(|s| s.bg(colors.toolbar_hover))
-                        })
-                        .child(octicon(
-                            Octicon::THREE_BARS,
-                            if expanded {
-                                colors.toolbar_active_text
+                    .when(!super::title_bar::TITLE_BAR, |toolbar| {
+                        toolbar.child({
+                            let enabled = !has_overlay && self.command_enabled(Command::OpenMenu);
+                            let expanded = self.overlay == Some(Overlay::Menu);
+                            crate::controls::plain_button_frame(
+                                "application-menu",
+                                "Menu",
+                                enabled,
+                                colors,
+                                cx.listener(|this, _, window, cx| {
+                                    this.run(Command::OpenMenu, window, cx)
+                                }),
+                            )
+                            .tooltip(|window, cx| {
+                                gpui_component::tooltip::Tooltip::new("Menu (Alt+A)")
+                                    .build(window, cx)
+                            })
+                            .w(px(MENU_WIDTH))
+                            .h_full()
+                            .flex_none()
+                            .justify_center()
+                            .rounded_none()
+                            .border_0()
+                            .border_r_1()
+                            .border_color(colors.toolbar_border)
+                            .bg(if expanded {
+                                colors.toolbar_active
                             } else {
-                                colors.toolbar_text
-                            },
-                        ))
+                                colors.toolbar
+                            })
+                            .when(enabled && !expanded, |el| {
+                                el.hover(|s| s.bg(colors.toolbar_hover))
+                            })
+                            .child(octicon(
+                                Octicon::THREE_BARS,
+                                if expanded {
+                                    colors.toolbar_active_text
+                                } else {
+                                    colors.toolbar_text
+                                },
+                            ))
+                        })
                     })
                     .children(
                         [

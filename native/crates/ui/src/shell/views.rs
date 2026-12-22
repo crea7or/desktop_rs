@@ -923,11 +923,18 @@ impl Shell {
                     }
                 }
                 if groups.is_empty() {
-                    list = list.child(empty(if access.registrations.is_empty() {
-                        "Open a Git folder to add it here."
+                    list = list.child(if access.registrations.is_empty() {
+                        empty("Open a Git folder to add it here.").into_any_element()
                     } else {
-                        "No repositories match."
-                    }));
+                        crate::controls::blankslate(
+                            "no-repository-match",
+                            crate::illustrations::empty_no_repo(),
+                            "Sorry, I can't find that repository",
+                            None,
+                            colors,
+                        )
+                        .into_any_element()
+                    });
                 }
             } else {
                 list = list.child(list_header(
@@ -1422,11 +1429,13 @@ impl Shell {
                 }
             }
             if !matched {
-                list = list.child(empty(if comparing {
-                    "No matching branches."
-                } else {
-                    "No matching references."
-                }));
+                list = list.child(crate::controls::blankslate(
+                    "no-branch-match",
+                    crate::illustrations::empty_no_branches(),
+                    "Sorry, I can't find that branch",
+                    None,
+                    colors,
+                ));
             }
         } else if !comparing {
             list = list.child(list_header("reference-section", "Branches", colors));

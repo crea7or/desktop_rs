@@ -653,6 +653,43 @@ pub(crate) fn ref_chip(
         .child(gpui::Text::new(id.into(), text.into()))
 }
 
+/// Desktop's blank slate in a foldout (`.foldout .blankslate-image` and `.title`): an
+/// illustration across the width with a title and an optional line under it.
+pub(crate) fn blankslate(
+    id: impl Into<ElementId>,
+    image: std::sync::Arc<gpui::Image>,
+    title: &'static str,
+    subtitle: Option<&'static str>,
+    colors: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .p(px(20.))
+        .child(gpui::img(image).w_full().h(px(140.)))
+        .child(
+            div()
+                .text_size(px(metrics::FONT_SIZE_MD))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(gpui::Text::new_inaccessible(title.into())),
+        )
+        .when_some(subtitle, |slate, subtitle| {
+            slate.child(
+                div()
+                    .text_color(colors.muted)
+                    .child(gpui::Text::new_inaccessible(subtitle.into())),
+            )
+        })
+        .aria_label(match subtitle {
+            Some(subtitle) => format!("{title} {subtitle}"),
+            None => title.to_owned(),
+        })
+}
+
 /// Desktop's danger button: a default button whose label turns red, for destructive
 /// actions such as discarding changes or deleting a branch.
 pub(crate) fn danger_button(

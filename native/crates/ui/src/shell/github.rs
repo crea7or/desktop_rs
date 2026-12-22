@@ -1767,7 +1767,15 @@ impl Shell {
                 })
                 .when(
                     !loading && state.error.is_none() && state.list.is_empty(),
-                    |panel| panel.child(text!("No open pull requests.")),
+                    |panel| {
+                        panel.child(crate::controls::blankslate(
+                            "no-pull-requests",
+                            crate::illustrations::empty_no_pull_requests(),
+                            "You're all set!",
+                            Some("No open pull requests in this repository."),
+                            colors,
+                        ))
+                    },
                 )
                 .children(
                     state

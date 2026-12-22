@@ -269,6 +269,14 @@ impl Diagnostics {
         }
     }
 
+    /// A startup step and the milliseconds since `main` began, for the startup timeline.
+    fn milestone(&self, step: &str) {
+        let elapsed = STARTED
+            .get()
+            .map_or(0, |started| started.elapsed().as_millis());
+        self.event(&format!("startup {step} +{elapsed}ms"));
+    }
+
     fn event(&self, event: &str) {
         if let Ok(mut output) = OpenOptions::new().create(true).append(true).open(&self.0) {
             let _ = writeln!(output, "{event}");
@@ -328,6 +336,7 @@ fn run() -> Result<()> {
     let diagnostics = Diagnostics(paths.profile.join("diagnostics.log"));
     diagnostics.rotate();
     diagnostics.event("profile_owner_acquired");
+    diagnostics.milestone("profile");
     if options.exercise_startup_delay {
         thread::sleep(Duration::from_millis(900));
     }
@@ -349,6 +358,7 @@ fn run() -> Result<()> {
     let settings = store
         .preferences()
         .inspect_err(|_| diagnostics.event("startup_preferences_read_failed"))?;
+    diagnostics.milestone("preferences");
     let mut startup_error = None;
     let registrations = if options.exercise_simulated {
         Vec::new()
@@ -428,6 +438,7 @@ fn run() -> Result<()> {
             .with_system_proxy(desktop_platform::system_proxy)
             .with_credential_broker(desktop_platform::bind_credentials);
         let tool = git.verify()?;
+        diagnostics.milestone("git_verified");
         diagnostics.event(&format!(
             "git_origin={} lfs_available={}",
             executable.origin, tool.lfs_available
@@ -597,6 +608,7 @@ fn run() -> Result<()> {
             external_tools: !options.exercise_simulated,
         },
     };
+    diagnostics.milestone("services");
     let startup = diagnostics.clone();
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));
     let startup_result = result.clone();
@@ -640,6 +652,11 @@ fn run() -> Result<()> {
                     shell.update(cx, |shell, cx| shell.report_open_error(error.into(), cx));
                 }
                 window_diagnostics.event(&format!("window_opened scale={:.2}", window.scale_factor()));
+                window_diagnostics.milestone("window");
+                let sink = window_diagnostics.clone();
+                shell.update(cx, |shell, _| {
+                    shell.log_startup(Box::new(move |step| sink.milestone(step)))
+                });
                 desktop_ui::component_root(shell, window, cx)
             },
         );
@@ -686,7 +703,11 @@ fn gpui_component_init(cx: &mut gpui::App) {
     desktop_ui::bindings(cx);
 }
 
+/// When `main` began; startup milestones count from here.
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn main() {
+    STARTED.get_or_init(std::time::Instant::now);
     let mut migration_args = std::env::args_os().skip(1);
     if let Some(action @ ("--preview-legacy" | "--import-legacy")) = migration_args
         .next()

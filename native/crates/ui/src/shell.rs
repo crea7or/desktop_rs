@@ -157,6 +157,9 @@ enum RepositoryFolder {
     Main(Registration),
 }
 
+/// Receives the startup timeline's UI steps by name.
+pub type StartupSink = Box<dyn Fn(&str)>;
+
 pub struct ShellServices {
     pub sessions: Arc<dyn SessionService>,
     pub repositories: RepositoryAccess,
@@ -253,6 +256,8 @@ pub struct Shell {
     /// The active repository's GitHub repository, from its preferred remote, once read:
     /// History links `#N` to its pull requests and shows its authors' pictures.
     github_repository: Option<desktop_core::GitHubRepository>,
+    /// Where the first repository read and diff are recorded, until both are.
+    startup_log: Option<(StartupSink, Vec<&'static str>)>,
     local_task: Option<Task<()>>,
     sync_operation: Option<(desktop_core::SyncKind, CancelToken)>,
     clone_cancel: Option<CancelToken>,
@@ -552,6 +557,7 @@ impl Shell {
             commit,
             inactive_drafts: HashMap::new(),
             github_repository: None,
+            startup_log: None,
             local_task: None,
             sync_operation: None,
             clone_cancel: None,
@@ -896,6 +902,25 @@ impl Shell {
         }
         self.read_github_repository(repository, window, cx);
         self.read_session(repository, false, window, cx);
+    }
+
+    /// Records the startup timeline's UI steps through `sink`: the first repository read and
+    /// the first diff shown.
+    pub fn log_startup(&mut self, sink: StartupSink) {
+        self.startup_log = Some((sink, Vec::new()));
+    }
+
+    fn startup_milestone(&mut self, step: &'static str) {
+        let Some((sink, seen)) = &mut self.startup_log else {
+            return;
+        };
+        if !seen.contains(&step) {
+            seen.push(step);
+            sink(step);
+        }
+        if seen.len() == 2 {
+            self.startup_log = None;
+        }
     }
 
     /// Identifies the repository on GitHub from its preferred remote (the current branch's

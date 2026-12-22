@@ -228,7 +228,16 @@ impl Git {
     pub fn verify(&self) -> Result<ToolInfo, Error> {
         let cancel = CancelToken::default();
         let directory = self.executable.parent().ok_or(Error::Unavailable)?;
-        let bytes = self.read(directory, "version", &["--version"], &cancel)?;
+        // The LFS check runs beside the version check: both sit on the path to the window.
+        let (bytes, lfs_available) = std::thread::scope(|scope| {
+            let lfs = scope.spawn(|| {
+                self.read(directory, "LFS version", &["lfs", "version"], &cancel)
+                    .is_ok_and(|output| output.starts_with(b"git-lfs/"))
+            });
+            let bytes = self.read(directory, "version", &["--version"], &cancel);
+            (bytes, lfs.join().unwrap_or(false))
+        });
+        let bytes = bytes?;
         let version = parse::text(parse::one_line(&bytes, "version")?);
         let numbers = version
             .strip_prefix("git version ")
@@ -245,9 +254,6 @@ impl Git {
         if (major, minor) < (2, 48) {
             return Err(Error::Incompatible);
         }
-        let lfs_available = self
-            .read(directory, "LFS version", &["lfs", "version"], &cancel)
-            .is_ok_and(|output| output.starts_with(b"git-lfs/"));
         Ok(ToolInfo {
             version,
             lfs_available,

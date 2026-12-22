@@ -77,6 +77,7 @@ impl Shell {
                 shell.session_task.take();
                 let after = shell.inspection().cloned();
                 if let Some(after) = &after {
+                    shell.startup_milestone("repository_shown");
                     shell.observe_tutorial(after, window, cx);
                     shell.unavailable_repositories.remove(&repository);
                     shell.remember_recent_repository(repository);

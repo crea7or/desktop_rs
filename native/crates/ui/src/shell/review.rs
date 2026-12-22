@@ -732,7 +732,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            DiffEvent::Loaded => self.seed_review_inclusion(cx),
+            DiffEvent::Loaded => {
+                self.startup_milestone("diff_shown");
+                self.seed_review_inclusion(cx)
+            }
             DiffEvent::InclusionChanged => self.sync_review_inclusion(cx),
             DiffEvent::Setting(key, value) => {
                 self.settings.set(*key, value.clone());

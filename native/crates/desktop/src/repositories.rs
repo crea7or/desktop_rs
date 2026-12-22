@@ -174,17 +174,26 @@ impl GitRepositories {
         let identity = Self::identities(&initial)?;
         // All linked working trees use the same common-directory lease.
         let group = self.ownership.group(identity.1)?;
+        let mut waited = false;
         let _reader = loop {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled.into());
             }
             match group.try_read() {
                 Ok(reader) => break reader,
-                Err(TryLockError::WouldBlock) if wait => thread::sleep(Duration::from_millis(20)),
+                Err(TryLockError::WouldBlock) if wait => {
+                    waited = true;
+                    thread::sleep(Duration::from_millis(20))
+                }
                 Err(TryLockError::WouldBlock) => return Err(Error::Busy.into()),
                 Err(TryLockError::Poisoned(_)) => return Err(Error::Unavailable.into()),
             }
         };
+        // A write may have moved or replaced the repository while this read waited for it;
+        // without a wait, discovering again (one Git process) would only repeat the first.
+        if !waited {
+            return read(initial);
+        }
         let current = self.known_worktree(registration, cancel)?;
         if current != initial || Self::identities(&current)? != identity {
             return Err(Error::RegistrationChanged.into());

@@ -233,6 +233,8 @@ pub struct Shell {
     expanded_reference: Option<String>,
     /// The repository row whose Desktop context menu is open, and where it opened.
     repository_menu: Option<(RepositoryId, gpui::Point<gpui::Pixels>)>,
+    /// Focus for the context menus that open at the pointer, so Escape reaches them.
+    pointer_menu_focus: FocusHandle,
     /// The local branch being renamed in place in the branch foldout, with its name field.
     branch_rename: Option<(desktop_core::Reference, Entity<InputState>, Subscription)>,
     /// Where the open branch context menu is anchored, in window coordinates.
@@ -547,6 +549,7 @@ impl Shell {
             row_menu: None,
             expanded_reference: None,
             repository_menu: None,
+            pointer_menu_focus: cx.focus_handle(),
             branch_rename: None,
             reference_menu_at: gpui::Point::default(),
             menu_section: app_menu::MenuSection::File,

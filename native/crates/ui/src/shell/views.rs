@@ -856,11 +856,14 @@ impl Shell {
                             .aria_description(description.clone())
                             .on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                    this.repository_menu = Some((id, event.position));
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
+                                cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        this.repository_menu = Some((id, event.position));
+                                        window.focus(&this.pointer_menu_focus, cx);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    },
+                                ),
                             )
                             .child(octicon(
                                 if missing {
@@ -2061,6 +2064,7 @@ impl Shell {
             .is_some();
         let menu = div()
             .id(("repository-menu", index))
+            .track_focus(&self.pointer_menu_focus)
             .role(Role::Menu)
             .aria_label(format!("Actions for {name}"))
             .occlude()
@@ -2362,6 +2366,12 @@ impl Render for Shell {
                 if this.expanded_reference.is_some() {
                     // Escape closes an open branch context menu before its picker.
                     this.expanded_reference = None;
+                    cx.notify();
+                } else if this.repository_menu.is_some() {
+                    this.repository_menu = None;
+                    cx.notify();
+                } else if this.review.menu_at.is_some() {
+                    this.review.menu_at = None;
                     cx.notify();
                 } else if this.overlay.is_some() && !this.quitting {
                     this.policy.resolve(false);

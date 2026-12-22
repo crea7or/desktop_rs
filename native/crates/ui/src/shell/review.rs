@@ -60,6 +60,8 @@ pub(super) struct ReviewState {
     options_open: bool,
     file_actions_open: bool,
     find_open: bool,
+    /// Where Desktop's diff context menu was opened, while it is open.
+    pub(super) menu_at: Option<gpui::Point<gpui::Pixels>>,
     pub(super) images: image_review::ImageState,
 }
 

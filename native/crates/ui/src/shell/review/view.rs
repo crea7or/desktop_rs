@@ -11,6 +11,107 @@ const MONOSPACE: &str = if cfg!(target_os = "macos") {
 };
 
 impl Shell {
+    /// Desktop's diff context menu: Copy, Select all, expanding the whole file and, where
+    /// line selection applies, discarding the selected lines.
+    #[allow(clippy::too_many_arguments)]
+    fn diff_context_menu(
+        &self,
+        at: gpui::Point<gpui::Pixels>,
+        active: bool,
+        eligible: bool,
+        expanded: bool,
+        count: usize,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        type MenuAction = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
+        let item = |id: &'static str, label: &'static str, enabled: bool, action: MenuAction| {
+            crate::controls::menu_item(
+                id,
+                label,
+                enabled,
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.review.menu_at = None;
+                    action(this, window, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let menu = div()
+            .id("diff-context-menu")
+            .track_focus(&self.pointer_menu_focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.review.menu_at = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .role(Role::Menu)
+            .aria_label("Diff actions")
+            .occlude()
+            .w(px(230.))
+            .py_1()
+            .flex()
+            .flex_col()
+            .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+            .border_1()
+            .border_color(colors.border_strong)
+            .bg(colors.background)
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                this.review.menu_at = None;
+                cx.notify();
+            }))
+            .child(item(
+                "diff-menu-copy",
+                "Copy",
+                active && self.review.text_rows.is_some(),
+                Box::new(|this, _, cx| this.copy_review_text(cx)),
+            ))
+            .child(item(
+                "diff-menu-select-all",
+                "Select all",
+                active && count > 0,
+                Box::new(move |this, _, _| {
+                    if count > 0 {
+                        this.review.text_rows = Some(0..=count - 1);
+                        this.review.text_anchor = Some(0);
+                    }
+                }),
+            ))
+            .child(crate::controls::menu_separator(colors))
+            .child(item(
+                "diff-menu-expand",
+                if expanded {
+                    "Collapse expanded lines"
+                } else {
+                    "Expand whole file"
+                },
+                active,
+                Box::new(|this, window, cx| this.review_option(ReviewOption::Context, window, cx)),
+            ))
+            .when(eligible, |menu| {
+                menu.child(crate::controls::menu_separator(colors)).child(
+                    item(
+                        "diff-menu-discard",
+                        "Discard selected lines…",
+                        active && !self.review.included.is_empty(),
+                        Box::new(|this, window, cx| this.confirm_discard_lines(window, cx)),
+                    )
+                    .text_color(colors.alert),
+                )
+            });
+        gpui::deferred(
+            gpui::anchored()
+                .position(at)
+                .snap_to_window_with_margin(px(8.))
+                .child(menu),
+        )
+        .with_priority(1)
+    }
+
     pub(in crate::shell) fn review_view(
         &self,
         active: bool,
@@ -584,11 +685,24 @@ impl Shell {
                         ),
                 )
             })
+            .when_some(self.review.menu_at, |panel, at| {
+                panel.child(self.diff_context_menu(at, active, eligible, mode.expand, count, colors, cx))
+            })
             .child(
                 div()
                     .id("file-diff-rows")
                     .role(Role::List)
                     .aria_label("Diff lines")
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            if active {
+                                this.review.menu_at = Some(event.position);
+                                window.focus(&this.pointer_menu_focus, cx);
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .flex_1()
                     .min_h_0()
                     .min_w_0()

@@ -400,78 +400,79 @@ fn run() -> Result<()> {
     let github_check_poll_interval = None;
     #[cfg(all(windows, feature = "notification-fixture"))]
     let mut settings = settings;
-    let (sessions, repositories): (Arc<dyn SessionService>, RepositoryAccess) =
-        if options.exercise_simulated {
-            // The foundation demo: in-memory repositories behind the real services.
-            let demo = Arc::new(desktop_ui::demo::DemoRepositories { paced: true });
-            (
-                demo.clone(),
-                RepositoryAccess {
-                    service: demo,
-                    registrations: desktop_ui::demo::registrations(),
-                    initial: None,
-                    tool_label: "Demo repositories".into(),
-                },
-            )
-        } else {
-            let executable = resolve_git(options.git.as_deref(), &paths.resources)?;
-            let git_process: Arc<dyn desktop_core::ProcessExecutor> = Arc::new(NativeProcess);
-            #[cfg(all(windows, feature = "notification-fixture"))]
-            let git_process = fixture
-                .as_ref()
-                .filter(|fixture| fixture.publication_mode())
-                .map_or(git_process, |fixture| fixture.publication_git());
-            let git = Git::new(executable.path, git_process);
-            #[cfg(windows)]
-            let git = git
-                .with_system_proxy(desktop_platform::system_proxy)
-                .with_credential_broker(desktop_platform::bind_credentials);
-            let tool = git.verify()?;
-            diagnostics.event(&format!(
-                "git_origin={} lfs_available={}",
-                executable.origin, tool.lfs_available
-            ));
-            let service = Arc::new(repositories::GitRepositories {
-                git,
-                store: store.clone(),
-                ownership: Default::default(),
-            });
-            let mut registrations = registrations;
-            #[cfg(all(windows, feature = "notification-fixture"))]
-            if let Some(fixture) = &fixture {
-                registrations.push(fixture.seed(service.as_ref(), &mut settings)?);
-            }
-            let mut initial = None;
-            if let Some(path) = &options.open {
-                match service.open(path, &CancelToken::default()) {
-                    Ok(registration) => {
-                        initial = Some(registration.id);
-                        registrations.retain(|known| known.id != registration.id);
-                        registrations.push(registration);
-                    }
-                    Err(error) => startup_error = Some(error),
+    let (sessions, repositories): (Arc<dyn SessionService>, RepositoryAccess) = if options
+        .exercise_simulated
+    {
+        // The foundation demo: in-memory repositories behind the real services.
+        let demo = Arc::new(desktop_ui::demo::DemoRepositories { paced: true });
+        (
+            demo.clone(),
+            RepositoryAccess {
+                service: demo,
+                registrations: desktop_ui::demo::registrations(),
+                initial: None,
+                tool_label: "Demo repositories".into(),
+            },
+        )
+    } else {
+        let executable = resolve_git(options.git.as_deref(), &paths.resources)?;
+        let git_process: Arc<dyn desktop_core::ProcessExecutor> = Arc::new(NativeProcess);
+        #[cfg(all(windows, feature = "notification-fixture"))]
+        let git_process = fixture
+            .as_ref()
+            .filter(|fixture| fixture.publication_mode())
+            .map_or(git_process, |fixture| fixture.publication_git());
+        let git = Git::new(executable.path, git_process).with_search_path(executable.search_path);
+        #[cfg(windows)]
+        let git = git
+            .with_system_proxy(desktop_platform::system_proxy)
+            .with_credential_broker(desktop_platform::bind_credentials);
+        let tool = git.verify()?;
+        diagnostics.event(&format!(
+            "git_origin={} lfs_available={}",
+            executable.origin, tool.lfs_available
+        ));
+        let service = Arc::new(repositories::GitRepositories {
+            git,
+            store: store.clone(),
+            ownership: Default::default(),
+        });
+        let mut registrations = registrations;
+        #[cfg(all(windows, feature = "notification-fixture"))]
+        if let Some(fixture) = &fixture {
+            registrations.push(fixture.seed(service.as_ref(), &mut settings)?);
+        }
+        let mut initial = None;
+        if let Some(path) = &options.open {
+            match service.open(path, &CancelToken::default()) {
+                Ok(registration) => {
+                    initial = Some(registration.id);
+                    registrations.retain(|known| known.id != registration.id);
+                    registrations.push(registration);
                 }
+                Err(error) => startup_error = Some(error),
             }
-            let tool_label = format!(
-                "{} · {} · LFS {}",
-                tool.version,
-                executable.origin,
-                if tool.lfs_available {
-                    "available"
-                } else {
-                    "unavailable"
-                }
-            );
-            (
-                service.clone(),
-                RepositoryAccess {
-                    service,
-                    registrations,
-                    initial,
-                    tool_label,
-                },
-            )
-        };
+        }
+        let tool_label = format!(
+            "{} · {} · LFS {}",
+            tool.version,
+            executable.origin,
+            if tool.lfs_available {
+                "available"
+            } else {
+                "unavailable"
+            }
+        );
+        (
+            service.clone(),
+            RepositoryAccess {
+                service,
+                registrations,
+                initial,
+                tool_label,
+            },
+        )
+    };
     let write_diagnostics = diagnostics.clone();
     let github = desktop_platform::system_curl()
         .filter(|_| !options.exercise_simulated)

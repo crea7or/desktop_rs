@@ -622,6 +622,7 @@ impl Git {
         if let Some(index) = index {
             environment.push(("GIT_INDEX_FILE".into(), git_index_argument(index)));
         }
+        environment.extend(self.child_path());
         environment.extend(
             identity
                 .iter()

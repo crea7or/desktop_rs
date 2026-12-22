@@ -125,6 +125,8 @@ type SystemProxy = fn(&str) -> Result<Option<String>, String>;
 
 pub struct Git {
     executable: PathBuf,
+    /// Directories put first on the child's `PATH`, as Git's launcher would.
+    search_path: Vec<PathBuf>,
     process: Arc<dyn ProcessExecutor>,
     proxy: Option<SystemProxy>,
     credentials: Option<desktop_core::BindCredentials>,
@@ -183,10 +185,34 @@ impl Git {
     pub fn new(executable: PathBuf, process: Arc<dyn ProcessExecutor>) -> Self {
         Self {
             executable,
+            search_path: Vec::new(),
             process,
             proxy: None,
             credentials: None,
         }
+    }
+
+    /// Puts these directories first on every Git child's `PATH` (see
+    /// `desktop_platform::GitExecutable::search_path`).
+    pub fn with_search_path(mut self, search_path: Vec<PathBuf>) -> Self {
+        self.search_path = search_path;
+        self
+    }
+
+    /// The child's `PATH`, when a search path leads it.
+    fn child_path(&self) -> Option<(OsString, OsString)> {
+        if self.search_path.is_empty() {
+            return None;
+        }
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            self.search_path
+                .iter()
+                .cloned()
+                .chain(std::env::split_paths(&inherited)),
+        )
+        .ok()?;
+        Some(("PATH".into(), path))
     }
 
     pub fn with_system_proxy(mut self, proxy: SystemProxy) -> Self {
@@ -233,8 +259,17 @@ impl Git {
         if !directory.is_dir() {
             return Err(Error::NotRepository);
         }
+        // Every read discovers its worktree, twice: one process answers all of it for a
+        // working tree. Anything else takes the step-by-step path, which tells the cases apart.
+        match self.discover_worktree(&directory, cancel)? {
+            Some(worktree) => Ok(worktree),
+            None => self.discover_stepwise(&directory, cancel),
+        }
+    }
+
+    fn discover_stepwise(&self, directory: &Path, cancel: &CancelToken) -> Result<Worktree, Error> {
         let bare = self.output(
-            &directory,
+            directory,
             "repository layout",
             &["rev-parse", "--is-bare-repository"],
             cancel,
@@ -257,10 +292,10 @@ impl Git {
             b"false" => {}
             _ => return Err(Error::Malformed("repository layout")),
         }
-        if !self.flag(&directory, "--is-inside-work-tree", cancel)? {
+        if !self.flag(directory, "--is-inside-work-tree", cancel)? {
             return Err(Error::OutsideWorktree);
         }
-        let root = self.git_path(&directory, "--show-toplevel", cancel)?;
+        let root = self.git_path(directory, "--show-toplevel", cancel)?;
         let git_dir = self.git_path(&root, "--absolute-git-dir", cancel)?;
         let common_dir = self.git_path(&root, "--git-common-dir", cancel)?;
         let format = self.read(
@@ -867,6 +902,82 @@ impl Git {
         Ok(changes)
     }
 
+    /// Discovers a working tree with one `rev-parse`, or `None` when the directory is not plainly
+    /// inside one (bare, inside the Git directory, not a repository) or the answer is unexpected.
+    fn discover_worktree(
+        &self,
+        directory: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Option<Worktree>, Error> {
+        let output = self.output(
+            directory,
+            "repository layout",
+            &[
+                "rev-parse",
+                "--is-bare-repository",
+                "--is-inside-work-tree",
+                "--is-shallow-repository",
+                "--show-object-format",
+                "--path-format=absolute",
+                "--show-toplevel",
+                "--absolute-git-dir",
+                "--git-common-dir",
+            ],
+            cancel,
+        )?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let Some(body) = output.stdout.strip_suffix(b"\n") else {
+            return Ok(None);
+        };
+        let lines: Vec<&[u8]> = body.split(|byte| *byte == b'\n').collect();
+        let [
+            b"false",
+            b"true",
+            shallow,
+            format,
+            root,
+            git_dir,
+            common_dir,
+        ] = lines[..]
+        else {
+            return Ok(None);
+        };
+        let shallow = match shallow {
+            b"true" => true,
+            b"false" => false,
+            _ => return Ok(None),
+        };
+        let object_format = match format {
+            b"sha1" => ObjectFormat::Sha1,
+            b"sha256" => ObjectFormat::Sha256,
+            _ => return Ok(None),
+        };
+        let path = |bytes: &[u8]| -> Result<Option<PathBuf>, Error> {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            let path = decode_path(bytes)?;
+            if !path.is_absolute() {
+                return Ok(None);
+            }
+            physical_path(&path).map(Some)
+        };
+        let (Some(root), Some(git_dir), Some(common_dir)) =
+            (path(root)?, path(git_dir)?, path(common_dir)?)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Worktree {
+            root,
+            git_dir,
+            common_dir,
+            object_format,
+            shallow,
+        }))
+    }
+
     fn flag(&self, root: &Path, option: &str, cancel: &CancelToken) -> Result<bool, Error> {
         let bytes = self.read(root, "repository layout", &["rev-parse", option], cancel)?;
         match parse::one_line(&bytes, "repository layout")? {
@@ -970,6 +1081,7 @@ impl Git {
         ]
         .into_iter()
         .map(|(key, value)| (key.into(), value.into()))
+        .chain(self.child_path())
         .collect();
         let spec = CommandSpec {
             program: self.executable.clone(),
@@ -1032,4 +1144,106 @@ fn decode_path(bytes: &[u8]) -> Result<PathBuf, Error> {
     std::str::from_utf8(bytes)
         .map(PathBuf::from)
         .map_err(|_| Error::Malformed("repository path"))
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use desktop_platform::{NativeProcess, resolve_git};
+    use std::process::Command;
+
+    /// The one-process discovery answers exactly as the step-by-step one, and leaves every case
+    /// it cannot answer to it.
+    #[test]
+    fn one_process_discovery_matches_the_stepwise_path() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = physical_path(scratch.path()).unwrap();
+        let executable = resolve_git(None, &root).unwrap().path;
+        let cli = |directory: &Path, args: &[&str]| {
+            let output = Command::new(&executable)
+                .current_dir(directory)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        let commit = [
+            "-c",
+            "user.name=F",
+            "-c",
+            "user.email=f@example.invalid",
+            "-c",
+        ];
+        let repo = root.join("repo");
+        cli(&root, &["init", "--initial-branch=main", "repo"]);
+        fs::create_dir(repo.join("nested")).unwrap();
+        let mut args = commit.to_vec();
+        args.extend([
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "One",
+        ]);
+        cli(&repo, &args);
+        cli(&repo, &["worktree", "add", "-b", "linked", "../linked"]);
+        cli(&root, &["init", "--initial-branch=main", "module"]);
+        let mut args = commit.to_vec();
+        args.extend([
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "Module",
+        ]);
+        cli(&root.join("module"), &args);
+        cli(
+            &repo,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "../module",
+                "module",
+            ],
+        );
+        cli(&root, &["init", "--bare", "bare.git"]);
+        fs::create_dir(root.join("plain")).unwrap();
+
+        let git = Git::new(executable.clone(), Arc::new(NativeProcess));
+        let cancel = CancelToken::default();
+        for directory in [
+            repo.clone(),
+            repo.join("nested"),
+            root.join("linked"),
+            repo.join("module"),
+        ] {
+            let fast = git.discover_worktree(&directory, &cancel).unwrap();
+            let stepwise = git.discover_stepwise(&directory, &cancel).unwrap();
+            assert_eq!(fast.as_ref(), Some(&stepwise), "{}", directory.display());
+        }
+        for (directory, expected) in [
+            (root.join("bare.git"), Error::Bare),
+            (repo.join(".git"), Error::OutsideWorktree),
+            (root.join("plain"), Error::NotRepository),
+        ] {
+            assert!(
+                git.discover_worktree(&directory, &cancel)
+                    .unwrap()
+                    .is_none()
+            );
+            let error = git.discover(&directory, &cancel).unwrap_err();
+            assert_eq!(
+                std::mem::discriminant(&error),
+                std::mem::discriminant(&expected),
+                "{}: {error}",
+                directory.display()
+            );
+        }
+    }
 }

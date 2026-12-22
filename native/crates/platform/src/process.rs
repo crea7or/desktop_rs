@@ -231,6 +231,47 @@ fn drain_gated(
 pub struct GitExecutable {
     pub path: PathBuf,
     pub origin: &'static str,
+    /// Directories Git's own launcher would put first on `PATH`, when the launcher is skipped.
+    pub search_path: Vec<PathBuf>,
+}
+
+/// Git for Windows' `cmd\git.exe` is a launcher: it puts the distribution's tool directories
+/// first on `PATH` and starts `<arch>\bin\git.exe`, a second process for every Git command.
+/// Start that binary directly and keep the launcher's `PATH` order.
+fn direct_git(path: PathBuf, origin: &'static str) -> GitExecutable {
+    let launcher = GitExecutable {
+        path,
+        origin,
+        search_path: Vec::new(),
+    };
+    if !cfg!(windows) {
+        return launcher;
+    }
+    let Some(root) = launcher
+        .path
+        .parent()
+        .filter(|directory| {
+            directory
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("cmd"))
+        })
+        .and_then(Path::parent)
+    else {
+        return launcher;
+    };
+    let tools = root.join("usr").join("bin");
+    ["mingw64", "clangarm64", "mingw32"]
+        .into_iter()
+        .map(|architecture| root.join(architecture).join("bin"))
+        .find(|bin| bin.join("git.exe").is_file())
+        .and_then(|bin| {
+            Some(GitExecutable {
+                path: bin.join("git.exe").canonicalize().ok()?,
+                origin,
+                search_path: vec![bin, tools],
+            })
+        })
+        .unwrap_or(launcher)
 }
 
 pub fn resolve_git(explicit: Option<&Path>, resources: &Path) -> io::Result<GitExecutable> {
@@ -245,6 +286,7 @@ pub fn resolve_git(explicit: Option<&Path>, resources: &Path) -> io::Result<GitE
         return Ok(GitExecutable {
             path: explicit.canonicalize()?,
             origin: "developer override",
+            search_path: Vec::new(),
         });
     }
     let bundled = resources
@@ -252,10 +294,7 @@ pub fn resolve_git(explicit: Option<&Path>, resources: &Path) -> io::Result<GitE
         .join(if cfg!(windows) { "cmd" } else { "bin" })
         .join(file);
     if bundled.is_file() {
-        return Ok(GitExecutable {
-            path: bundled.canonicalize()?,
-            origin: "application resources",
-        });
+        return Ok(direct_git(bundled.canonicalize()?, "application resources"));
     }
     if let Some(path) = env::var_os("PATH")
         .into_iter()
@@ -264,10 +303,7 @@ pub fn resolve_git(explicit: Option<&Path>, resources: &Path) -> io::Result<GitE
         .map(|directory| directory.join(file))
         .find(|path| path.is_file())
     {
-        return Ok(GitExecutable {
-            path: path.canonicalize()?,
-            origin: "PATH",
-        });
+        return Ok(direct_git(path.canonicalize()?, "PATH"));
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
@@ -541,6 +577,36 @@ mod tests {
         assert_eq!(resolved.origin, "developer override");
         assert_eq!(resolved.path, override_path.canonicalize()?);
         assert!(resolve_git(Some(Path::new("git")), scratch.path()).is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bundled_launcher_resolves_to_the_git_binary_with_its_path_order() -> anyhow::Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("git");
+        let launcher = root.join("cmd");
+        std::fs::create_dir_all(&launcher)?;
+        std::fs::write(launcher.join("git.exe"), [])?;
+        // Without the distribution's binary the launcher stays.
+        let resolved = resolve_git(None, scratch.path())?;
+        assert_eq!(resolved.path, launcher.join("git.exe").canonicalize()?);
+        assert!(resolved.search_path.is_empty());
+
+        let bin = root.join("mingw64").join("bin");
+        std::fs::create_dir_all(&bin)?;
+        std::fs::write(bin.join("git.exe"), [])?;
+        let resolved = resolve_git(None, scratch.path())?;
+        assert_eq!(resolved.origin, "application resources");
+        assert_eq!(resolved.path, bin.join("git.exe").canonicalize()?);
+        let root = root.canonicalize()?;
+        assert_eq!(
+            resolved.search_path,
+            [
+                root.join("mingw64").join("bin"),
+                root.join("usr").join("bin")
+            ]
+        );
         Ok(())
     }
 }

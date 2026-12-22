@@ -357,7 +357,8 @@ pub fn run(apply: bool, mut args: impl Iterator<Item = OsString>) -> Result<()> 
 
     let paths = Paths::resolve(Some(profile), &std::env::current_exe()?)?;
     let resolved = resolve_git(git.as_deref(), &paths.resources)?;
-    let git = Git::new(resolved.path, Arc::new(NativeProcess));
+    let git =
+        Git::new(resolved.path, Arc::new(NativeProcess)).with_search_path(resolved.search_path);
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)

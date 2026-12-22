@@ -50,6 +50,9 @@ pub(super) struct ReviewState {
     max_columns: usize,
     included: BTreeSet<LineId>,
     include_anchor: Option<LineId>,
+    /// A drag across the line gutter: where it started, whether it includes, and the
+    /// inclusion before it began.
+    line_drag: Option<(LineId, bool, BTreeSet<LineId>)>,
     text_rows: Option<RangeInclusive<usize>>,
     text_anchor: Option<usize>,
     matches: Vec<usize>,
@@ -456,6 +459,58 @@ impl Shell {
         }
         self.review.include_anchor = Some(id);
         cx.notify();
+    }
+
+    /// Desktop's gutter press: flips the pressed line (or the range from the anchor with
+    /// Shift) and starts a drag that gives every line passed the same state.
+    pub(super) fn start_line_drag(&mut self, id: LineId, extend: bool, cx: &mut Context<Self>) {
+        if self
+            .review
+            .ready()
+            .is_none_or(|review| review.selection_unavailable.is_some())
+        {
+            return;
+        }
+        let include = !self.review.included.contains(&id);
+        let anchor = self.review.include_anchor.filter(|_| extend).unwrap_or(id);
+        self.review.line_drag = Some((anchor, include, self.review.included.clone()));
+        self.apply_line_drag(id, cx);
+    }
+
+    pub(super) fn extend_line_drag(&mut self, id: LineId, cx: &mut Context<Self>) {
+        if self.review.line_drag.is_some() {
+            self.apply_line_drag(id, cx);
+        }
+    }
+
+    pub(super) fn end_line_drag(&mut self) {
+        self.review.line_drag = None;
+    }
+
+    fn apply_line_drag(&mut self, id: LineId, cx: &mut Context<Self>) {
+        let (Some(review), Some((anchor, include, before))) =
+            (self.review.ready().cloned(), self.review.line_drag.clone())
+        else {
+            return;
+        };
+        let range = anchor.min(id)..=anchor.max(id);
+        let mut included = before;
+        for line in review
+            .document
+            .changed_lines()
+            .filter(|line| range.contains(line))
+        {
+            if include {
+                included.insert(line);
+            } else {
+                included.remove(&line);
+            }
+        }
+        if included != self.review.included {
+            self.review.included = included;
+            cx.notify();
+        }
+        self.review.include_anchor = Some(anchor);
     }
 
     fn include_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {

@@ -1092,7 +1092,7 @@ impl Shell {
                                                             Kind::Removed => colors.diff_delete_gutter,
                                                             Kind::Context => colors.diff_gutter,
                                                         };
-                                                        let gutter = |number: String| {
+                                                        let gutter = |number: String, selected: bool| {
                                                             div()
                                                                 .w(px(50.))
                                                                 .h_full()
@@ -1102,11 +1102,19 @@ impl Shell {
                                                                 .flex_none()
                                                                 .pr_2()
                                                                 .truncate()
-                                                                .bg(gutter_bg)
+                                                                .bg(if selected {
+                                                                    colors.diff_selected
+                                                                } else {
+                                                                    gutter_bg
+                                                                })
                                                                 .border_r_1()
                                                                 .border_color(colors.border)
                                                                 .font_family(MONOSPACE)
-                                                                .text_color(colors.diff_line_number)
+                                                                .text_color(if selected {
+                                                                    colors.diff_selected_text
+                                                                } else {
+                                                                    colors.diff_line_number
+                                                                })
                                                                 .child(
                                                                     gpui::Text::new_inaccessible(
                                                                         number.into(),
@@ -1122,31 +1130,45 @@ impl Shell {
                                                                 line.kind == Kind::Removed,
                                                                 |pane| pane.bg(colors.diff_delete),
                                                             );
-                                                        if eligible && line.kind != Kind::Context {
-                                                            let line_weak = weak.clone();
-                                                            let on = included.contains(&id);
+                                                        let interactive =
+                                                            eligible && line.kind != Kind::Context;
+                                                        let on = interactive && included.contains(&id);
+                                                        let numbers = div()
+                                                            .flex()
+                                                            .flex_none()
+                                                            .h_full()
+                                                            .when(!mode.split || side == 0, |numbers| {
+                                                                numbers.child(gutter(old, on))
+                                                            })
+                                                            .when(!mode.split || side == 1, |numbers| {
+                                                                numbers.child(gutter(new, on))
+                                                            });
+                                                        if interactive {
+                                                            // Desktop's line gutter is the inclusion
+                                                            // toggle: press to flip a line, drag to
+                                                            // give the lines passed the same state.
+                                                            let key_weak = weak.clone();
+                                                            let down_weak = weak.clone();
+                                                            let move_weak = weak.clone();
                                                             pane = pane.child(
-                                                                button(
-                                                                    (
-                                                                        "diff-include",
-                                                                        index * 2 + side,
-                                                                    ),
-                                                                    if on { "✓" } else { " " },
+                                                                crate::controls::plain_button_frame(
+                                                                    ("diff-include", index * 2 + side),
+                                                                    "",
                                                                     active,
                                                                     colors,
                                                                     move |event, _, cx| {
-                                                                        let _ = line_weak.update(
-                                                                            cx,
-                                                                            |shell, cx| {
-                                                                                shell.include_line(
-                                                                                    id,
-                                                                                    event
-                                                                                        .modifiers()
-                                                                                        .shift,
-                                                                                    cx,
-                                                                                )
-                                                                            },
-                                                                        );
+                                                                        // Pointer presses act on
+                                                                        // mouse-down below.
+                                                                        if event.is_keyboard() {
+                                                                            let _ = key_weak.update(
+                                                                                cx,
+                                                                                |shell, cx| {
+                                                                                    shell.include_line(
+                                                                                        id, false, cx,
+                                                                                    )
+                                                                                },
+                                                                            );
+                                                                        }
                                                                     },
                                                                 )
                                                                 .aria_label(format!(
@@ -1161,32 +1183,56 @@ impl Shell {
                                                                         .unwrap_or_default()
                                                                 ))
                                                                 .role(Role::CheckBox)
-                                                                .flex_none()
-                                                                .size(px(20.))
-                                                                .mx_1()
-                                                                .p_0()
-                                                                .text_center()
-                                                                .rounded_sm()
                                                                 .aria_toggled(if on {
                                                                     Toggled::True
                                                                 } else {
                                                                     Toggled::False
-                                                                }),
+                                                                })
+                                                                .flex_none()
+                                                                .h_full()
+                                                                .min_h(px(0.))
+                                                                .p_0()
+                                                                .gap_0()
+                                                                .border_0()
+                                                                .rounded_none()
+                                                                .bg(gpui::transparent_black())
+                                                                .on_mouse_down(
+                                                                    MouseButton::Left,
+                                                                    move |event: &gpui::MouseDownEvent, _, cx| {
+                                                                        let _ = down_weak.update(
+                                                                            cx,
+                                                                            |shell, cx| {
+                                                                                shell.start_line_drag(
+                                                                                    id,
+                                                                                    event.modifiers.shift,
+                                                                                    cx,
+                                                                                )
+                                                                            },
+                                                                        );
+                                                                    },
+                                                                )
+                                                                .on_mouse_move(
+                                                                    move |event: &gpui::MouseMoveEvent, _, cx| {
+                                                                        if event.pressed_button
+                                                                            == Some(MouseButton::Left)
+                                                                        {
+                                                                            let _ = move_weak.update(
+                                                                                cx,
+                                                                                |shell, cx| {
+                                                                                    shell.extend_line_drag(
+                                                                                        id, cx,
+                                                                                    )
+                                                                                },
+                                                                            );
+                                                                        }
+                                                                    },
+                                                                )
+                                                                .child(numbers),
                                                             );
-                                                        } else if eligible {
-                                                            pane = pane.child(
-                                                                div().w(px(28.)).flex_none(),
-                                                            );
+                                                        } else {
+                                                            pane = pane.child(numbers);
                                                         }
                                                         pane = pane
-                                                            .when(
-                                                                !mode.split || side == 0,
-                                                                |pane| pane.child(gutter(old)),
-                                                            )
-                                                            .when(
-                                                                !mode.split || side == 1,
-                                                                |pane| pane.child(gutter(new)),
-                                                            )
                                                             .child(
                                                                 div()
                                                                     .w(px(16.))

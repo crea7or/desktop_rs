@@ -2477,6 +2477,7 @@ impl Render for Shell {
                         this.queue_save(window, cx);
                     }
                     this.commit_files_drag = None;
+                    this.end_line_drag();
                 }),
             )
             .on_drop(

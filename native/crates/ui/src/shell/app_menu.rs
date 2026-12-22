@@ -203,7 +203,7 @@ impl Shell {
 
     pub(super) fn app_menu(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         self.menu_focus.rendered.set(0);
-        let idle = self.local_task.is_none();
+        let idle = self.activity().idle();
         let inspection = self.inspection();
         let on_branch = inspection.is_some_and(|inspection| {
             inspection.operation.is_none()

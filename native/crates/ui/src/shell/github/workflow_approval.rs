@@ -24,7 +24,7 @@ impl Shell {
         {
             return None;
         }
-        let ready = state.task.is_none() && state.error.is_none() && self.local_task.is_none();
+        let ready = state.task.is_none() && state.error.is_none() && self.activity().idle();
         let mut panel = div().flex().flex_col().gap_2().child(button(
             "list-fork-workflows",
             "Review fork workflows…",
@@ -86,6 +86,7 @@ impl Shell {
             return;
         };
         let git = access.service.clone();
+        let busy = self.activity().busy();
         let Some(state) = self
             .github
             .as_mut()
@@ -96,7 +97,7 @@ impl Shell {
         let Some(pull) = state.detail.as_ref().map(|detail| detail.pull.clone()) else {
             return;
         };
-        if self.local_task.is_some() {
+        if busy {
             return;
         }
         let run = state

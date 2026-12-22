@@ -610,13 +610,13 @@ impl Shell {
             Overlay::CreateLocal => action(
                 "initialize-local",
                 "Create repository",
-                self.local_task.is_none(),
+                self.activity().idle(),
                 |this, window, cx| this.create_local(window, cx),
             ),
             Overlay::CloneLocal => action(
                 "clone-local-run",
                 "Clone",
-                self.local_task.is_none()
+                self.activity().idle()
                     && !self.clone_github_tab
                     && filled(&self.search)
                     && filled(&self.local_optional),
@@ -627,7 +627,7 @@ impl Shell {
                 "Create linked worktree",
                 filled(&self.search)
                     && filled(&self.local_optional)
-                    && self.local_task.is_none()
+                    && self.activity().idle()
                     && self
                         .inspection()
                         .is_some_and(|inspection| inspection.status.head.is_some()),
@@ -1571,7 +1571,7 @@ impl Shell {
                             row.child(button(
                                 "picker-new-branch",
                                 "New branch",
-                                self.local_task.is_none(),
+                                self.activity().idle(),
                                 colors,
                                 cx.listener(|this, _, window, cx| {
                                     this.open_local_tools(window, cx)
@@ -2436,7 +2436,7 @@ impl Shell {
     /// Desktop's Add button beside the repository filter: a caret button whose menu clones,
     /// creates or adds a repository.
     fn add_repository_button(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
-        let enabled = self.local_task.is_none() && !self.quitting && self.folder_prompt.is_none();
+        let enabled = self.activity().interactive();
         let open = self.add_repository_menu;
         let toggle = |open: bool| {
             move |this: &mut Self, cx: &mut Context<Self>| {
@@ -2580,7 +2580,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let enabled = self.local_task.is_none() && !self.quitting;
+        let enabled = self.activity().accepts_writes();
         div()
             .id("branch-foldout-tabs")
             .role(Role::TabList)
@@ -3045,7 +3045,7 @@ impl Render for Shell {
                     shell.child(div().px_3().child(button(
                         "continue-github-tutorial",
                         "Continue GitHub tutorial",
-                        self.local_task.is_none(),
+                        self.activity().idle(),
                         colors,
                         cx.listener(|this, _, window, cx| this.open_tutorial(window, cx)),
                     )))

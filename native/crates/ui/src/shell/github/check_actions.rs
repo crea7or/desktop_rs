@@ -61,7 +61,7 @@ impl Shell {
                 panel.child(button(
                     ("rerun-github-check", row),
                     "Rerun…",
-                    self.local_task.is_none()
+                    self.activity().idle()
                         && self
                             .github
                             .as_ref()
@@ -106,7 +106,7 @@ impl Shell {
         let confirm = button(
             "github-confirm-rerun",
             "Request rerun",
-            ready && self.local_task.is_none(),
+            ready && self.activity().idle(),
             colors,
             cx.listener(|shell, _, window, cx| shell.run_reviewed_check(window, cx)),
         );
@@ -142,7 +142,7 @@ impl Shell {
     }
 
     fn run_reviewed_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.local_task.is_some() {
+        if self.activity().busy() {
             return;
         }
         let (Some(watch), Some(service), Some(access)) = (

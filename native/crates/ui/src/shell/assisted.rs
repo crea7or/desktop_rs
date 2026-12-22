@@ -47,7 +47,7 @@ impl Shell {
         let Some(source) = self.services.assisted.clone() else {
             return;
         };
-        if self.local_task.is_some()
+        if self.activity().busy()
             || self.copilot_settings.busy
             || !self.local_commit_available()
             || !self.assisted_available(cx)
@@ -133,7 +133,7 @@ impl Shell {
         let Some(access) = self.services.repositories.as_ref() else {
             return;
         };
-        if self.local_task.is_some() || self.overlay != Some(Overlay::AssistedConsent) {
+        if self.activity().busy() || self.overlay != Some(Overlay::AssistedConsent) {
             return;
         }
         let Some(AssistedConsent {

@@ -15,7 +15,7 @@ impl Shell {
         if self.quitting || self.registration_edit {
             return;
         }
-        if self.local_task.is_some() {
+        if self.activity().busy() {
             self.refresh_pending = true;
         } else if self.services.repositories.is_none() {
             self.load(repository, window, cx);
@@ -178,10 +178,7 @@ impl Shell {
                 executor.timer(Duration::from_secs(300)).await;
                 let readiness = weak.update_in(cx, |shell, _, _| {
                     (shell.active == Some(repository) && !shell.quitting).then(|| {
-                        shell.overlay.is_none()
-                            && !shell.registration_edit
-                            && shell.local_task.is_none()
-                            && shell.session_task.is_none()
+                        shell.activity().undisturbed()
                             && shell
                                 .inspection()
                                 .is_some_and(|inspection| inspection.operation.is_none())

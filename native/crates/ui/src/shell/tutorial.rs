@@ -75,7 +75,7 @@ pub(super) fn practice_push_token(
 
 impl Shell {
     pub(super) fn open_tutorial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.services.github.is_none() || self.local_task.is_some() {
+        if self.services.github.is_none() || self.activity().busy() {
             return;
         }
         self.open(Overlay::GitHubTutorial, window, cx);
@@ -90,7 +90,7 @@ impl Shell {
         else {
             return;
         };
-        if self.settings.github_tutorial.is_some() || self.local_task.is_some() {
+        if self.settings.github_tutorial.is_some() || self.activity().busy() {
             return;
         }
         let path = std::path::PathBuf::from(self.search.read(cx).value().trim());
@@ -201,7 +201,7 @@ impl Shell {
         } else {
             Overlay::PullRequests
         };
-        if self.local_task.is_some()
+        if self.activity().busy()
             || active.is_none()
             || self.overlay != Some(overlay)
             || (tutorial
@@ -371,7 +371,7 @@ impl Shell {
     }
 
     pub(super) fn tutorial_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
-        let ready = self.local_task.is_none() && self.session_task.is_none();
+        let ready = self.activity().settled();
         let mut panel = div().flex().flex_col().gap_3();
         let Some(tutorial) = &self.settings.github_tutorial else {
             return panel.child(text!("Create a separate practice repository in a new folder. You'll use it to make a commit, publish a branch, and open a pull request.")).child(crate::controls::field("New practice repository folder", colors).child(Input::new(&self.search).aria_label("New practice repository folder")))

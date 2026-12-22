@@ -350,7 +350,7 @@ impl Shell {
         let Some(inspection) = self.inspection() else {
             return div().into_any_element();
         };
-        let active = self.local_task.is_none() && self.folder_prompt.is_none() && !self.quitting;
+        let active = self.activity().interactive();
         let panel = div().flex().flex_col().min_w_0();
         match &menu.target {
             RowMenuTarget::ChangesHeader => {
@@ -636,11 +636,7 @@ impl Shell {
     }
 
     fn can_navigate_inspection(&self, tab: Tab) -> bool {
-        self.tab == tab
-            && self.overlay.is_none()
-            && self.folder_prompt.is_none()
-            && self.local_task.is_none()
-            && !self.quitting
+        self.tab == tab && self.activity().navigable()
     }
 
     fn show_row_menu(
@@ -1451,10 +1447,7 @@ impl Shell {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let active = self.overlay.is_none()
-            && self.folder_prompt.is_none()
-            && !self.quitting
-            && self.local_task.is_none();
+        let active = self.activity().navigable();
         let (sidebar, detail) = match self.tab {
             Tab::Changes => {
                 let files = self.change_view(inspection, active, colors, cx);
@@ -2347,7 +2340,7 @@ impl Shell {
             return div().into_any_element();
         };
         let changes = &inspection.status.changes;
-        let active = self.local_task.is_none() && !self.quitting;
+        let active = self.activity().accepts_writes();
         let options = [
             (
                 "filter-included",

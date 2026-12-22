@@ -464,7 +464,7 @@ impl Shell {
         let Some(access) = self.services.repositories.as_ref() else {
             return;
         };
-        if self.local_task.is_some() || self.overlay != Some(Overlay::CreateLocal) {
+        if self.activity().busy() || self.overlay != Some(Overlay::CreateLocal) {
             return;
         }
         let service = access.service.clone();
@@ -547,7 +547,7 @@ impl Shell {
                 (false, None) => "Review commit…".into(),
             };
         }
-        let busy = self.local_task.is_some();
+        let busy = self.activity().busy();
         if self.draft.amend {
             return if busy {
                 "Amending last commit…"
@@ -580,7 +580,7 @@ impl Shell {
 
     /// Reads who the next commit will be authored as, for the avatar beside the summary.
     pub(super) fn request_commit_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tab != Tab::Changes || self.commit_author_pending || self.local_task.is_some() {
+        if self.tab != Tab::Changes || self.commit_author_pending || self.activity().busy() {
             return;
         }
         let Some(id) = self.active else {
@@ -684,7 +684,7 @@ impl Shell {
     /// Desktop's commit options menu, opened from the gear in the description's action bar.
     fn commit_options_menu(&self, colors: Palette, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let at = self.commit_options_at?;
-        let busy = self.local_task.is_some();
+        let busy = self.activity().busy();
         let item =
             |id: &'static str, label: &'static str, on: bool, toggle: fn(&mut CommitDraft)| {
                 crate::controls::menu_item(
@@ -1190,7 +1190,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.local_task.is_some() {
+        if self.activity().busy() {
             return;
         }
         let Some(inspection) = self.inspection() else {

@@ -97,7 +97,7 @@ impl Shell {
         let Some(inspection) = self.inspection() else {
             return;
         };
-        if self.quitting || self.local_task.is_some() || inspection.operation.is_some() {
+        if !self.activity().accepts_writes() || inspection.operation.is_some() {
             return;
         }
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
@@ -313,7 +313,7 @@ impl Shell {
             let _ = shell.update_in(cx, |shell, window, cx| {
                 shell.github_link_search.take();
                 if shell.quitting { return; }
-                if shell.overlay.is_some() || shell.active != active || shell.local_task.is_some() || shell.folder_prompt.is_some() {
+                if !shell.activity().navigable() || shell.active != active {
                     shell.notice = Some("The active worktree changed while routing a GitHub link. Open the link again when ready.".into());
                     cx.notify();
                     return;
@@ -1226,7 +1226,7 @@ impl Shell {
                         "publish-github-head",
                         "Publish branch…",
                         ready
-                            && self.local_task.is_none()
+                            && self.activity().idle()
                             && state.remotes.get(state.selected).is_some(),
                         colors,
                         cx.listener(|shell, _, window, cx| {
@@ -2333,7 +2333,7 @@ impl Shell {
         let number = pull.number;
         let source_available = pull.head.owner.is_some() && pull.head.name.is_some();
         let branch = pull.head.branch.clone();
-        let can_checkout = self.local_task.is_none()
+        let can_checkout = self.activity().idle()
             && pull.open
             && pull.head.repository_id.is_some()
             && self

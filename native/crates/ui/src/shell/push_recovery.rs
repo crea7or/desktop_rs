@@ -91,7 +91,7 @@ impl Shell {
             .push_recovery
             .as_ref()
             .filter(|review| Some(review.worktree) == self.active && self.overlay.is_none())?;
-        let enabled = self.local_task.is_none() && self.session_task.is_none();
+        let enabled = self.activity().settled();
         let tip = review.policy.tip.clone();
         let mut panel = div()
             .px_3()

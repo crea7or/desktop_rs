@@ -121,13 +121,8 @@ impl Shell {
             return;
         };
         if self.settings.onboarding != Onboarding::Ready
-            || self.overlay.is_some()
-            || self.session_task.is_some()
-            || self.local_task.is_some()
+            || !self.activity().undisturbed()
             || self.copilot_settings.busy
-            || self.folder_prompt.is_some()
-            || self.registration_edit
-            || self.quitting
             || operation.phase != OperationPhase::Conflicts
             || !inspection.status.changes.iter().any(|change| {
                 change.kind == desktop_core::ChangeKind::Conflicted && change.submodule.is_none()
@@ -222,7 +217,7 @@ impl Shell {
     }
 
     fn suggestion_repository(&self) -> Option<(Registration, Status)> {
-        if self.local_task.is_some()
+        if self.activity().busy()
             || self.copilot_settings.busy
             || !self.copilot_suggestions_available()
         {
@@ -346,7 +341,7 @@ impl Shell {
     }
 
     fn request_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.local_task.is_some() || self.overlay != Some(Overlay::CopilotSuggestion) {
+        if self.activity().busy() || self.overlay != Some(Overlay::CopilotSuggestion) {
             return;
         }
         let (Some(source), Some(access)) = (
@@ -542,7 +537,7 @@ impl Shell {
             return None;
         };
         let available = self.active == Some(review.registration.id)
-            && self.local_task.is_none()
+            && self.activity().idle()
             && review
                 .entries
                 .iter()
@@ -562,7 +557,7 @@ impl Shell {
             return;
         };
         if self.active != Some(review.registration.id)
-            || self.local_task.is_some()
+            || self.activity().busy()
             || !review
                 .entries
                 .iter()

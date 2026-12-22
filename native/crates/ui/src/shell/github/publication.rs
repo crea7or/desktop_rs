@@ -171,7 +171,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let ready = state.task.is_none() && self.local_task.is_none();
+        let ready = state.task.is_none() && self.activity().idle();
         if let Some(target) = &form.verified {
             let known = state
                 .remotes

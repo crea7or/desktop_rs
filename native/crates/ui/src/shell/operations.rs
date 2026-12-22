@@ -274,7 +274,7 @@ impl Shell {
         self.open(Overlay::SquashBranches, window, cx);
     }
     pub(super) fn open_rebase_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.local_task.is_none()
+        if self.activity().idle()
             && self.inspection().is_some_and(|inspection| {
                 inspection.operation.is_none()
                     && inspection.status.branch.is_some()
@@ -285,7 +285,7 @@ impl Shell {
         }
     }
     pub(super) fn open_merge_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.local_task.is_none()
+        if self.activity().idle()
             && self.inspection().is_some_and(|inspection| {
                 inspection.operation.is_none()
                     && inspection.status.branch.is_some()
@@ -473,7 +473,7 @@ impl Shell {
         else {
             return;
         };
-        if self.local_task.is_some() || self.overlay.is_some() {
+        if !self.activity().navigable() {
             return;
         }
         let Some(source) = self
@@ -553,7 +553,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.overlay.is_some() || self.quitting || self.local_task.is_some() {
+        if !self.activity().navigable() {
             return;
         }
         let Some(expected) = self

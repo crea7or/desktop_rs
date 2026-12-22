@@ -199,8 +199,8 @@ impl Shell {
             return div().into_any_element();
         };
         let moving = self.overlay == Some(Overlay::MoveWorktree);
-        let enabled = self.local_task.is_none()
-            && (!moving || !self.search.read(cx).value().trim().is_empty());
+        let enabled =
+            self.activity().idle() && (!moving || !self.search.read(cx).value().trim().is_empty());
         div().flex().flex_col().gap_2()
             .child(text!(entry.path.to_string_lossy().into_owned()))
             .when(moving, |panel| panel.child(crate::controls::field("New folder path", colors).child(Input::new(&self.search).aria_label("New worktree location"))))
@@ -212,7 +212,7 @@ impl Shell {
     }
 
     fn edit_linked_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.local_task.is_some() || self.search.read(cx).is_composing() {
+        if self.activity().busy() || self.search.read(cx).is_composing() {
             return;
         }
         let edit = match self.overlay {
@@ -293,7 +293,7 @@ impl Shell {
 
     pub(super) fn create_linked_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay != Some(Overlay::CreateWorktree)
-            || self.local_task.is_some()
+            || self.activity().busy()
             || self.search.read(cx).is_composing()
             || self.local_optional.read(cx).is_composing()
         {

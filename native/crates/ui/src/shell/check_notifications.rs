@@ -343,12 +343,7 @@ impl Shell {
     }
 
     fn check_notice_ready(&self) -> bool {
-        self.overlay.is_none()
-            && self.local_task.is_none()
-            && self.session_task.is_none()
-            && self.folder_prompt.is_none()
-            && !self.registration_edit
-            && !self.quitting
+        self.activity().undisturbed()
             && self.github_link_search.is_none()
             && self.pending_github_link.is_none()
             && self.settings.onboarding == Onboarding::Ready

@@ -133,7 +133,7 @@ impl Shell {
                             row.child(button(
                                 ("publish-pending-tag", index),
                                 "Publish tag…",
-                                self.local_task.is_none(),
+                                self.activity().idle(),
                                 colors,
                                 cx.listener(move |shell, _, window, cx| {
                                     shell.preview_remote_ref(
@@ -158,7 +158,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.local_task.is_some() || self.session_task.is_some() || self.refresh_pending {
+        if !self.activity().quiet() {
             return;
         }
         let Some(expected) = self
@@ -271,7 +271,7 @@ impl Shell {
             .child(crate::controls::primary_button(
                 "review-remote-edit",
                 "Review remote edit",
-                self.local_task.is_none()
+                self.activity().idle()
                     && !self.search.read(cx).value().trim().is_empty()
                     && (!add || !self.local_optional.read(cx).value().trim().is_empty()),
                 colors,
@@ -369,7 +369,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.local_task.is_some() {
+        if self.activity().busy() {
             return;
         }
         let Some(expected) = self
@@ -513,7 +513,7 @@ impl Shell {
     /// tab holding the repository URL and the local path with Choose….
     pub(super) fn clone_local_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         use crate::controls::{checkbox, field, hint};
-        let idle = self.local_task.is_none();
+        let idle = self.activity().idle();
         let tab = |id: &'static str, label: &'static str, github: bool| {
             let selected = self.clone_github_tab == github;
             crate::controls::plain_button_frame(
@@ -635,7 +635,7 @@ impl Shell {
     }
 
     pub(super) fn clone_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.local_task.is_some() || self.overlay != Some(Overlay::CloneLocal) {
+        if self.activity().busy() || self.overlay != Some(Overlay::CloneLocal) {
             return;
         }
         let Some(access) = &self.services.repositories else {
@@ -763,11 +763,7 @@ impl Shell {
         let Some(inspection) = self.inspection() else {
             return div().into_any_element();
         };
-        let active = enabled
-            && self.local_task.is_none()
-            && self.session_task.is_none()
-            && !self.refresh_pending
-            && inspection.operation.is_none();
+        let active = enabled && self.activity().quiet() && inspection.operation.is_none();
         // Desktop offers to publish a repository without remotes in place of push/pull.
         if self.services.github.is_some()
             && self.active_remote_facts().is_some_and(|facts| !facts.any)
@@ -997,10 +993,7 @@ impl Shell {
         let Some(inspection) = self.inspection() else {
             return div().into_any_element();
         };
-        let active = self.local_task.is_none()
-            && self.session_task.is_none()
-            && !self.refresh_pending
-            && inspection.operation.is_none();
+        let active = self.activity().quiet() && inspection.operation.is_none();
         let status = &inspection.status;
         let tracked = status.branch.is_some() && status.upstream.is_some();
         let can_review_rewrite = tracked && status.divergence.is_some_and(|(_, behind)| behind > 0);
@@ -1047,7 +1040,7 @@ impl Shell {
             .child(menu_item(
                 "manage-remotes",
                 "Manage remotes…",
-                self.local_task.is_none(),
+                self.activity().idle(),
                 colors,
                 cx.listener(|this, _, window, cx| this.open_remotes(window, cx)),
             ))
@@ -1061,7 +1054,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.local_task.is_some() || self.session_task.is_some() || self.refresh_pending {
+        if !self.activity().quiet() {
             return;
         }
         let Some(inspection) = self.inspection() else {
@@ -1293,7 +1286,7 @@ impl Shell {
                     id,
                     label,
                     if on { Toggled::True } else { Toggled::False },
-                    self.local_task.is_none(),
+                    self.activity().idle(),
                     colors,
                     click,
                 ))
@@ -1350,7 +1343,7 @@ impl Shell {
                 ("use-windows-ssh", "Use Windows OpenSSH…", TransportTool::SshWindows,
                     "Use Windows OpenSSH and its existing agent and trusted hosts for this repository."),
             ].into_iter().filter(|(_, _, tool, _)| cfg!(windows) || !matches!(tool, TransportTool::SshWindows | TransportTool::NativeCredentials))
-                .map(|(id, label, tool, detail)| button(id, label, self.local_task.is_none(), colors,
+                .map(|(id, label, tool, detail)| button(id, label, self.activity().idle(), colors,
                     cx.listener(move |this, _, window, cx| this.confirm_local(
                         LocalAction::SetTransportTool(tool), detail.into(), window, cx,
                     )),
@@ -1361,7 +1354,7 @@ impl Shell {
                     "Install Git LFS filters in this repository's Git configuration."),
                 ("lfs-repair-hooks", "Update Git LFS hooks…", LfsSetup::Hooks,
                     "Install or update the standard Git LFS hooks in this repository. Custom hooks require manual integration."),
-            ].into_iter().map(|(id, label, setup, detail)| button(id, label, self.local_task.is_none(), colors,
+            ].into_iter().map(|(id, label, setup, detail)| button(id, label, self.activity().idle(), colors,
                 cx.listener(move |this, _, window, cx| this.confirm_local(
                     LocalAction::ConfigureLfs(setup), detail.into(), window, cx,
                 )),
@@ -1376,7 +1369,7 @@ impl Shell {
                     .child(button(
                         "add-remote",
                         "Add remote…",
-                        self.local_task.is_none(),
+                        self.activity().idle(),
                         colors,
                         cx.listener(|this, _, window, cx| {
                             this.open_remote_editor(RemoteEditor::Add, window, cx)
@@ -1461,7 +1454,7 @@ impl Shell {
                             button(
                                 format!("remove-remote-address-{index}-{push}-{address}"),
                                 format!("Remove {} URL {}…", if push { "push" } else { "fetch" }, address + 1),
-                                self.local_task.is_none(), colors,
+                                self.activity().idle(), colors,
                                 cx.listener(move |this, _, window, cx| this.preview_remote_edit(
                                     RemoteEdit::RemoveUrl { name: name.clone(), push, index: address }, window, cx)),
                             ).aria_description(value.clone())
@@ -1514,7 +1507,7 @@ impl Shell {
                                     button(
                                         (id, index),
                                         label,
-                                        self.local_task.is_none(),
+                                        self.activity().idle(),
                                         colors,
                                         cx.listener(move |this, _, window, cx| {
                                             this.open_remote_editor(editor.clone(), window, cx)
@@ -1525,7 +1518,7 @@ impl Shell {
                             .child(button(
                                 ("remove-remote", index),
                                 "Remove remote…",
-                                self.local_task.is_none(),
+                                self.activity().idle(),
                                 colors,
                                 cx.listener(move |this, _, window, cx| {
                                     this.preview_remote_edit(
@@ -1541,20 +1534,20 @@ impl Shell {
                     .child(button(
                         ("fetch-configured-remote", index),
                         "Fetch this remote…",
-                        self.local_task.is_none(),
+                        self.activity().idle(),
                         colors,
                         cx.listener(move |this, _, window, cx| {
                             this.preview_sync(SyncKind::Fetch, Some(name.clone()), window, cx)
                         }),
                     ))
                     .child(button(
-                        ("review-pending-tags", index), "Review pending tags…", self.local_task.is_none(), colors,
+                        ("review-pending-tags", index), "Review pending tags…", self.activity().idle(), colors,
                         cx.listener(move |this, _, window, cx| this.open_pending_tags(tags_remote.clone(), window, cx)),
                     ))
                     .child(button(
                         ("fetch-prune-remote", index),
                         "Fetch and prune…",
-                        self.local_task.is_none(),
+                        self.activity().idle(),
                         colors,
                         cx.listener(move |this, _, window, cx| {
                             this.preview_sync(SyncKind::FetchPrune, Some(prune_remote.clone()), window, cx)
@@ -1562,7 +1555,7 @@ impl Shell {
                     ))
                     .when(inventory.branch.is_some() && self.inspection().is_some_and(|inspection| inspection.status.head.is_some()), |row| {
                         row.child(button(("push-to-remote", index), "Push branch to this remote…",
-                            self.local_task.is_none(), colors,
+                            self.activity().idle(), colors,
                             cx.listener(move |this, _, window, cx| {
                                 this.preview_sync(SyncKind::PushTo, Some(push_remote.clone()), window, cx)
                             }),
@@ -1572,7 +1565,7 @@ impl Shell {
                         row.child(button(
                             ("publish-configured-remote", index),
                             "Publish to this remote…",
-                            self.local_task.is_none(),
+                            self.activity().idle(),
                             colors,
                             cx.listener(move |this, _, window, cx| {
                                 this.preview_sync(

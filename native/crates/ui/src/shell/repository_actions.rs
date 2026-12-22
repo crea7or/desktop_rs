@@ -17,12 +17,8 @@ pub(super) const fn shortcut(windows: &'static str, macos: &'static str) -> &'st
 
 impl Shell {
     fn repository_command_ready(&self) -> bool {
-        self.overlay.is_none()
-            && self.folder_prompt.is_none()
-            && !self.quitting
-            && !self.registration_edit
-            && self.local_task.is_none()
-            && self.inspection().is_some()
+        let activity = self.activity();
+        activity.navigable() && !activity.registration_edit && self.inspection().is_some()
     }
 
     pub(super) fn shortcut_sync(
@@ -92,10 +88,7 @@ impl Shell {
     }
 
     pub(super) fn shortcut_new_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.services.repositories.is_some()
-            && self.overlay.is_none()
-            && self.local_task.is_none()
-        {
+        if self.services.repositories.is_some() && self.activity().navigable() {
             self.open_create_local(window, cx);
         }
     }
@@ -105,11 +98,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if cfg!(windows)
-            && self.services.repositories.is_some()
-            && self.overlay.is_none()
-            && self.local_task.is_none()
-        {
+        if cfg!(windows) && self.services.repositories.is_some() && self.activity().navigable() {
             self.open_clone_local(window, cx);
         }
     }
@@ -389,7 +378,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let idle = self.overlay.is_none() && self.local_task.is_none() && !self.quitting;
+        let idle = self.activity().navigable();
         let real = self.services.repositories.is_some();
         let mut actions: Vec<gpui::AnyElement> = Vec::new();
         if self.services.github.is_some() {

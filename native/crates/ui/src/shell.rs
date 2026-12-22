@@ -19,6 +19,7 @@ use std::{
 #[cfg(test)]
 mod tests;
 
+mod activity;
 mod app_menu;
 mod assisted;
 mod check_notifications;
@@ -741,11 +742,11 @@ impl Shell {
         if self.services.repositories.is_none() || self.quitting {
             return true;
         }
+        let activity = self.activity();
         if self.settings.onboarding != Onboarding::Ready
-            || self.local_task.is_some()
-            || self.folder_prompt.is_some()
-            || self.registration_edit
-            || self.session_task.is_some()
+            || !activity.settled()
+            || activity.folder_prompt
+            || activity.registration_edit
         {
             return false;
         }
@@ -837,14 +838,11 @@ impl Shell {
     }
 
     fn command_enabled(&self, command: Command) -> bool {
-        if self.local_task.is_some() {
-            return matches!(command, Command::Quit);
-        }
-        if self.quitting || self.folder_prompt.is_some() || self.registration_edit {
+        if !self
+            .activity()
+            .admits_commands(matches!(command, Command::Quit))
+        {
             return false;
-        }
-        if self.overlay.is_some() && self.overlay != Some(Overlay::Menu) {
-            return matches!(command, Command::Quit);
         }
         match command {
             Command::RenameRepository => self.active.and_then(|id| self.registration(id)).is_some(),
@@ -1143,7 +1141,7 @@ impl Shell {
     }
 
     fn forget_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.registration_edit || self.quitting || self.local_task.is_some() {
+        if self.registration_edit || !self.activity().accepts_writes() {
             return;
         }
         let registration = match self.overlay {
@@ -1334,7 +1332,7 @@ impl Shell {
         if self.quitting {
             return;
         }
-        if self.local_task.is_some() {
+        if self.activity().busy() {
             self.notice = Some(
                 "Wait for the local Git action and its reconciliation before quitting.".into(),
             );

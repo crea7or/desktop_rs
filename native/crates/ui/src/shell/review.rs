@@ -1,14 +1,19 @@
+//! The diff review: its own GPUI entity. `Shell` decides which diff to show and passes a
+//! [`DiffContext`] each frame; the view loads, projects and renders the diff, keeps line
+//! inclusion, text selection and find, and reports what Shell owns through [`DiffEvent`].
+
 mod view;
 
 use super::*;
 use desktop_core::{
-    ConflictSide, DiffError, DiffQuery, DiffReview,
+    ConflictSide, DiffError, DiffQuery, DiffReview, GitPath,
     diff::{Highlights, Kind, LineId, Row},
 };
-use gpui::{ScrollStrategy, UniformListScrollHandle};
+use gpui::{EventEmitter, ScrollStrategy, UniformListScrollHandle};
+use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use std::{collections::BTreeSet, ops::RangeInclusive};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct ViewOptions {
     split: bool,
     expand: bool,
@@ -59,10 +64,10 @@ pub(super) struct ReviewState {
     current_match: usize,
     scroll: UniformListScrollHandle,
     pub(super) notice: Option<&'static str>,
-    pub(super) options_open: bool,
+    options_open: bool,
     find_open: bool,
     /// Where Desktop's diff context menu was opened, while it is open.
-    pub(super) menu_at: Option<gpui::Point<gpui::Pixels>>,
+    menu_at: Option<gpui::Point<gpui::Pixels>>,
     pub(super) images: image_review::ImageState,
 }
 
@@ -140,128 +145,192 @@ impl ReviewState {
     }
 }
 
-impl Shell {
-    pub(super) fn show_diff_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay.is_none()
+/// What the diff needs from the rest of the window, passed by Shell each frame.
+#[derive(Clone, Copy)]
+pub(super) struct DiffContext {
+    pub(super) tab: Tab,
+    /// Controls accept input.
+    pub(super) active: bool,
+    pub(super) overlay_open: bool,
+    pub(super) repository: Option<RepositoryId>,
+    pub(super) hide_whitespace: bool,
+    pub(super) show_marks: bool,
+    pub(super) tab_width: usize,
+    /// The selected commit has no files: History shows no "No file selected" beside its
+    /// "No files in commit".
+    pub(super) empty_commit: bool,
+    pub(super) rebasing: bool,
+    /// The repository's operation accepts native conflict actions.
+    pub(super) native_actions: bool,
+    pub(super) suggestions: bool,
+    pub(super) colors: Palette,
+}
+
+/// What the diff asks of Shell.
+pub(super) enum DiffEvent {
+    /// A different diff loaded: seed its line inclusion from the commit draft.
+    Loaded,
+    /// The user changed which lines go into the commit.
+    InclusionChanged,
+    /// A diff preference changed: store and save it.
+    Setting(Key, Value),
+    DiscardLines,
+    Refresh,
+    MarkResolved(GitPath),
+    SuggestResolution(GitPath),
+}
+
+pub(super) struct DiffView {
+    pub(super) state: ReviewState,
+    find: Entity<InputState>,
+    pub(super) image_amount: Entity<SliderState>,
+    menu_focus: FocusHandle,
+    root_focus: FocusHandle,
+    pub(super) context: DiffContext,
+    /// Where the last diff came from, so the view can load it again (another conflict
+    /// side, a larger limit, a retry).
+    source: Option<(Registration, Arc<dyn RepositoryService>)>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl EventEmitter<DiffEvent> for DiffView {}
+
+impl Render for DiffView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.review_view(cx)
+    }
+}
+
+impl DiffView {
+    pub(super) fn new(
+        root_focus: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in diff"));
+        let image_amount = cx.new(|_| SliderState::new().default_value(50.0));
+        let subscriptions = [
+            cx.subscribe_in(&find, window, |this, _, _: &InputEvent, _, cx| {
+                this.update_search(cx);
+            }),
+            cx.subscribe_in(
+                &image_amount,
+                window,
+                |this, _, event: &SliderEvent, window, cx| {
+                    if let SliderEvent::Release(SliderValue::Single(amount)) = event {
+                        this.compose_image(*amount, window, cx);
+                    }
+                },
+            ),
+        ];
+        Self {
+            state: ReviewState::default(),
+            find,
+            image_amount,
+            menu_focus: cx.focus_handle(),
+            root_focus,
+            context: DiffContext {
+                tab: Tab::Changes,
+                active: false,
+                overlay_open: false,
+                repository: None,
+                hide_whitespace: false,
+                show_marks: true,
+                tab_width: 4,
+                empty_commit: false,
+                rebasing: false,
+                native_actions: false,
+                suggestions: false,
+                colors: Palette::new(false, false),
+            },
+            source: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Takes the window's current state; a change to the view preferences reprojects the
+    /// rows.
+    pub(super) fn set_context(&mut self, context: DiffContext, cx: &mut Context<Self>) {
+        let before = self.options();
+        self.context = context;
+        if self.options() != before {
+            self.refresh_options(cx);
+        }
+    }
+
+    pub(super) fn show_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.context.overlay_open
             && self
-                .review
+                .state
                 .ready()
                 .is_some_and(|review| review.images.is_none())
-            && !self.review.rows.is_empty()
+            && !self.state.rows.is_empty()
         {
-            self.review.find_open = true;
-            window.focus(&self.review_find.focus_handle(cx), cx);
+            self.state.find_open = true;
+            window.focus(&self.find.focus_handle(cx), cx);
             cx.notify();
         }
     }
 
-    pub(super) fn close_diff_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.review.find_open {
-            self.review.find_open = false;
-            self.review_find
+    pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.find_open {
+            self.state.find_open = false;
+            self.find
                 .update(cx, |input, cx| input.set_value("", window, cx));
-            self.update_review_search(cx);
+            self.update_search(cx);
             window.focus(&self.root_focus, cx);
             cx.notify();
         }
     }
 
-    pub(super) fn clear_review(&mut self) {
-        self.review.stop();
-        self.review = ReviewState {
-            options: self.review.options,
-            images: self.review.images.without_sources(),
+    /// Closes the context menu or the options popover, whichever is open.
+    pub(super) fn dismiss_popup(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.state.menu_at.take().is_some() || std::mem::take(&mut self.state.options_open) {
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.state.stop();
+        self.state = ReviewState {
+            options: self.state.options,
+            images: self.state.images.without_sources(),
             ..Default::default()
         };
     }
 
-    pub(super) fn invalidate_worktree_review(&mut self) {
+    pub(super) fn invalidate_worktree(&mut self) {
         if matches!(
-            self.review.query,
+            self.state.query,
             Some(DiffQuery::Worktree { .. } | DiffQuery::Staged { .. })
         ) {
-            self.review.stop();
-            self.review.stale = true;
+            self.state.stop();
+            self.state.stale = true;
         }
     }
 
-    pub(super) fn sync_worktree_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tab != Tab::Changes || self.quitting {
-            return;
-        }
-        let Some(inspection) = self.inspection() else {
-            self.clear_review();
-            return;
-        };
-        let previous = self.review.query.as_ref().and_then(|query| match query {
-            DiffQuery::Worktree {
-                change, conflict, ..
-            } => Some((change, *conflict)),
-            _ => None,
-        });
-        let selected = self.changes.focused.as_ref();
-        let mut available = inspection
-            .status
-            .changes
-            .iter()
-            .filter(|change| Some(&change.path) == selected);
-        let change = previous
-            .and_then(|(old, _)| available.clone().find(|change| change.kind == old.kind))
-            .or_else(|| available.next());
-        let Some(change) = change else {
-            self.clear_review();
-            return;
-        };
-        let conflict = previous
-            .filter(|(old, _)| old.path == change.path)
-            .map_or(ConflictSide::default(), |(_, side)| side);
-        let query = if change.is_staged()
-            && change.kind != desktop_core::ChangeKind::Conflicted
-            && matches!(&self.review.query, Some(DiffQuery::Staged { change: old, .. }) if change.path == old.path)
-        {
-            DiffQuery::Staged {
-                head: inspection.status.head.clone(),
-                change: change.clone(),
-            }
-        } else {
-            DiffQuery::Worktree {
-                head: inspection.status.head.clone(),
-                change: change.clone(),
-                conflict,
-            }
-        };
-        self.open_review(query, window, cx);
-    }
-
-    pub(super) fn open_review(
+    pub(super) fn open(
         &mut self,
         query: DiffQuery,
+        registration: Registration,
+        service: Arc<dyn RepositoryService>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.quitting || self.overlay.is_some() {
-            return;
-        }
-        let registration = self.active.and_then(|id| self.registration(id)).cloned();
-        let service = self
-            .services
-            .repositories
-            .as_ref()
-            .map(|access| Arc::clone(&access.service));
-        let (Some(registration), Some(service)) = (registration, service) else {
-            return;
-        };
+        self.source = Some((registration.clone(), Arc::clone(&service)));
         let repository = registration.id;
-        let same = self.review.query.as_ref() == Some(&query);
+        let same = self.state.query.as_ref() == Some(&query);
         if !same {
-            self.clear_review();
-            self.review_find
+            self.clear();
+            self.find
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
-        self.review.stop();
-        self.review.stale = true;
-        self.review.query = Some(query.clone());
-        let expanded_limit = self.review.expanded_limit;
+        self.state.stop();
+        self.state.stale = true;
+        self.state.query = Some(query.clone());
+        let expanded_limit = self.state.expanded_limit;
         let cancel = CancelToken::default();
         let token = cancel.clone();
         let worker_query = query.clone();
@@ -301,45 +370,61 @@ impl Shell {
         let task = cx.spawn_in(window, async move |weak, cx| {
             let (result, images, highlights) = worker.await;
             let result = result.map(Arc::new);
-            if token.is_cancelled() { return; }
-            let _ = weak.update_in(cx, |shell, window, cx| {
-                if shell.active != Some(repository) || shell.review.query.as_ref() != Some(&query) { return; }
-                let unchanged = matches!((&shell.review.result, &result), (Some(Ok(a)), Ok(b))
+            if token.is_cancelled() {
+                return;
+            }
+            let _ = weak.update_in(cx, |view, window, cx| {
+                if view.context.repository != Some(repository)
+                    || view.state.query.as_ref() != Some(&query)
+                {
+                    return;
+                }
+                let unchanged = matches!((&view.state.result, &result), (Some(Ok(a)), Ok(b))
                     if a.document.raw() == b.document.raw() && a.selection_unavailable == b.selection_unavailable
                         && a.images == b.images);
                 if !unchanged {
-                    shell.review.highlights = highlights;
-                    shell.review.notice = None;
-                    shell.review.included.clear();
-                    shell.review.include_anchor = None;
-                    shell.review.text_rows = None;
-                    shell.review.text_anchor = None;
+                    view.state.highlights = highlights;
+                    view.state.notice = None;
+                    view.state.included.clear();
+                    view.state.include_anchor = None;
+                    view.state.text_rows = None;
+                    view.state.text_anchor = None;
                 }
-                shell.review.result = Some(result);
-                shell.review.stale = false;
-                shell.review.pending.take();
+                view.state.result = Some(result);
+                view.state.stale = false;
+                view.state.pending.take();
                 if !unchanged {
-                    shell.seed_review_inclusion();
+                    view.state.images.set_sources(images);
+                    view.compose_image(view.state.images.amount, window, cx);
                 }
+                view.refresh_options(cx);
                 if !unchanged {
-                    shell.review.images.set_sources(images);
-                    shell.compose_review_image(shell.review.images.amount, window, cx);
+                    cx.emit(DiffEvent::Loaded);
                 }
-                shell.refresh_review_options(cx);
             });
         });
-        self.review.pending = Some((task, cancel));
+        self.state.pending = Some((task, cancel));
         cx.notify();
     }
 
-    pub(super) fn update_review_search(&mut self, cx: &mut Context<Self>) {
-        let query = self.review_find.read(cx).value().to_lowercase();
-        self.review.matches = self
-            .review
+    /// Loads the shown diff again from where it came.
+    fn reopen(&mut self, query: DiffQuery, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context.overlay_open {
+            return;
+        }
+        if let Some((registration, service)) = self.source.clone() {
+            self.open(query, registration, service, window, cx);
+        }
+    }
+
+    fn update_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.find.read(cx).value().to_lowercase();
+        self.state.matches = self
+            .state
             .ready()
             .filter(|_| !query.is_empty())
             .map_or_else(Vec::new, |review| {
-                self.review
+                self.state
                     .rows
                     .iter()
                     .enumerate()
@@ -356,9 +441,9 @@ impl Shell {
                     })
                     .collect()
             });
-        self.review.current_match = 0;
-        if let Some(&index) = self.review.matches.first() {
-            self.review
+        self.state.current_match = 0;
+        if let Some(&index) = self.state.matches.first() {
+            self.state
                 .scroll
                 .scroll_to_item(index, ScrollStrategy::Nearest);
         }
@@ -366,129 +451,125 @@ impl Shell {
     }
 
     fn whitespace_key(&self) -> Key {
-        if self.tab == Tab::Changes {
+        if self.context.tab == Tab::Changes {
             Key::ChangesWhitespace
         } else {
             Key::HistoryWhitespace
         }
     }
 
-    fn review_options(&self) -> ViewOptions {
-        let mut mode = self.review.options[usize::from(self.tab == Tab::History)];
-        mode.hide_whitespace = matches!(
-            self.settings.value(self.whitespace_key()),
-            Value::Toggle(true)
-        );
-        mode.show_marks = matches!(self.settings.value(Key::DiffMarks), Value::Toggle(true));
-        if let Value::TabSize(size) = self.settings.value(Key::TabSize) {
-            mode.tab_width = usize::from(size);
-        }
+    fn options(&self) -> ViewOptions {
+        let mut mode = self.state.options[usize::from(self.context.tab == Tab::History)];
+        mode.hide_whitespace = self.context.hide_whitespace;
+        mode.show_marks = self.context.show_marks;
+        mode.tab_width = self.context.tab_width;
         mode
     }
 
-    pub(super) fn refresh_review_options(&mut self, cx: &mut Context<Self>) {
-        self.review.project(self.review_options());
-        self.update_review_search(cx);
+    fn refresh_options(&mut self, cx: &mut Context<Self>) {
+        self.state.project(self.options());
+        self.update_search(cx);
     }
 
-    fn review_option(&mut self, option: ReviewOption, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay.is_some() || self.review.ready().is_none() {
+    fn review_option(&mut self, option: ReviewOption, cx: &mut Context<Self>) {
+        if self.context.overlay_open || self.state.ready().is_none() {
             return;
         }
-        let index = usize::from(self.tab == Tab::History);
-        let mode = self.review_options();
+        let index = usize::from(self.context.tab == Tab::History);
+        let mode = self.options();
         match option {
-            ReviewOption::Layout => self.review.options[index].split = !mode.split,
-            ReviewOption::Context => self.review.options[index].expand = !mode.expand,
+            ReviewOption::Layout => self.state.options[index].split = !mode.split,
+            ReviewOption::Context => self.state.options[index].expand = !mode.expand,
+            // The preference is Shell's; apply it here at once so the rows follow without
+            // waiting for the next frame's context.
             ReviewOption::Whitespace => {
-                self.settings
-                    .set(self.whitespace_key(), Value::Toggle(!mode.hide_whitespace));
-                self.queue_save(window, cx);
+                self.context.hide_whitespace = !mode.hide_whitespace;
+                cx.emit(DiffEvent::Setting(
+                    self.whitespace_key(),
+                    Value::Toggle(!mode.hide_whitespace),
+                ));
             }
             ReviewOption::TabWidth => {
-                let width = match mode.tab_width {
+                let width: u8 = match mode.tab_width {
                     2 => 4,
                     4 => 8,
                     _ => 2,
                 };
-                self.settings.set(Key::TabSize, Value::TabSize(width));
-                self.queue_save(window, cx);
+                self.context.tab_width = usize::from(width);
+                cx.emit(DiffEvent::Setting(Key::TabSize, Value::TabSize(width)));
             }
         }
-        self.refresh_review_options(cx);
+        self.refresh_options(cx);
     }
 
-    fn move_review_match(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let count = self.review.matches.len();
+    fn move_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let count = self.state.matches.len();
         if count == 0 {
             return;
         }
         let step = if forward { 1 } else { count - 1 };
-        self.review.current_match = (self.review.current_match + step) % count;
-        self.review.scroll.scroll_to_item(
-            self.review.matches[self.review.current_match],
+        self.state.current_match = (self.state.current_match + step) % count;
+        self.state.scroll.scroll_to_item(
+            self.state.matches[self.state.current_match],
             ScrollStrategy::Nearest,
         );
         cx.notify();
     }
 
+    fn set_included(&mut self, included: BTreeSet<LineId>, cx: &mut Context<Self>) {
+        self.state.included = included;
+        cx.emit(DiffEvent::InclusionChanged);
+        cx.notify();
+    }
+
     fn include_line(&mut self, id: LineId, extend: bool, cx: &mut Context<Self>) {
-        let Some(review) = self
-            .review
-            .ready()
-            .filter(|review| review.selection_unavailable.is_none())
-            .cloned()
-        else {
+        let Some(review) = self.state.selectable() else {
             return;
         };
-        let include = !self.review.included.contains(&id);
-        let first = self.review.include_anchor.filter(|_| extend).unwrap_or(id);
+        let include = !self.state.included.contains(&id);
+        let first = self.state.include_anchor.filter(|_| extend).unwrap_or(id);
         let range = first.min(id)..=first.max(id);
+        let mut included = self.state.included.clone();
         for id in review
             .document
             .changed_lines()
             .filter(|id| range.contains(id))
         {
             if include {
-                self.review.included.insert(id);
+                included.insert(id);
             } else {
-                self.review.included.remove(&id);
+                included.remove(&id);
             }
         }
-        self.review.include_anchor = Some(id);
-        self.sync_review_inclusion();
-        cx.notify();
+        self.state.include_anchor = Some(id);
+        self.set_included(included, cx);
     }
 
     /// Desktop's gutter press: flips the pressed line (or the range from the anchor with
     /// Shift) and starts a drag that gives every line passed the same state.
-    pub(super) fn start_line_drag(&mut self, id: LineId, extend: bool, cx: &mut Context<Self>) {
-        if self
-            .review
-            .ready()
-            .is_none_or(|review| review.selection_unavailable.is_some())
-        {
+    fn start_line_drag(&mut self, id: LineId, extend: bool, cx: &mut Context<Self>) {
+        if self.state.selectable().is_none() {
             return;
         }
-        let include = !self.review.included.contains(&id);
-        let anchor = self.review.include_anchor.filter(|_| extend).unwrap_or(id);
-        self.review.line_drag = Some((anchor, include, self.review.included.clone()));
+        let include = !self.state.included.contains(&id);
+        let anchor = self.state.include_anchor.filter(|_| extend).unwrap_or(id);
+        self.state.line_drag = Some((anchor, include, self.state.included.clone()));
         self.apply_line_drag(id, cx);
     }
 
-    pub(super) fn extend_line_drag(&mut self, id: LineId, cx: &mut Context<Self>) {
-        if self.review.line_drag.is_some() {
+    fn extend_line_drag(&mut self, id: LineId, cx: &mut Context<Self>) {
+        if self.state.line_drag.is_some() {
             self.apply_line_drag(id, cx);
         }
     }
 
     pub(super) fn end_line_drag(&mut self) {
-        self.review.line_drag = None;
+        self.state.line_drag = None;
     }
 
     fn apply_line_drag(&mut self, id: LineId, cx: &mut Context<Self>) {
         let (Some(review), Some((anchor, include, before))) =
-            (self.review.ready().cloned(), self.review.line_drag.clone())
+            (self.state.ready().cloned(), self.state.line_drag.clone())
         else {
             return;
         };
@@ -505,50 +586,48 @@ impl Shell {
                 included.remove(&line);
             }
         }
-        if included != self.review.included {
-            self.review.included = included;
-            self.sync_review_inclusion();
-            cx.notify();
+        self.state.include_anchor = Some(anchor);
+        if included != self.state.included {
+            self.set_included(included, cx);
         }
-        self.review.include_anchor = Some(anchor);
     }
 
     /// Desktop's hunk handle: includes a run of changed lines, or excludes it when every
     /// line of it is already included.
-    pub(super) fn include_run(&mut self, ids: &[LineId], cx: &mut Context<Self>) {
-        if self.review.selectable().is_none() {
+    fn include_run(&mut self, ids: &[LineId], cx: &mut Context<Self>) {
+        if self.state.selectable().is_none() {
             return;
         }
-        if ids.iter().all(|id| self.review.included.contains(id)) {
+        let mut included = self.state.included.clone();
+        if ids.iter().all(|id| included.contains(id)) {
             for id in ids {
-                self.review.included.remove(id);
+                included.remove(id);
             }
         } else {
-            self.review.included.extend(ids.iter().copied());
+            included.extend(ids.iter().copied());
         }
-        self.sync_review_inclusion();
-        cx.notify();
+        self.set_included(included, cx);
     }
 
-    fn select_review_text(&mut self, index: usize, extend: bool, cx: &mut Context<Self>) {
-        let anchor = self.review.text_anchor.filter(|_| extend).unwrap_or(index);
-        self.review.text_anchor = Some(anchor);
-        self.review.text_rows = Some(anchor.min(index)..=anchor.max(index));
-        self.review
+    fn select_text(&mut self, index: usize, extend: bool, cx: &mut Context<Self>) {
+        let anchor = self.state.text_anchor.filter(|_| extend).unwrap_or(index);
+        self.state.text_anchor = Some(anchor);
+        self.state.text_rows = Some(anchor.min(index)..=anchor.max(index));
+        self.state
             .scroll
             .scroll_to_item(index, ScrollStrategy::Nearest);
         cx.notify();
     }
 
-    fn copy_review_text(&mut self, cx: &mut Context<Self>) {
-        let Some(review) = self.review.ready() else {
+    fn copy_text(&mut self, cx: &mut Context<Self>) {
+        let Some(review) = self.state.ready() else {
             return;
         };
-        let Some(range) = &self.review.text_rows else {
+        let Some(range) = &self.state.text_rows else {
             return;
         };
         let mut copy = Vec::new();
-        for row in &self.review.rows[range.clone()] {
+        for row in &self.state.rows[range.clone()] {
             for id in row_ids(row) {
                 if let Some(line) = review.document.line(id) {
                     copy.extend_from_slice(review.document.content(line));
@@ -561,20 +640,16 @@ impl Shell {
         if let Ok(copy) = String::from_utf8(copy) {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy));
         } else {
-            self.review.notice = Some("The selected lines cannot be copied as Unicode text.");
+            self.state.notice = Some("The selected lines cannot be copied as Unicode text.");
         }
         cx.notify();
     }
 
     fn copy_selected_patch(&mut self, reverse: bool, cx: &mut Context<Self>) {
-        let Some(review) = self
-            .review
-            .ready()
-            .filter(|review| review.selection_unavailable.is_none())
-        else {
+        let Some(review) = self.state.selectable() else {
             return;
         };
-        match review.document.selected_patch(&self.review.included) {
+        match review.document.selected_patch(&self.state.included) {
             Ok(Some(patch)) => {
                 if let Ok(copy) = String::from_utf8(if reverse {
                     patch.reverse
@@ -582,19 +657,194 @@ impl Shell {
                     patch.forward
                 }) {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy));
-                    self.review.notice = None;
+                    self.state.notice = None;
                 } else {
-                    self.review.notice =
+                    self.state.notice =
                         Some("The patch contains bytes that cannot be copied as Unicode text.");
                 }
             }
             Ok(None) => (),
             Err(_) => {
-                self.review.notice = Some(
+                self.state.notice = Some(
                     "This selection cannot form a complete patch. Include the full change at the end of the file.",
                 )
             }
         }
+        cx.notify();
+    }
+}
+
+/// Shell's side: which diff to show, the context it runs in, and what its events do.
+impl Shell {
+    pub(super) fn diff_context(&self, colors: Palette) -> DiffContext {
+        let operation = self
+            .inspection()
+            .and_then(|inspection| inspection.operation.as_ref());
+        let whitespace = if self.tab == Tab::Changes {
+            Key::ChangesWhitespace
+        } else {
+            Key::HistoryWhitespace
+        };
+        DiffContext {
+            tab: self.tab,
+            active: self.activity().navigable(),
+            overlay_open: self.overlay.is_some(),
+            repository: self.active,
+            hide_whitespace: matches!(self.settings.value(whitespace), Value::Toggle(true)),
+            show_marks: matches!(self.settings.value(Key::DiffMarks), Value::Toggle(true)),
+            tab_width: match self.settings.value(Key::TabSize) {
+                Value::TabSize(size) => usize::from(size),
+                _ => 4,
+            },
+            empty_commit: matches!(&self.commit_paths, Some(Ok(paths)) if paths.is_empty()),
+            rebasing: operation
+                .is_some_and(|operation| operation.kind == desktop_core::OperationKind::Rebase),
+            native_actions: operation.is_some_and(|operation| operation.native_actions),
+            suggestions: self.copilot_suggestions_available(),
+            colors,
+        }
+    }
+
+    pub(super) fn push_diff_context(&mut self, colors: Palette, cx: &mut Context<Self>) {
+        let context = self.diff_context(colors);
+        self.diff
+            .update(cx, |diff, cx| diff.set_context(context, cx));
+    }
+
+    pub(super) fn on_diff_event(
+        &mut self,
+        _: &Entity<DiffView>,
+        event: &DiffEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            DiffEvent::Loaded => self.seed_review_inclusion(cx),
+            DiffEvent::InclusionChanged => self.sync_review_inclusion(cx),
+            DiffEvent::Setting(key, value) => {
+                self.settings.set(*key, value.clone());
+                self.queue_save(window, cx);
+            }
+            DiffEvent::DiscardLines => self.confirm_discard_lines(window, cx),
+            DiffEvent::Refresh => self.refresh(window, cx),
+            DiffEvent::MarkResolved(path) => self.preview_operation_step(
+                desktop_core::OperationStep::Stage(path.clone()),
+                window,
+                cx,
+            ),
+            DiffEvent::SuggestResolution(path) => {
+                self.open_conflict_suggestion(Some(path.clone()), window, cx)
+            }
+        }
+        cx.notify();
+    }
+
+    /// The query of the diff on show.
+    pub(super) fn review_query(&self, cx: &App) -> Option<DiffQuery> {
+        self.diff.read(cx).state.query.clone()
+    }
+
+    pub(super) fn review_view(&self) -> gpui::AnyElement {
+        self.diff.clone().into_any_element()
+    }
+
+    pub(super) fn show_diff_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.diff.update(cx, |diff, cx| diff.show_find(window, cx));
+    }
+
+    pub(super) fn close_diff_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.diff.update(cx, |diff, cx| diff.close_find(window, cx));
+    }
+
+    pub(super) fn end_line_drag(&mut self, cx: &mut Context<Self>) {
+        self.diff.update(cx, |diff, _| diff.end_line_drag());
+    }
+
+    pub(super) fn clear_review(&mut self, cx: &mut App) {
+        self.diff.update(cx, |diff, cx| {
+            diff.clear();
+            cx.notify();
+        });
+    }
+
+    pub(super) fn invalidate_worktree_review(&mut self, cx: &mut App) {
+        self.diff.update(cx, |diff, _| diff.invalidate_worktree());
+    }
+
+    pub(super) fn sync_worktree_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != Tab::Changes || self.quitting {
+            return;
+        }
+        let Some(inspection) = self.inspection() else {
+            self.clear_review(cx);
+            return;
+        };
+        let shown = self.review_query(cx);
+        let previous = shown.as_ref().and_then(|query| match query {
+            DiffQuery::Worktree {
+                change, conflict, ..
+            } => Some((change, *conflict)),
+            _ => None,
+        });
+        let selected = self.changes.focused.as_ref();
+        let mut available = inspection
+            .status
+            .changes
+            .iter()
+            .filter(|change| Some(&change.path) == selected);
+        let change = previous
+            .and_then(|(old, _)| available.clone().find(|change| change.kind == old.kind))
+            .or_else(|| available.next());
+        let Some(change) = change else {
+            self.clear_review(cx);
+            return;
+        };
+        let conflict = previous
+            .filter(|(old, _)| old.path == change.path)
+            .map_or(ConflictSide::default(), |(_, side)| side);
+        let query = if change.is_staged()
+            && change.kind != desktop_core::ChangeKind::Conflicted
+            && matches!(&shown, Some(DiffQuery::Staged { change: old, .. }) if change.path == old.path)
+        {
+            DiffQuery::Staged {
+                head: inspection.status.head.clone(),
+                change: change.clone(),
+            }
+        } else {
+            DiffQuery::Worktree {
+                head: inspection.status.head.clone(),
+                change: change.clone(),
+                conflict,
+            }
+        };
+        self.open_review(query, window, cx);
+    }
+
+    pub(super) fn open_review(
+        &mut self,
+        query: DiffQuery,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.quitting || self.overlay.is_some() {
+            return;
+        }
+        let registration = self.active.and_then(|id| self.registration(id)).cloned();
+        let service = self
+            .services
+            .repositories
+            .as_ref()
+            .map(|access| Arc::clone(&access.service));
+        let (Some(registration), Some(service)) = (registration, service) else {
+            return;
+        };
+        // The view checks results against the context's repository: give it this one now.
+        let mut context = self.diff.read(cx).context;
+        context.repository = Some(registration.id);
+        self.diff.update(cx, |diff, cx| {
+            diff.context = context;
+            diff.open(query, registration, service, window, cx)
+        });
         cx.notify();
     }
 }

@@ -185,21 +185,21 @@ fn composite(
     Ok(render(bitmap))
 }
 
-impl Shell {
-    pub(super) fn compose_review_image(
+impl review::DiffView {
+    pub(super) fn compose_image(
         &mut self,
         amount: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let images = &mut self.review.images;
+        let images = &mut self.state.images;
         images.amount = amount;
         if let Some((_, cancel)) = images.task.take() {
             cancel.cancel();
         }
         images.combined = None;
         let mode = images.mode;
-        if mode == Mode::TwoUp || self.overlay.is_some() {
+        if mode == Mode::TwoUp || self.context.overlay_open {
             cx.notify();
             return;
         }
@@ -216,8 +216,8 @@ impl Shell {
             let result = worker.await;
             if !token.is_cancelled() {
                 let _ = weak.update_in(cx, |shell, _, cx| {
-                    shell.review.images.combined = Some(result);
-                    shell.review.images.task.take();
+                    shell.state.images.combined = Some(result);
+                    shell.state.images.task.take();
                     cx.notify();
                 });
             }
@@ -232,7 +232,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let images = &self.review.images;
+        let images = &self.state.images;
         let pair = match images.sources.as_ref()? {
             Ok(pair) if pair.before.is_some() || pair.after.is_some() => pair,
             Ok(_) => return None,
@@ -258,8 +258,8 @@ impl Shell {
                     active,
                     colors,
                     cx.listener(move |this, _, window, cx| {
-                        this.review.images.mode = mode;
-                        this.compose_review_image(this.review.images.amount, window, cx);
+                        this.state.images.mode = mode;
+                        this.compose_image(this.state.images.amount, window, cx);
                     }),
                 )
                 .aria_toggled(if images.mode == mode {

@@ -5,7 +5,7 @@ use desktop_core::diff::Syntax;
 const OPTIONS_BUTTON_WIDTH: f32 = 42.;
 const MONOSPACE: &str = crate::controls::MONOSPACE_FAMILY;
 
-impl Shell {
+impl DiffView {
     /// Desktop's diff context menu: Copy, Select all, expanding the whole file and, where
     /// line selection applies, discarding the selected lines.
     #[allow(clippy::too_many_arguments)]
@@ -19,7 +19,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        type MenuAction = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
+        type MenuAction = Box<dyn Fn(&mut DiffView, &mut Window, &mut Context<DiffView>)>;
         let item = |id: &'static str, label: &'static str, enabled: bool, action: MenuAction| {
             crate::controls::menu_item(
                 id,
@@ -27,7 +27,7 @@ impl Shell {
                 enabled,
                 colors,
                 cx.listener(move |this, _, window, cx| {
-                    this.review.menu_at = None;
+                    this.state.menu_at = None;
                     action(this, window, cx);
                     cx.notify();
                 }),
@@ -35,10 +35,10 @@ impl Shell {
         };
         let menu = div()
             .id("diff-context-menu")
-            .track_focus(&self.pointer_menu_focus)
+            .track_focus(&self.menu_focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    this.review.menu_at = None;
+                    this.state.menu_at = None;
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -56,14 +56,14 @@ impl Shell {
             .bg(colors.background)
             .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-                this.review.menu_at = None;
+                this.state.menu_at = None;
                 cx.notify();
             }))
             .child(item(
                 "diff-menu-copy",
                 "Copy",
-                active && self.review.text_rows.is_some(),
-                Box::new(|this, _, cx| this.copy_review_text(cx)),
+                active && self.state.text_rows.is_some(),
+                Box::new(|this, _, cx| this.copy_text(cx)),
             ))
             .child(item(
                 "diff-menu-select-all",
@@ -71,8 +71,8 @@ impl Shell {
                 active && count > 0,
                 Box::new(move |this, _, _| {
                     if count > 0 {
-                        this.review.text_rows = Some(0..=count - 1);
-                        this.review.text_anchor = Some(0);
+                        this.state.text_rows = Some(0..=count - 1);
+                        this.state.text_anchor = Some(0);
                     }
                 }),
             ))
@@ -85,15 +85,15 @@ impl Shell {
                     "Expand whole file"
                 },
                 active,
-                Box::new(|this, window, cx| this.review_option(ReviewOption::Context, window, cx)),
+                Box::new(|this, _, cx| this.review_option(ReviewOption::Context, cx)),
             ))
             .when(eligible, |menu| {
                 menu.child(crate::controls::menu_separator(colors)).child(
                     item(
                         "diff-menu-discard",
                         "Discard selected lines…",
-                        active && !self.review.included.is_empty(),
-                        Box::new(|this, window, cx| this.confirm_discard_lines(window, cx)),
+                        active && !self.state.included.is_empty(),
+                        Box::new(|_, _, cx| cx.emit(DiffEvent::DiscardLines)),
                     )
                     .text_color(colors.alert),
                 )
@@ -115,14 +115,14 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let open = self.review.options_open;
+        let open = self.state.options_open;
         let button = crate::controls::plain_button_frame(
             "diff-options",
             "Diff Options",
             active,
             colors,
             cx.listener(|this, _, _, cx| {
-                this.review.options_open = !this.review.options_open;
+                this.state.options_open = !this.state.options_open;
                 cx.notify();
             }),
         )
@@ -133,7 +133,7 @@ impl Shell {
             move |_, _, cx| {
                 shell
                     .update(cx, |this, cx| {
-                        this.review.options_open = true;
+                        this.state.options_open = true;
                         cx.notify();
                     })
                     .ok();
@@ -144,7 +144,7 @@ impl Shell {
             move |_, _, cx| {
                 shell
                     .update(cx, |this, cx| {
-                        this.review.options_open = false;
+                        this.state.options_open = false;
                         cx.notify();
                     })
                     .ok();
@@ -203,7 +203,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let Some(review) = self.review.ready() else {
+        let Some(review) = self.state.ready() else {
             return div().into_any_element();
         };
         let legend = |text: &'static str| {
@@ -216,7 +216,7 @@ impl Shell {
                 .text_color(colors.muted)
                 .child(text)
         };
-        let mode = self.review_options();
+        let mode = self.options();
         let eligible = review.selection_unavailable.is_none() && !mode.hide_whitespace;
         let mut controls = div()
             .id("diff-options-panel")
@@ -230,9 +230,7 @@ impl Shell {
                 "Expand context",
                 active,
                 colors,
-                cx.listener(|this, _, window, cx| {
-                    this.review_option(ReviewOption::Context, window, cx)
-                }),
+                cx.listener(|this, _, _, cx| this.review_option(ReviewOption::Context, cx)),
             )
             .aria_toggled(if mode.expand {
                 Toggled::True
@@ -243,18 +241,16 @@ impl Shell {
         controls = controls.child(button(
             "copy-diff-lines",
             "Copy lines",
-            active && self.review.text_rows.is_some(),
+            active && self.state.text_rows.is_some(),
             colors,
-            cx.listener(|this, _, _, cx| this.copy_review_text(cx)),
+            cx.listener(|this, _, _, cx| this.copy_text(cx)),
         ));
         controls = controls.child(button(
             "diff-tab-width",
             format!("Tab width {}", mode.tab_width),
             active,
             colors,
-            cx.listener(|this, _, window, cx| {
-                this.review_option(ReviewOption::TabWidth, window, cx)
-            }),
+            cx.listener(|this, _, _, cx| this.review_option(ReviewOption::TabWidth, cx)),
         ));
         if eligible {
             controls = controls
@@ -264,14 +260,8 @@ impl Shell {
                     active,
                     colors,
                     cx.listener(|this, _, _, cx| {
-                        if let Some(review) = this
-                            .review
-                            .ready()
-                            .filter(|review| review.selection_unavailable.is_none())
-                        {
-                            this.review.included = review.document.changed_lines().collect();
-                            this.sync_review_inclusion();
-                            cx.notify();
+                        if let Some(review) = this.state.selectable() {
+                            this.set_included(review.document.changed_lines().collect(), cx);
                         }
                     }),
                 ))
@@ -280,11 +270,7 @@ impl Shell {
                     "Exclude all lines",
                     active,
                     colors,
-                    cx.listener(|this, _, _, cx| {
-                        this.review.included.clear();
-                        this.sync_review_inclusion();
-                        cx.notify();
-                    }),
+                    cx.listener(|this, _, _, cx| this.set_included(BTreeSet::new(), cx)),
                 ));
             for (id, label, reverse) in [
                 ("copy-selected-patch", "Copy patch", false),
@@ -293,18 +279,18 @@ impl Shell {
                 controls = controls.child(button(
                     id,
                     label,
-                    active && !self.review.included.is_empty(),
+                    active && !self.state.included.is_empty(),
                     colors,
                     cx.listener(move |this, _, _, cx| this.copy_selected_patch(reverse, cx)),
                 ));
             }
-            let selected = active && !self.review.included.is_empty();
+            let selected = active && !self.state.included.is_empty();
             controls = controls.child(button(
                 "discard-diff-lines",
                 "Discard selected lines…",
                 selected,
                 colors,
-                cx.listener(|this, _, window, cx| this.confirm_discard_lines(window, cx)),
+                cx.listener(|_, _, _, cx| cx.emit(DiffEvent::DiscardLines)),
             ));
         }
         let interactive = review.selection_unavailable.is_none();
@@ -325,7 +311,7 @@ impl Shell {
             .text_color(colors.text)
             .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-                this.review.options_open = false;
+                this.state.options_open = false;
                 cx.notify();
             }))
             .child(
@@ -360,8 +346,8 @@ impl Shell {
                                 },
                                 active,
                                 colors,
-                                cx.listener(|this, _, window, cx| {
-                                    this.review_option(ReviewOption::Whitespace, window, cx)
+                                cx.listener(|this, _, _, cx| {
+                                    this.review_option(ReviewOption::Whitespace, cx)
                                 }),
                             ))
                             .child(gpui::Text::new_inaccessible(
@@ -401,9 +387,9 @@ impl Shell {
                                 mode.split == split,
                                 active,
                                 colors,
-                                cx.listener(move |this, _, window, cx| {
-                                    if this.review_options().split != split {
-                                        this.review_option(ReviewOption::Layout, window, cx)
+                                cx.listener(move |this, _, _, cx| {
+                                    if this.options().split != split {
+                                        this.review_option(ReviewOption::Layout, cx)
                                     }
                                 }),
                             )
@@ -424,12 +410,8 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(in crate::shell) fn review_view(
-        &self,
-        active: bool,
-        colors: Palette,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
+    pub(super) fn review_view(&self, cx: &Context<Self>) -> gpui::AnyElement {
+        let DiffContext { active, colors, .. } = self.context;
         let panel = div()
             .id("file-review")
             .flex()
@@ -443,17 +425,17 @@ impl Shell {
             .on_key_down(
                 cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                     if !active
-                        || this.review.ready().is_none()
-                        || this.review_find.focus_handle(cx).is_focused(window)
+                        || this.state.ready().is_none()
+                        || this.find.focus_handle(cx).is_focused(window)
                     {
                         return;
                     }
-                    let count = this.review.rows.len();
+                    let count = this.state.rows.len();
                     if count == 0 {
                         return;
                     }
                     let previous = this
-                        .review
+                        .state
                         .text_rows
                         .as_ref()
                         .map_or(0, |range| *range.end());
@@ -462,16 +444,15 @@ impl Shell {
                         "down" => (previous + 1).min(count - 1),
                         _ => return,
                     };
-                    this.select_review_text(index, event.keystroke.modifiers.shift, cx);
+                    this.select_text(index, event.keystroke.modifiers.shift, cx);
                     cx.stop_propagation();
                 }),
             );
-        let Some(query) = &self.review.query else {
+        let Some(query) = &self.state.query else {
             // Desktop's History diff blankslate is plain text, and empty for a commit with
             // no files, so the two empty messages never show together.
-            if self.tab == Tab::History {
-                let empty_commit =
-                    matches!(&self.commit_paths, Some(Ok(paths)) if paths.is_empty());
+            if self.context.tab == Tab::History {
+                let empty_commit = self.context.empty_commit;
                 return panel
                     .child(
                         div()
@@ -507,7 +488,7 @@ impl Shell {
             }
             _ => None,
         };
-        let ready = self.review.ready();
+        let ready = self.state.ready();
         let status_change = match query {
             DiffQuery::Worktree { change, .. } | DiffQuery::Staged { change, .. } => Some(change),
             _ => None,
@@ -537,14 +518,14 @@ impl Shell {
                 .when_some(status_change, |header, change| {
                     header.child(crate::controls::change_status_icon(change, colors))
                 })
-                .when(self.tab == Tab::History, |header| {
+                .when(self.context.tab == Tab::History, |header| {
                     header.child(button(
                         "close-history-diff",
                         "Close diff",
                         active,
                         colors,
                         cx.listener(|this, _, _, cx| {
-                            this.clear_review();
+                            this.clear();
                             cx.notify();
                         }),
                     ))
@@ -573,10 +554,7 @@ impl Shell {
         }
         if conflicted {
             let mut sides = div().flex().flex_wrap().gap_1();
-            let rebasing = self
-                .inspection()
-                .and_then(|inspection| inspection.operation.as_ref())
-                .is_some_and(|operation| operation.kind == desktop_core::OperationKind::Rebase);
+            let rebasing = self.context.rebasing;
             for (id, label, side) in [
                 ("conflict-base", "Base", ConflictSide::Base),
                 (
@@ -604,9 +582,9 @@ impl Shell {
                         colors,
                         cx.listener(move |this, _, window, cx| {
                             if let Some(DiffQuery::Worktree { head, change, .. }) =
-                                this.review.query.clone()
+                                this.state.query.clone()
                             {
-                                this.open_review(
+                                this.reopen(
                                     DiffQuery::Worktree {
                                         head,
                                         change,
@@ -625,23 +603,20 @@ impl Shell {
                     }),
                 );
             }
-            if self
-                .inspection()
-                .and_then(|inspection| inspection.operation.as_ref())
-                .is_some_and(|operation| operation.native_actions)
+            if self.context.native_actions
                 && let DiffQuery::Worktree { change, .. } = query
                 && change.submodule.is_none()
             {
                 let path = change.path.clone();
-                if self.copilot_suggestions_available() {
+                if self.context.suggestions {
                     let path = path.clone();
                     sides = sides.child(button(
                         "suggest-conflict-resolution",
                         "Suggest resolution…",
                         active,
                         colors,
-                        cx.listener(move |shell, _, window, cx| {
-                            shell.open_conflict_suggestion(Some(path.clone()), window, cx)
+                        cx.listener(move |_, _, _, cx| {
+                            cx.emit(DiffEvent::SuggestResolution(path.clone()))
                         }),
                     ));
                 }
@@ -650,23 +625,19 @@ impl Shell {
                     "Mark as resolved…",
                     active,
                     colors,
-                    cx.listener(move |this, _, window, cx| {
-                        this.preview_operation_step(
-                            desktop_core::OperationStep::Stage(path.clone()),
-                            window,
-                            cx,
-                        );
+                    cx.listener(move |_, _, _, cx| {
+                        cx.emit(DiffEvent::MarkResolved(path.clone()));
                     }),
                 ));
             }
             panel = panel.child(sides);
         }
-        if self.review.stale {
+        if self.state.stale {
             return panel
                 .child(status("diff-loading", "Loading file diff…", false, colors))
                 .into_any_element();
         }
-        let review = match &self.review.result {
+        let review = match &self.state.result {
             Some(Ok(review)) => review,
             Some(Err(error)) => {
                 let label = match error {
@@ -679,7 +650,7 @@ impl Shell {
                 return panel
                     .child(status("diff-unavailable", label, true, colors))
                     .when(
-                        matches!(error, DiffError::Large) && !self.review.expanded_limit,
+                        matches!(error, DiffError::Large) && !self.state.expanded_limit,
                         |panel| {
                             panel.child(button(
                                 "load-large-diff",
@@ -687,9 +658,9 @@ impl Shell {
                                 active,
                                 colors,
                                 cx.listener(|this, _, window, cx| {
-                                    if let Some(query) = this.review.query.clone() {
-                                        this.review.expanded_limit = true;
-                                        this.open_review(query, window, cx);
+                                    if let Some(query) = this.state.query.clone() {
+                                        this.state.expanded_limit = true;
+                                        this.reopen(query, window, cx);
                                     }
                                 }),
                             ))
@@ -701,10 +672,10 @@ impl Shell {
                         active,
                         colors,
                         cx.listener(|this, _, window, cx| {
-                            if this.tab == Tab::Changes {
-                                this.refresh(window, cx);
-                            } else if let Some(query) = this.review.query.clone() {
-                                this.open_review(query, window, cx);
+                            if this.context.tab == Tab::Changes {
+                                cx.emit(DiffEvent::Refresh);
+                            } else if let Some(query) = this.state.query.clone() {
+                                this.reopen(query, window, cx);
                             }
                         }),
                     ))
@@ -720,7 +691,7 @@ impl Shell {
         if let Some(images) = self.image_review_view(active, colors, cx) {
             return panel.child(images).into_any_element();
         }
-        let mode = self.review_options();
+        let mode = self.options();
         let eligible = review.selection_unavailable.is_none() && !mode.hide_whitespace;
         // Two 50px line-number columns, or one per side in split view, after Desktop's
         // hunk handle when lines can be chosen.
@@ -730,10 +701,10 @@ impl Shell {
         // the lines of every run.
         let (row_runs, run_lines) = {
             let mut row_runs: Vec<Option<(usize, bool)>> =
-                Vec::with_capacity(self.review.rows.len());
+                Vec::with_capacity(self.state.rows.len());
             let mut run_lines: Vec<Vec<LineId>> = Vec::new();
             let mut previous = false;
-            for row in self.review.rows.iter() {
+            for row in self.state.rows.iter() {
                 let changed: Vec<LineId> = match row {
                     Row::Lines { left, right } => (*left)
                         .into_iter()
@@ -765,19 +736,17 @@ impl Shell {
             let run_lines: Arc<[Vec<LineId>]> = run_lines.into();
             (row_runs, run_lines)
         };
-        let rows = Arc::clone(&self.review.rows);
+        let rows = Arc::clone(&self.state.rows);
         let count = rows.len();
         let weak = cx.weak_entity();
-        let included = self.review.included.clone();
-        let selected = self.review.text_rows.clone();
-        let found: Arc<[usize]> = self.review.matches.clone().into();
-        let current = found.get(self.review.current_match).copied();
+        let included = self.state.included.clone();
+        let selected = self.state.text_rows.clone();
+        let found: Arc<[usize]> = self.state.matches.clone().into();
+        let current = found.get(self.state.current_match).copied();
         let data = Arc::clone(review);
-        let highlights = Arc::clone(&self.review.highlights);
-        let minimum_width = px(
-            (self.review.max_columns * if mode.split { 2 } else { 1 } * 8
-                + if mode.split { 260 } else { 170 }) as f32,
-        );
+        let highlights = Arc::clone(&self.state.highlights);
+        let minimum_width = px((self.state.max_columns * if mode.split { 2 } else { 1 } * 8
+            + if mode.split { 260 } else { 170 }) as f32);
         panel
             .when_some(review.selection_unavailable, |panel, message| {
                 panel.child(
@@ -795,10 +764,10 @@ impl Shell {
                     ))
                 },
             )
-            .when_some(self.review.notice, |panel, message| {
+            .when_some(self.state.notice, |panel, message| {
                 panel.child(status("diff-selection-notice", message, false, colors))
             })
-            .when(self.review.find_open, |panel| {
+            .when(self.state.find_open, |panel| {
                 panel.child(
                     div()
                         .id("diff-find-bar")
@@ -809,7 +778,7 @@ impl Shell {
                         .gap_1()
                         .child(
                             div().min_w_0().flex_1().child(
-                                Input::new(&self.review_find)
+                                Input::new(&self.find)
                                     .aria_label("Find in diff")
                                     .disabled(!active),
                             ),
@@ -820,7 +789,7 @@ impl Shell {
                                 "↑",
                                 active && current.is_some(),
                                 colors,
-                                cx.listener(|this, _, _, cx| this.move_review_match(false, cx)),
+                                cx.listener(|this, _, _, cx| this.move_match(false, cx)),
                             )
                             .aria_label("Previous match"),
                         )
@@ -830,15 +799,15 @@ impl Shell {
                                 "↓",
                                 active && current.is_some(),
                                 colors,
-                                cx.listener(|this, _, _, cx| this.move_review_match(true, cx)),
+                                cx.listener(|this, _, _, cx| this.move_match(true, cx)),
                             )
                             .aria_label("Next match"),
                         )
-                        .when(!self.review_find.read(cx).value().is_empty(), |bar| {
+                        .when(!self.find.read(cx).value().is_empty(), |bar| {
                             bar.child(text!(if found.is_empty() {
                                 "No matches".to_owned()
                             } else {
-                                format!("{} of {}", self.review.current_match + 1, found.len())
+                                format!("{} of {}", self.state.current_match + 1, found.len())
                             }))
                         })
                         .child(
@@ -847,13 +816,13 @@ impl Shell {
                                 "×",
                                 active,
                                 colors,
-                                cx.listener(|this, _, window, cx| this.close_diff_find(window, cx)),
+                                cx.listener(|this, _, window, cx| this.close_find(window, cx)),
                             )
                             .aria_label("Close find"),
                         ),
                 )
             })
-            .when_some(self.review.menu_at, |panel, at| {
+            .when_some(self.state.menu_at, |panel, at| {
                 panel.child(self.diff_context_menu(at, active, eligible, mode.expand, count, colors, cx))
             })
             .child(
@@ -865,8 +834,8 @@ impl Shell {
                         gpui::MouseButton::Right,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                             if active {
-                                this.review.menu_at = Some(event.position);
-                                window.focus(&this.pointer_menu_focus, cx);
+                                this.state.menu_at = Some(event.position);
+                                window.focus(&this.menu_focus, cx);
                                 cx.notify();
                             }
                         }),
@@ -958,15 +927,11 @@ impl Shell {
                                                             label.clone(),
                                                             active,
                                                             colors,
-                                                            move |_, window, cx| {
+                                                            move |_, _, cx| {
                                                                 let _ = fold_weak.update(
                                                                     cx,
                                                                     |shell, cx| {
-                                                                        shell.review_option(
-                                                                            ReviewOption::Context,
-                                                                            window,
-                                                                            cx,
-                                                                        )
+                                                                        shell.review_option(ReviewOption::Context, cx)
                                                                     },
                                                                 );
                                                             },
@@ -1275,7 +1240,7 @@ impl Shell {
                                                                             cx,
                                                                             |shell, cx| {
                                                                                 shell
-                                                                                .select_review_text(
+                                                                                .select_text(
                                                                                     index,
                                                                                     event
                                                                                         .modifiers()
@@ -1336,7 +1301,7 @@ impl Shell {
                                     })
                                     .collect()
                             })
-                            .track_scroll(&self.review.scroll)
+                            .track_scroll(&self.state.scroll)
                             .size_full(),
                         ),
                     ),
@@ -1357,7 +1322,7 @@ fn hunk_handle(
     included: &BTreeSet<LineId>,
     active: bool,
     colors: Palette,
-    weak: gpui::WeakEntity<Shell>,
+    weak: gpui::WeakEntity<DiffView>,
 ) -> gpui::AnyElement {
     let frame = div().w(px(20.)).h_full().flex_none();
     let Some((runs, run, first)) = run else {

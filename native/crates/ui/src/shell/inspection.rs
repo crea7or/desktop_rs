@@ -323,7 +323,7 @@ impl Shell {
             .iter()
             .any(|change| !self.changes.includes(change) || self.has_partial(&change.path));
         for change in changes {
-            self.set_change_inclusion(change.path.clone(), include);
+            self.set_change_inclusion(change.path.clone(), include, cx);
         }
         cx.notify();
     }
@@ -331,7 +331,7 @@ impl Shell {
     pub(super) fn restore_history_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab == Tab::History
             && self.history.selection.rows.len() == 1
-            && self.review.query.is_none()
+            && self.review_query(cx).is_none()
             && let Some(path) = self
                 .commit_paths
                 .as_ref()
@@ -707,7 +707,7 @@ impl Shell {
             );
         }
         window.focus(&self.inspection_lists.changes, cx);
-        if !already_focused || self.review.query.is_none() {
+        if !already_focused || self.review_query(cx).is_none() {
             self.open_review(
                 DiffQuery::Worktree {
                     head: inspection.status.head.clone(),
@@ -914,7 +914,8 @@ impl Shell {
             return;
         };
         let count = paths.len().min(MAX_HISTORY_FILES);
-        let current = self.review.query.as_ref().and_then(|query| {
+        let shown = self.review_query(cx);
+        let current = shown.as_ref().and_then(|query| {
             paths
                 .iter()
                 .take(count)
@@ -978,15 +979,15 @@ impl Shell {
         }
     }
 
-    pub(super) fn cancel_commit_details(&mut self) {
+    pub(super) fn cancel_commit_details(&mut self, cx: &mut App) {
         self.history.selection = CommitSelection::default();
         self.history.show_metadata = false;
-        self.cancel_commit_paths();
+        self.cancel_commit_paths(cx);
     }
 
-    fn cancel_commit_paths(&mut self) {
+    fn cancel_commit_paths(&mut self, cx: &mut App) {
         if self.tab == Tab::History {
-            self.clear_review();
+            self.clear_review(cx);
         }
         if let Some((_, cancel)) = self.commit_task.take() {
             cancel.cancel();
@@ -1067,7 +1068,7 @@ impl Shell {
         self.open_review(query, window, cx);
     }
 
-    pub(super) fn reset_history(&mut self) {
+    pub(super) fn reset_history(&mut self, cx: &mut App) {
         if let Some((_, cancel)) = self.history.task.take() {
             cancel.cancel();
         }
@@ -1081,9 +1082,9 @@ impl Shell {
             avatars,
             ..HistoryNavigation::default()
         };
-        self.cancel_commit_details();
+        self.cancel_commit_details(cx);
         if self.tab == Tab::History {
-            self.clear_review();
+            self.clear_review(cx);
         }
     }
 
@@ -1242,13 +1243,13 @@ impl Shell {
                             }
                             _ => page,
                         });
-                        shell.discard_unavailable_selection();
+                        shell.discard_unavailable_selection(cx);
                     }
                     Err(HistoryReadError::Stale) => {
                         if shell.comparison.is_some() {
-                            shell.invalidate_comparison();
+                            shell.invalidate_comparison(cx);
                         } else {
-                            shell.reset_history();
+                            shell.reset_history(cx);
                             shell.notice =
                                 Some("History changed. Returning to the first page.".into());
                         }
@@ -1263,7 +1264,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn discard_unavailable_selection(&mut self) {
+    fn discard_unavailable_selection(&mut self, cx: &mut App) {
         if let Some(page) = self.current_history()
             && self
                 .history
@@ -1272,7 +1273,7 @@ impl Shell {
                 .iter()
                 .any(|row| self.history.commit_at(page, *row).is_none())
         {
-            self.cancel_commit_details();
+            self.cancel_commit_details(cx);
         }
     }
 
@@ -1285,7 +1286,7 @@ impl Shell {
         let focus = window.focused(cx);
         match self.tab {
             Tab::Changes => {
-                if self.changes.focused.is_some() || self.review.query.is_some() {
+                if self.changes.focused.is_some() || self.review_query(cx).is_some() {
                     return;
                 }
                 let query = self.changes_filter.read(cx).value().to_lowercase();
@@ -1374,7 +1375,7 @@ impl Shell {
         };
         self.notice = None;
         self.history.show_metadata = false;
-        self.cancel_commit_paths();
+        self.cancel_commit_paths(cx);
         if let [commit] = commits.as_slice() {
             self.load_history_author_avatar(commit, window, cx);
         }
@@ -1454,7 +1455,7 @@ impl Shell {
                 let review = if inspection.status.changes.is_empty() {
                     self.no_changes_view(inspection, active, colors, cx)
                 } else {
-                    self.review_view(active, colors, cx)
+                    self.review_view()
                 };
                 let sidebar = div()
                     .flex()
@@ -1802,6 +1803,7 @@ impl Shell {
                                                 this.set_change_inclusion(
                                                     check_path.clone(),
                                                     !checked,
+                                                    cx,
                                                 );
                                                 cx.notify();
                                             }
@@ -1945,6 +1947,7 @@ impl Shell {
                                     this.set_change_inclusion(
                                         inspection.status.changes[row].path.clone(),
                                         !all_included,
+                                        cx,
                                     );
                                 }
                                 cx.notify();
@@ -2042,7 +2045,7 @@ impl Shell {
                     .child(format!("{details} · {}{submodule}", change.description())),
             ))
             .when(change.is_staged() && change.kind != desktop_core::ChangeKind::Conflicted, |panel| {
-                let staged = matches!(&self.review.query, Some(DiffQuery::Staged { change: previous, .. }) if previous.path == change.path);
+                let staged = matches!(&self.review_query(cx), Some(DiffQuery::Staged { change: previous, .. }) if previous.path == change.path);
                 let head = inspection.status.head.clone();
                 let file = change.clone();
                 panel.child(self.inspection_action("toggle-staged-review", if staged { "Review working diff" } else { "Review staged diff" },
@@ -3025,7 +3028,8 @@ impl Shell {
             });
         let show_files = self.history.selection.contiguous();
         let wide = window.viewport_size().width >= px(self.settings.sidebar as f32 + 620.);
-        let reviewed_path = self.review.query.as_ref().map(DiffQuery::path);
+        let reviewed_query = self.review_query(cx);
+        let reviewed_path = reviewed_query.as_ref().map(DiffQuery::path);
         let files_focused = self.inspection_lists.files.contains_focused(window, cx);
         let files = div()
             .id("commit-files")
@@ -3239,7 +3243,7 @@ impl Shell {
                                     ),
                             )
                         })
-                        .child(self.review_view(active, colors, cx)),
+                        .child(self.review_view()),
                 )
             });
         let commits = div()

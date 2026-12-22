@@ -20,10 +20,10 @@ impl Shell {
         } else if self.services.repositories.is_none() {
             self.load(repository, window, cx);
         } else if self.session_task.is_some() {
-            self.invalidate_worktree_review();
+            self.invalidate_worktree_review(cx);
             self.refresh_pending = true;
         } else {
-            self.invalidate_worktree_review();
+            self.invalidate_worktree_review(cx);
             self.read_session(repository, true, window, cx);
         }
     }
@@ -99,9 +99,9 @@ impl Shell {
                     if shell.comparison_changed(after)
                         || (history_changed && shell.comparison.is_some())
                     {
-                        shell.invalidate_comparison();
+                        shell.invalidate_comparison(cx);
                     } else if history_changed {
-                        shell.reset_history();
+                        shell.reset_history(cx);
                     }
                     shell.monitor(repository, &after.worktree, before.is_none(), window, cx);
                     shell.schedule_background_fetch(repository, window, cx);
@@ -130,11 +130,11 @@ impl Shell {
                     }
                 } else {
                     shell.stop_background_fetch();
-                    shell.clear_review();
+                    shell.clear_review(cx);
                     if matches!(shell.session.state(), SessionState::Missing(_)) {
                         shell.unavailable_repositories.insert(repository);
                     }
-                    shell.reset_comparison();
+                    shell.reset_comparison(cx);
                 }
                 if let SessionState::Failed(_, message) = shell.session.state() {
                     shell.error = Some(message.clone().into());

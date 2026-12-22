@@ -12,13 +12,13 @@ pub(super) struct Comparison {
 }
 
 impl Shell {
-    pub(super) fn reset_comparison(&mut self) {
+    pub(super) fn reset_comparison(&mut self, cx: &mut App) {
         if let Some(comparison) = self.comparison.take()
             && let Some((_, cancel)) = comparison.task
         {
             cancel.cancel();
         }
-        self.reset_history();
+        self.reset_history(cx);
     }
 
     pub(super) fn comparison_changed(&self, inspection: &Inspection) -> bool {
@@ -31,8 +31,8 @@ impl Shell {
         })
     }
 
-    pub(super) fn invalidate_comparison(&mut self) {
-        self.reset_comparison();
+    pub(super) fn invalidate_comparison(&mut self, cx: &mut App) {
+        self.reset_comparison(cx);
         self.notice =
             Some("The branch comparison changed. Choose a branch to compare again.".into());
     }
@@ -73,7 +73,7 @@ impl Shell {
         let (Some(registration), Some(service)) = (registration, service) else {
             return;
         };
-        self.reset_comparison();
+        self.reset_comparison(cx);
         self.notice = None;
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();
@@ -103,7 +103,7 @@ impl Shell {
                     }
                     Err(HistoryReadError::Failed(message)) => comparison.error = Some(message),
                     Err(HistoryReadError::Stale) => {
-                        shell.invalidate_comparison();
+                        shell.invalidate_comparison(cx);
                         shell.refresh(window, cx);
                     }
                 }
@@ -202,7 +202,7 @@ impl Shell {
                         colors,
                         cx.listener(|this, _, _, cx| {
                             if this.overlay.is_none() && this.command_enabled(Command::History) {
-                                this.reset_comparison();
+                                this.reset_comparison(cx);
                                 cx.notify();
                             }
                         }),
@@ -252,7 +252,7 @@ impl Shell {
                                 && comparison.side != side
                             {
                                 comparison.side = side;
-                                this.reset_history();
+                                this.reset_history(cx);
                                 cx.notify();
                             }
                         }),

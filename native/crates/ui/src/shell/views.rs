@@ -1638,12 +1638,6 @@ impl Shell {
     ) {
         self.settings.set(key, value);
         self.update_kit_theme(window, cx);
-        if matches!(
-            key,
-            Key::TabSize | Key::ChangesWhitespace | Key::HistoryWhitespace | Key::DiffMarks
-        ) {
-            self.refresh_review_options(cx);
-        }
         if key == Key::Spellcheck {
             self.configure_spelling(cx);
         }
@@ -1922,9 +1916,6 @@ impl Shell {
                         cx.listener(|this, _, window, cx| {
                             this.settings.reset(this.section);
                             this.update_kit_theme(window, cx);
-                            if this.section == Section::Appearance {
-                                this.refresh_review_options(cx);
-                            }
                             if this.section == Section::Advanced {
                                 this.configure_spelling(cx);
                             }
@@ -2691,6 +2682,9 @@ impl Render for Shell {
             self.is_dark(window),
             self.settings.theme() == Theme::HighContrast,
         );
+        // The diff renders as its own entity after this frame's tree: give it this frame's
+        // state first.
+        self.push_diff_context(colors, cx);
         let label = self
             .active
             .and_then(|id| self.registration(id))
@@ -2727,12 +2721,7 @@ impl Render for Shell {
                 } else if this.repository_menu.is_some() {
                     this.repository_menu = None;
                     cx.notify();
-                } else if this.review.menu_at.is_some() {
-                    this.review.menu_at = None;
-                    cx.notify();
-                } else if this.review.options_open {
-                    this.review.options_open = false;
-                    cx.notify();
+                } else if this.diff.update(cx, |diff, cx| diff.dismiss_popup(cx)) {
                 } else if this.open_select.is_some() {
                     this.open_select = None;
                     cx.notify();
@@ -2848,7 +2837,7 @@ impl Render for Shell {
                         this.queue_save(window, cx);
                     }
                     this.commit_files_drag = None;
-                    this.end_line_drag();
+                    this.end_line_drag(cx);
                 }),
             )
             .on_drop(

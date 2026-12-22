@@ -335,9 +335,8 @@ pub struct Shell {
     recent_repositories: Vec<RepositoryId>,
     commit_paths: Option<Result<Vec<Change>, String>>,
     commit_task: Option<(Task<()>, CancelToken)>,
-    review_find: Entity<InputState>,
-    review: review::ReviewState,
-    image_amount: Entity<gpui_component::slider::SliderState>,
+    /// The diff review, its own entity.
+    diff: Entity<review::DiffView>,
     notice: Option<SharedString>,
     /// The notice that reported a completed local Git action, shown as Desktop's success banner.
     success_notice: Option<SharedString>,
@@ -488,10 +487,8 @@ impl Shell {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter items"));
         let changes_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter changed paths"));
-        let review_find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in diff"));
         let local_optional = cx.new(|cx| InputState::new(window, cx));
-        let image_amount =
-            cx.new(|_| gpui_component::slider::SliderState::new().default_value(50.0));
+        let diff = cx.new(|cx| review::DiffView::new(root_focus.clone(), window, cx));
         let draft = CommitDraft::new(window, cx);
         let wake_window = window.window_handle();
         let wake_shell = cx.weak_entity();
@@ -558,21 +555,7 @@ impl Shell {
             cx.subscribe_in(&changes_filter, window, |_, _, _: &InputEvent, _, cx| {
                 cx.notify()
             }),
-            cx.subscribe_in(&review_find, window, |this, _, _: &InputEvent, _, cx| {
-                this.update_review_search(cx);
-            }),
-            cx.subscribe_in(
-                &image_amount,
-                window,
-                |this, _, event: &gpui_component::slider::SliderEvent, window, cx| {
-                    if let gpui_component::slider::SliderEvent::Release(
-                        gpui_component::slider::SliderValue::Single(amount),
-                    ) = event
-                    {
-                        this.compose_review_image(*amount, window, cx);
-                    }
-                },
-            ),
+            cx.subscribe_in(&diff, window, Self::on_diff_event),
         ];
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -676,9 +659,7 @@ impl Shell {
             recent_repositories: Vec::new(),
             commit_paths: None,
             commit_task: None,
-            review_find,
-            review: review::ReviewState::default(),
-            image_amount,
+            diff,
             notice: None,
             success_notice: None,
             error: None,
@@ -891,7 +872,7 @@ impl Shell {
                     Tab::History
                 };
                 if self.tab != tab {
-                    self.clear_review();
+                    self.clear_review(cx);
                     self.tab = tab;
                     if tab == Tab::Changes {
                         self.sync_worktree_review(window, cx);
@@ -936,9 +917,9 @@ impl Shell {
         }
         self.monitoring.take();
         self.stop_background_fetch();
-        self.clear_review();
+        self.clear_review(cx);
         self.refresh_pending = false;
-        self.reset_comparison();
+        self.reset_comparison(cx);
         if self.active != Some(repository) {
             let next = self
                 .inactive_changes
@@ -1070,7 +1051,7 @@ impl Shell {
                         let id = registration.id;
                         shell.remember_registration(registration);
                         if locating {
-                            shell.clear_repository();
+                            shell.clear_repository(cx);
                         }
                         shell.load(id, window, cx);
                     }
@@ -1103,8 +1084,8 @@ impl Shell {
         }
     }
 
-    fn clear_repository(&mut self) {
-        self.clear_review();
+    fn clear_repository(&mut self, cx: &mut Context<Self>) {
+        self.clear_review(cx);
         if let Some(id) = self.active.take() {
             self.inactive_changes.remove(&id);
         }
@@ -1113,7 +1094,7 @@ impl Shell {
         self.monitoring.take();
         self.stop_background_fetch();
         self.refresh_pending = false;
-        self.reset_comparison();
+        self.reset_comparison(cx);
         self.changes = ChangesState::default();
         self.error = None;
         self.notice = None;
@@ -1176,7 +1157,7 @@ impl Shell {
                             access.registrations.retain(|known| known.id != id);
                         }
                         shell.unavailable_repositories.remove(&id);
-                        shell.clear_repository();
+                        shell.clear_repository(cx);
                         shell.inactive_drafts.remove(&id);
                         shell.inactive_changes.remove(&id);
                         shell.local_partials.remove(&id);
@@ -1381,8 +1362,8 @@ impl Shell {
                 self.session.close();
                 self.session_task.take();
                 self.monitoring.take();
-                self.reset_comparison();
-                self.clear_review();
+                self.reset_comparison(cx);
+                self.clear_review(cx);
                 window.remove_window();
                 cx.quit();
             }

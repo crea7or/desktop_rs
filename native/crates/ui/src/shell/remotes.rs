@@ -682,7 +682,7 @@ impl Shell {
                         let id = registration.id;
                         shell.remember_registration(registration);
                         if replacing.is_some() {
-                            shell.clear_repository();
+                            shell.clear_repository(cx);
                         }
                         shell.load(id, window, cx);
                         shell.notice = Some("Cloned repository.".into());

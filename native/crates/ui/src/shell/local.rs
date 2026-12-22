@@ -1832,13 +1832,18 @@ impl Shell {
 
     /// Desktop's file checkbox: including or excluding a path takes every line of it, and
     /// a diff showing that path follows.
-    pub(super) fn set_change_inclusion(&mut self, path: desktop_core::GitPath, include: bool) {
+    pub(super) fn set_change_inclusion(
+        &mut self,
+        path: desktop_core::GitPath,
+        include: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.changes.include(path.clone(), include);
         self.forget_partial(&path);
-        if self.review.query.as_ref().is_some_and(|query| {
+        if self.review_query(cx).is_some_and(|query| {
             matches!(query, DiffQuery::Worktree { .. }) && query.path() == &path
         }) {
-            self.seed_review_inclusion();
+            self.seed_review_inclusion(cx);
         }
     }
 
@@ -1855,13 +1860,18 @@ impl Shell {
 
     /// The diff's line inclusion as Desktop shows it: the file's chosen lines, every
     /// changed line of an included file, or none.
-    pub(super) fn seed_review_inclusion(&mut self) {
-        let Some(DiffQuery::Worktree { change, .. }) = self.review.query.clone() else {
+    pub(super) fn seed_review_inclusion(&mut self, cx: &mut Context<Self>) {
+        let (query, review) = {
+            let diff = &self.diff.read(cx).state;
+            (diff.query.clone(), diff.selectable())
+        };
+        let Some(DiffQuery::Worktree { change, .. }) = query else {
             return;
         };
-        let Some(review) = self.review.selectable() else {
+        let Some(review) = review else {
             return;
         };
+        let mut notice = None;
         let partial = self
             .active
             .and_then(|id| self.local_partials.get(&id))
@@ -1879,26 +1889,41 @@ impl Shell {
                 // The file changed since its lines were chosen: Desktop starts over with
                 // the whole file.
                 self.forget_partial(&change.path);
-                self.review.notice = Some("The diff changed. Review line inclusion again.");
+                notice = Some("The diff changed. Review line inclusion again.");
                 review.document.changed_lines().collect()
             }
             None if self.changes.includes(&change) => review.document.changed_lines().collect(),
             None => Default::default(),
         };
-        self.review.included = included;
+        self.diff.update(cx, |diff, cx| {
+            diff.state.included = included;
+            if notice.is_some() {
+                diff.state.notice = notice;
+            }
+            cx.notify();
+        });
     }
 
     /// Desktop commits what the diff gutter shows: a file with every line included is
     /// included whole, one with none is excluded, and any other keeps its chosen lines.
-    pub(super) fn sync_review_inclusion(&mut self) {
-        let Some(DiffQuery::Worktree { change, .. }) = self.review.query.clone() else {
+    pub(super) fn sync_review_inclusion(&mut self, cx: &mut Context<Self>) {
+        let (query, review, included, selection) = {
+            let diff = &self.diff.read(cx).state;
+            (
+                diff.query.clone(),
+                diff.selectable(),
+                diff.included.clone(),
+                diff.partial_selection(),
+            )
+        };
+        let Some(DiffQuery::Worktree { change, .. }) = query else {
             return;
         };
-        let Some(review) = self.review.selectable() else {
+        let Some(review) = review else {
             return;
         };
         self.forget_partial(&change.path);
-        let included = &self.review.included;
+        let included = &included;
         self.changes
             .include(change.path.clone(), !included.is_empty());
         if !included.is_empty()
@@ -1906,7 +1931,7 @@ impl Shell {
                 .document
                 .changed_lines()
                 .any(|line| !included.contains(&line))
-            && let (Some(id), Some(selection)) = (self.active, self.review.partial_selection())
+            && let (Some(id), Some(selection)) = (self.active, selection)
         {
             self.local_partials.entry(id).or_default().push(selection);
         }
@@ -1920,7 +1945,8 @@ impl Shell {
     }
 
     pub(super) fn confirm_discard_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(selection) = self.review.partial_selection() {
+        let selection = self.diff.read(cx).state.partial_selection();
+        if let Some(selection) = selection {
             let detail = format!(
                 "Discard {} selected changed lines from {}. A copy of the original file will be kept in the repository's Git metadata.",
                 selection.lines.len(),

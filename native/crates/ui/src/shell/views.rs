@@ -826,6 +826,21 @@ impl Shell {
                         };
                         let label = registration_label(registration);
                         let selected = self.active == Some(id);
+                        let menu_open = self
+                            .repository_menu
+                            .filter(|(open, _)| *open == id)
+                            .map(|(_, at)| at);
+                        if let Some(at) = menu_open {
+                            list = list.child(self.repository_row_menu(
+                                id,
+                                label.to_string(),
+                                registration.path.clone(),
+                                selected && !missing,
+                                at,
+                                colors,
+                                cx,
+                            ));
+                        }
                         list = list.child(
                             list_row(
                                 ("repository-choice", id.0 as usize),
@@ -839,6 +854,14 @@ impl Shell {
                                 }),
                             )
                             .aria_description(description.clone())
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                    this.repository_menu = Some((id, event.position));
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            )
                             .child(octicon(
                                 if missing {
                                     Octicon::ALERT
@@ -1996,6 +2019,153 @@ impl Shell {
                     .hover(|s| s.bg(colors.hover))
                 }),
             )
+    }
+
+    /// Desktop's repository list context menu. Copying and revealing work for any row; the
+    /// commands that act on the open repository are enabled on its own row.
+    #[allow(clippy::too_many_arguments)]
+    fn repository_row_menu(
+        &self,
+        id: RepositoryId,
+        name: String,
+        path: std::path::PathBuf,
+        active: bool,
+        at: gpui::Point<gpui::Pixels>,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let item = |item_id: (&'static str, usize),
+                    label: &'static str,
+                    enabled: bool,
+                    action: ShellAction| {
+            crate::controls::menu_item(
+                item_id,
+                label,
+                enabled,
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.repository_menu = None;
+                    action(this, window, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let index = id.0 as usize;
+        let shown_path = {
+            let text = path.to_string_lossy();
+            text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+        };
+        let reveal = path.clone();
+        let editor = self
+            .configured_tool(Key::UseCustomEditor, Key::CustomEditor)
+            .is_some();
+        let menu = div()
+            .id(("repository-menu", index))
+            .role(Role::Menu)
+            .aria_label(format!("Actions for {name}"))
+            .occlude()
+            .w(px(250.))
+            .py_1()
+            .flex()
+            .flex_col()
+            .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+            .border_1()
+            .border_color(colors.border_strong)
+            .bg(colors.background)
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                this.repository_menu = None;
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.repository_menu = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .child(item(
+                ("repository-alias", index),
+                "Change alias…",
+                active,
+                Box::new(|this, window, cx| this.run(Command::RenameRepository, window, cx)),
+            ))
+            .child(menu_separator(colors))
+            .child(item(
+                ("copy-repository-name", index),
+                "Copy repo name",
+                true,
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(name.clone()))
+                }),
+            ))
+            .child(item(
+                ("copy-repository-path", index),
+                "Copy repo path",
+                true,
+                Box::new(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown_path.clone()))
+                }),
+            ))
+            .child(menu_separator(colors))
+            .child(item(
+                ("repository-github", index),
+                "View on GitHub",
+                active && self.github_page_available(),
+                Box::new(|this, window, cx| {
+                    this.dismiss(window, cx);
+                    this.view_on_github(cx)
+                }),
+            ))
+            .when(self.terminal_available(), |menu| {
+                menu.child(item(
+                    ("repository-terminal", index),
+                    "Open in Command Prompt",
+                    active,
+                    Box::new(|this, window, cx| {
+                        this.dismiss(window, cx);
+                        this.open_in_terminal(window, cx)
+                    }),
+                ))
+            })
+            .child(item(
+                ("repository-explorer", index),
+                if cfg!(windows) {
+                    "Show in Explorer"
+                } else if cfg!(target_os = "macos") {
+                    "Show in Finder"
+                } else {
+                    "Show in your File Manager"
+                },
+                true,
+                Box::new(move |_, _, cx| cx.reveal_path(&reveal)),
+            ))
+            .child(item(
+                ("repository-editor", index),
+                "Open in external editor",
+                active && editor,
+                Box::new(|this, window, cx| {
+                    this.dismiss(window, cx);
+                    this.open_in_editor(window, cx)
+                }),
+            ))
+            .child(menu_separator(colors))
+            .child(
+                item(
+                    ("repository-remove", index),
+                    "Remove…",
+                    active,
+                    Box::new(|this, window, cx| this.open(Overlay::ForgetLocal, window, cx)),
+                )
+                .text_color(colors.alert),
+            );
+        gpui::deferred(
+            gpui::anchored()
+                .position(at)
+                .snap_to_window_with_margin(px(8.))
+                .child(menu),
+        )
+        .with_priority(1)
     }
 
     /// Turns a local branch row into Desktop's in-place rename field.

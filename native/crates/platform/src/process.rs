@@ -316,7 +316,7 @@ impl ProcessGroup {
         if unsafe { AssignProcessToJobObject(handle.as_raw_handle(), child.as_raw_handle()) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        resume_primary_thread(child.id())?;
+        resume(child)?;
         Ok(Self(handle))
     }
 
@@ -326,74 +326,22 @@ impl ProcessGroup {
 }
 
 #[cfg(windows)]
-fn resume_primary_thread(pid: u32) -> io::Result<()> {
-    use std::{
-        mem::size_of,
-        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    };
-    use windows_sys::Win32::{
-        Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
-        System::{
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First,
-                Thread32Next,
-            },
-            Threading::{
-                GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
-                THREAD_SUSPEND_RESUME,
-            },
-        },
-    };
-    // std::process::Command does not expose the primary thread handle. The owned,
-    // suspended child must have exactly one thread before any of its code can run.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
+fn resume(child: &Child) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtResumeProcess(process: *mut std::ffi::c_void) -> i32;
     }
-    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
-    let mut entry = THREADENTRY32 {
-        dwSize: size_of::<THREADENTRY32>() as u32,
-        ..Default::default()
-    };
-    let mut found = None;
-    let mut present = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) };
-    while present != 0 {
-        if entry.th32OwnerProcessID == pid && found.replace(entry.th32ThreadID).is_some() {
-            return Err(io::Error::other(
-                "The suspended child has more than one thread",
-            ));
-        }
-        entry.dwSize = size_of::<THREADENTRY32>() as u32;
-        present = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) };
+    // std::process::Command does not expose the primary thread handle. Resume through the
+    // process handle it keeps: finding the thread instead takes a snapshot of every thread on
+    // the system, which cost about 27 ms per Git process and grew with concurrent readers.
+    let status = unsafe { NtResumeProcess(child.as_raw_handle()) };
+    if status < 0 {
+        return Err(io::Error::other(format!(
+            "The suspended child could not be resumed (0x{status:08X})"
+        )));
     }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
-        return Err(error);
-    }
-    let tid = found.ok_or_else(|| io::Error::other("The suspended child has no primary thread"))?;
-    let thread = unsafe {
-        OpenThread(
-            THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
-            0,
-            tid,
-        )
-    };
-    if thread.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
-    if unsafe { GetProcessIdOfThread(thread.as_raw_handle()) } != pid {
-        return Err(io::Error::other(
-            "The primary thread no longer belongs to the child",
-        ));
-    }
-    match unsafe { ResumeThread(thread.as_raw_handle()) } {
-        1 => Ok(()),
-        u32::MAX => Err(io::Error::last_os_error()),
-        _ => Err(io::Error::other(
-            "The primary thread had an unexpected suspend count",
-        )),
-    }
+    Ok(())
 }
 
 #[cfg(unix)]

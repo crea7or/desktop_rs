@@ -1269,3 +1269,142 @@ fn local_commit_owns_linked_worktrees_but_leaves_unrelated_repositories_availabl
     );
     assert_eq!(repositories.open(&main, &token).unwrap().id, primary.id);
 }
+
+/// Architecture review, recommendation 6: a stall was once seen while the pull request panel
+/// waited on one remote read and another ran. Reads take the common-directory lease shared, so
+/// a read holding it must not hold back other reads, and reads running alongside each other
+/// must finish well inside Git's 15-second command timeout.
+#[test]
+fn concurrent_reads_share_the_lease_and_finish_together() {
+    const STALL: Duration = Duration::from_secs(10);
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let repo = root.join("repository");
+    let bare = root.join("remote.git");
+    let profile = root.join("profile");
+    fs::create_dir(&profile).unwrap();
+    let executable = resolve_git(None, root).unwrap().path;
+    let cli = |args: &[&str]| {
+        let output = Command::new(&executable)
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let repo_arg = repo.to_str().unwrap();
+    cli(&["init", "--initial-branch=main", repo_arg]);
+    fs::write(repo.join("tracked.txt"), "tracked\n").unwrap();
+    cli(&["-C", repo_arg, "add", "tracked.txt"]);
+    cli(&[
+        "-C",
+        repo_arg,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "Tracked",
+    ]);
+    cli(&["init", "--bare", bare.to_str().unwrap()]);
+    cli(&[
+        "-C",
+        repo_arg,
+        "remote",
+        "add",
+        "origin",
+        bare.to_str().unwrap(),
+    ]);
+    cli(&["-C", repo_arg, "push", "-u", "origin", "main"]);
+    fs::write(repo.join("untracked.txt"), "untracked\n").unwrap();
+
+    let service = Arc::new(GitRepositories {
+        git: Git::new(executable.clone(), Arc::new(NativeProcess)),
+        store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
+        ownership: Ownership::default(),
+    });
+    let registration = service.open(&repo, &CancelToken::default()).unwrap();
+
+    // The three reads Desktop runs around the pull request panel: the inspection and both
+    // remote reads.
+    let read = |service: &GitRepositories, registration: &Registration, kind: usize| {
+        let cancel = CancelToken::default();
+        match kind {
+            0 => assert!(matches!(
+                service.load(registration.id, Some(registration), cancel),
+                SessionOutcome::Ready(_)
+            )),
+            1 => {
+                // Only hosted remotes count as collaboration remotes; a local one reads as none.
+                service
+                    .collaboration_remotes(registration, &cancel)
+                    .unwrap();
+            }
+            _ => {
+                let inventory = service.remote_inventory(registration, &cancel).unwrap();
+                assert_eq!(inventory.upstream.as_deref(), Some("origin/main"));
+            }
+        }
+    };
+
+    // A read holding the lease does not hold back the others.
+    let (entered, holding) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let holder = {
+        let (service, registration) = (service.clone(), registration.clone());
+        thread::spawn(move || {
+            service.read_worktree(&registration, &CancelToken::default(), |_| {
+                entered.send(()).unwrap();
+                released.recv().unwrap();
+                Ok::<_, Error>(())
+            })
+        })
+    };
+    holding.recv().unwrap();
+    let (done, finished) = mpsc::channel();
+    for kind in 0..3 {
+        let (service, registration, done) = (service.clone(), registration.clone(), done.clone());
+        thread::spawn(move || {
+            read(&service, &registration, kind);
+            done.send(kind).unwrap();
+        });
+    }
+    for _ in 0..3 {
+        finished
+            .recv_timeout(STALL)
+            .expect("a read waited on another read's lease");
+    }
+    release.send(()).unwrap();
+    holder.join().unwrap().unwrap();
+
+    // Reads running alongside each other keep within the stall bound.
+    let readers: Vec<_> = (0..3)
+        .map(|kind| {
+            let (service, registration) = (service.clone(), registration.clone());
+            thread::spawn(move || {
+                (0..4)
+                    .map(|_| {
+                        let started = std::time::Instant::now();
+                        read(&service, &registration, kind);
+                        started.elapsed()
+                    })
+                    .max()
+                    .unwrap()
+            })
+        })
+        .collect();
+    for (kind, reader) in readers.into_iter().enumerate() {
+        let slowest = reader.join().unwrap();
+        assert!(
+            slowest < STALL,
+            "read {kind} took {slowest:?} alongside the others"
+        );
+    }
+}

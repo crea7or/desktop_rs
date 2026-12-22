@@ -978,37 +978,6 @@ pub(crate) fn menu_separator(colors: Palette) -> Div {
     div().flex_none().h(px(1.)).my(px(4.)).bg(colors.border)
 }
 
-/// One option of a segmented radio group, as Desktop shows theme and tab-size choices.
-pub(crate) fn segment(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    text: impl Into<SharedString>,
-    selected: bool,
-    enabled: bool,
-    colors: Palette,
-    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let label = label.into();
-    plain_button_frame(id, label.clone(), enabled, colors, click)
-        .role(Role::RadioButton)
-        .aria_toggled(if selected {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
-        .aria_selected(selected)
-        .justify_center()
-        .when(selected, |el| {
-            el.bg(colors.button)
-                .border_color(colors.button)
-                .text_color(colors.button_text)
-        })
-        .when(enabled && !selected, |el| {
-            el.hover(|s| s.bg(colors.secondary_hover))
-        })
-        .child(gpui::Text::new_inaccessible(text.into()))
-}
-
 /// Desktop's radio button: a 14px circle, filled blue around a white dot when selected,
 /// followed by its label. The whole row is the click target.
 pub(crate) fn radio(
@@ -1033,30 +1002,91 @@ pub(crate) fn radio(
         .border_0()
         .bg(gpui::transparent_black())
         .focus(|s| s.bg(colors.hover))
+        .child(radio_circle(selected, colors))
+        .child(gpui::Text::new_inaccessible(label))
+}
+
+fn radio_circle(selected: bool, colors: Palette) -> Div {
+    div()
+        .flex_none()
+        .size(px(14.))
+        .rounded_full()
+        .border_1()
+        .border_color(if selected {
+            colors.button
+        } else {
+            colors.border_strong
+        })
+        .bg(if selected {
+            colors.button
+        } else {
+            colors.background
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(selected, |circle| {
+            circle.child(div().size(px(6.)).rounded_full().bg(colors.button_text))
+        })
+}
+
+/// Desktop's theme swatch: a bordered card with a picture of the app over a radio button
+/// and its label. The selected card's border takes the selection colour.
+pub(crate) fn theme_card(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    picture: impl IntoElement,
+    selected: bool,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    plain_button_frame(id, label.clone(), enabled, colors, click)
+        .role(Role::RadioButton)
+        .aria_toggled(if selected {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .aria_selected(selected)
+        .flex_col()
+        .items_stretch()
+        .justify_start()
+        .gap(px(5.))
+        .p_0()
+        .pb(px(5.))
+        .overflow_hidden()
+        .rounded(px(metrics::BUTTON_RADIUS))
+        .border_1()
+        .border_color(if selected {
+            colors.accent
+        } else {
+            colors.border
+        })
+        .bg(gpui::transparent_black())
         .child(
             div()
-                .flex_none()
-                .size(px(14.))
-                .rounded_full()
-                .border_1()
-                .border_color(if selected {
-                    colors.button
-                } else {
-                    colors.border_strong
-                })
-                .bg(if selected {
-                    colors.button
-                } else {
-                    colors.background
-                })
+                .border_b_1()
+                .border_color(colors.border)
+                .child(picture),
+        )
+        .child(
+            div()
                 .flex()
                 .items_center()
-                .justify_center()
-                .when(selected, |circle| {
-                    circle.child(div().size(px(6.)).rounded_full().bg(colors.button_text))
-                }),
+                .gap(px(8.))
+                .px(px(10.))
+                .child(radio_circle(selected, colors))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .line_height(px(16.))
+                        .child(gpui::Text::new_inaccessible(label)),
+                ),
         )
-        .child(gpui::Text::new_inaccessible(label))
 }
 
 /// Severity of a [`banner`].

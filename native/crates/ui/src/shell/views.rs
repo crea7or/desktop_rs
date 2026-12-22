@@ -1722,7 +1722,7 @@ impl Shell {
     }
 
     fn preferences(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
-        use crate::controls::{checkbox, field, radio, segment};
+        use crate::controls::{checkbox, field, radio};
         // Desktop's vertical tab bar, with its icons.
         let section_tabs = Section::ALL
             .into_iter()
@@ -1819,31 +1819,36 @@ impl Shell {
                         .when(!available, |row| row.child(muted("Unavailable")))
                         .into_any_element(),
                     Value::Theme(current) => field(setting.label, colors)
+                        .w_full()
                         .child(
                             div()
                                 .id(id("-options"))
                                 .role(Role::RadioGroup)
                                 .aria_label(setting.label)
+                                .w_full()
                                 .flex()
-                                .gap_2()
+                                .gap(px(10.))
                                 .children(
+                                    // Desktop's order, then the port's high-contrast theme.
                                     [
-                                        (Theme::System, "System"),
                                         (Theme::Light, "Light"),
                                         (Theme::Dark, "Dark"),
+                                        (Theme::System, "System"),
                                         (Theme::HighContrast, "High contrast"),
                                     ]
                                     .map(|(theme, label)| {
-                                        segment(
+                                        crate::controls::theme_card(
                                             id(&format!("-{theme:?}")),
-                                            format!("{}: {label}", setting.label),
                                             label,
+                                            theme_picture(theme),
                                             current == theme,
                                             available,
                                             colors,
                                             set(Value::Theme(theme)),
                                         )
-                                        .min_w(px(90.))
+                                        .aria_label(format!("{}: {label}", setting.label))
+                                        .flex_1()
+                                        .min_w_0()
                                     }),
                                 ),
                         )
@@ -3126,4 +3131,49 @@ fn repository_indicators((ahead, behind, changed): (u64, u64, bool), colors: Pal
                     .child(octicon(Octicon::DOT_FILL, colors.accent).size(px(12.))),
             )
         })
+}
+
+/// Height of a theme swatch picture; Desktop's pictures are 228×120 and fill the card's width.
+const SWATCH_HEIGHT: f32 = 50.;
+
+/// Desktop's theme swatch picture. System splits light and dark down the middle; the
+/// port's high-contrast theme uses the dark picture.
+fn theme_picture(theme: Theme) -> gpui::AnyElement {
+    let picture = |image: std::sync::Arc<gpui::Image>| {
+        gpui::img(image)
+            .w_full()
+            .h(px(SWATCH_HEIGHT))
+            .object_fit(gpui::ObjectFit::Cover)
+    };
+    match theme {
+        Theme::Light => picture(crate::illustrations::theme_light()).into_any_element(),
+        Theme::Dark | Theme::HighContrast => {
+            picture(crate::illustrations::theme_dark()).into_any_element()
+        }
+        // Each half shows its own side of a full-width picture.
+        Theme::System => {
+            let half = |image: std::sync::Arc<gpui::Image>, right: bool| {
+                div()
+                    .w(gpui::relative(0.5))
+                    .h_full()
+                    .flex()
+                    .when(right, |half| half.justify_end())
+                    .overflow_hidden()
+                    .child(
+                        gpui::img(image)
+                            .flex_none()
+                            .w(gpui::relative(2.))
+                            .h(px(SWATCH_HEIGHT))
+                            .object_fit(gpui::ObjectFit::Cover),
+                    )
+            };
+            div()
+                .flex()
+                .w_full()
+                .h(px(SWATCH_HEIGHT))
+                .child(half(crate::illustrations::theme_light(), false))
+                .child(half(crate::illustrations::theme_dark(), true))
+                .into_any_element()
+        }
+    }
 }

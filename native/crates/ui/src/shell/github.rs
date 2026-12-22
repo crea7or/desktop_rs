@@ -50,6 +50,9 @@ pub(super) struct PullRequests {
     preview_commits: bool,
     avatars: HashMap<String, Option<Arc<gpui::RenderImage>>>,
     avatar_reads: CancelToken,
+    /// CI status per open pull request number, read after the list loads.
+    ci: HashMap<u64, Option<desktop_core::CheckSummary>>,
+    ci_reads: CancelToken,
 }
 
 impl PullRequests {
@@ -75,6 +78,7 @@ impl PullRequests {
 impl Drop for PullRequests {
     fn drop(&mut self) {
         self.avatar_reads.cancel();
+        self.ci_reads.cancel();
         if let Some(task) = &self.task {
             task.cancel();
         }
@@ -653,6 +657,7 @@ impl Shell {
                 {
                     return;
                 }
+                let mut read_ci = false;
                 if let Some(state) = shell.github.as_mut() {
                     state.task.take();
                     match result {
@@ -676,6 +681,7 @@ impl Shell {
                             }
                             if let Some(list) = list {
                                 state.list = list;
+                                read_ci = true;
                             }
                             state.detail = detail;
                         }
@@ -683,11 +689,73 @@ impl Shell {
                     }
                 }
                 shell.request_github_avatars(window, cx);
+                if read_ci {
+                    shell.request_pull_ci(window, cx);
+                }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// Desktop's CI status beside each pull request: one check-run read per open pull
+    /// request, for the first twenty, cancelled when the list reloads or closes.
+    fn request_pull_ci(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(service) = self.services.github.clone() else {
+            return;
+        };
+        let account = self
+            .github
+            .as_ref()
+            .and_then(|state| state.remotes.get(state.selected))
+            .and_then(|(remote, _)| self.github_account(&remote.repository.origin))
+            .cloned();
+        let Some(state) = self.github.as_mut() else {
+            return;
+        };
+        let Some((remote, _)) = state.remotes.get(state.selected) else {
+            return;
+        };
+        let repository = remote.repository.clone();
+        state.ci_reads.cancel();
+        state.ci_reads = CancelToken::default();
+        state.ci.clear();
+        let cancel = state.ci_reads.clone();
+        let pulls: Vec<GitHubPullRequest> = state
+            .list
+            .iter()
+            .filter(|pull| pull.open)
+            .take(20)
+            .cloned()
+            .collect();
+        let read = cancel.clone();
+        let work = cx.background_spawn(async move {
+            pulls
+                .iter()
+                .take_while(|_| !read.is_cancelled())
+                .map(|pull| {
+                    let summary = service
+                        .pull_check_runs(&repository, pull, account.as_ref(), &read)
+                        .ok()
+                        .and_then(|checks| desktop_core::CheckSummary::of(&checks));
+                    (pull.number, summary)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |shell, cx| {
+            let summaries = work.await;
+            let _ = shell.update(cx, |shell, cx| {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                if let Some(state) = shell.github.as_mut() {
+                    state.ci.extend(summaries);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn sign_in_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1945,11 +2013,19 @@ impl Shell {
                                 Some(when) => format!("#{number} opened {when} by {}", pull.author),
                                 None => format!("#{number} by {}", pull.author),
                             };
+                            let ci = state.ci.get(&number).copied().flatten();
                             let label = format!(
-                                "#{number} {}{}{} · {}",
+                                "#{number} {}{}{}{} · {}",
                                 pull.title,
                                 if pull.draft { " · Draft" } else { "" },
                                 if current { " · Current branch" } else { "" },
+                                match ci {
+                                    Some(desktop_core::CheckSummary::Success) => " · Checks passed",
+                                    Some(desktop_core::CheckSummary::Failure) => " · Checks failed",
+                                    Some(desktop_core::CheckSummary::Pending) =>
+                                        " · Checks running",
+                                    None => "",
+                                },
                                 pull.author
                             );
                             crate::controls::plain_button_frame(
@@ -2003,6 +2079,27 @@ impl Shell {
                                                         pull.title.clone().into(),
                                                     )),
                                             )
+                                            // Desktop's CI status: dot, cross or check.
+                                            .when_some(ci, |row, ci| {
+                                                let (symbol, color) = match ci {
+                                                    desktop_core::CheckSummary::Success => (
+                                                        crate::controls::Octicon::CHECK,
+                                                        colors.status_new,
+                                                    ),
+                                                    desktop_core::CheckSummary::Failure => {
+                                                        (crate::controls::Octicon::X, colors.alert)
+                                                    }
+                                                    desktop_core::CheckSummary::Pending => (
+                                                        crate::controls::Octicon::DOT_FILL,
+                                                        colors.status_modified,
+                                                    ),
+                                                };
+                                                row.child(
+                                                    crate::controls::octicon(symbol, color)
+                                                        .flex_none()
+                                                        .size(px(12.)),
+                                                )
+                                            })
                                             .when(pull.draft, |row| {
                                                 row.child(
                                                     div()

@@ -159,6 +159,46 @@ pub struct GitHubWorkflowApproval {
     pub name: String,
 }
 
+/// The combined state Desktop shows beside a pull request: a dot while checks run, a cross
+/// when one failed, and a check mark when all passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckSummary {
+    Pending,
+    Failure,
+    Success,
+}
+
+impl CheckSummary {
+    /// `None` when there are no checks. Status values are GitHub's check run conclusions
+    /// and statuses.
+    pub fn of(checks: &[GitHubCheck]) -> Option<Self> {
+        if checks.is_empty() {
+            return None;
+        }
+        let any = |values: &[&str]| {
+            checks
+                .iter()
+                .any(|check| values.contains(&check.status.to_ascii_lowercase().as_str()))
+        };
+        Some(
+            if any(&[
+                "failure",
+                "timed_out",
+                "cancelled",
+                "action_required",
+                "startup_failure",
+                "error",
+            ]) {
+                Self::Failure
+            } else if any(&["queued", "in_progress", "pending", "requested", "waiting"]) {
+                Self::Pending
+            } else {
+                Self::Success
+            },
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitHubCheck {
     pub name: String,
@@ -211,6 +251,28 @@ impl GitHubFailureHistory {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn check_summary_follows_desktops_ci_status() {
+        let check = |status: &str| GitHubCheck {
+            name: "build".into(),
+            status: status.into(),
+            target: None,
+        };
+        assert_eq!(CheckSummary::of(&[]), None);
+        assert_eq!(
+            CheckSummary::of(&[check("success"), check("skipped"), check("neutral")]),
+            Some(CheckSummary::Success)
+        );
+        assert_eq!(
+            CheckSummary::of(&[check("success"), check("in_progress")]),
+            Some(CheckSummary::Pending)
+        );
+        assert_eq!(
+            CheckSummary::of(&[check("in_progress"), check("failure")]),
+            Some(CheckSummary::Failure)
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -477,6 +539,17 @@ pub trait GitHubService: Send + Sync {
         account: Option<&GitHubAccount>,
         cancel: &CancelToken,
     ) -> Result<GitHubPullDetails, String>;
+
+    /// The check runs for a pull request's head, as shown beside it in the list.
+    fn pull_check_runs(
+        &self,
+        _repository: &GitHubRepository,
+        _pull: &GitHubPullRequest,
+        _account: Option<&GitHubAccount>,
+        _cancel: &CancelToken,
+    ) -> Result<Vec<GitHubCheck>, String> {
+        Err("Check runs are unavailable.".into())
+    }
 
     fn read_pull(
         &self,

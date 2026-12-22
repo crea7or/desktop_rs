@@ -579,6 +579,16 @@ impl GitHubService for GitHub {
             .collect()
     }
 
+    fn pull_check_runs(
+        &self,
+        repository: &GitHubRepository,
+        pull: &GitHubPullRequest,
+        account: Option<&GitHubAccount>,
+        cancel: &CancelToken,
+    ) -> Result<Vec<GitHubCheck>, String> {
+        self.pull_checks(repository, pull, account, cancel).0
+    }
+
     fn pull_details(
         &self,
         repository: &GitHubRepository,

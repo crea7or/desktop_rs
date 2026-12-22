@@ -321,6 +321,8 @@ impl DiffView {
     ) {
         self.source = Some((registration.clone(), Arc::clone(&service)));
         let repository = registration.id;
+        // Results are checked against the context's repository: this one, from now on.
+        self.context.repository = Some(repository);
         let same = self.state.query.as_ref() == Some(&query);
         if !same {
             self.clear();
@@ -676,7 +678,7 @@ impl DiffView {
 
 /// Shell's side: which diff to show, the context it runs in, and what its events do.
 impl Shell {
-    pub(super) fn diff_context(&self, colors: Palette) -> DiffContext {
+    pub(super) fn diff_context(&self, colors: Palette, cx: &App) -> DiffContext {
         let operation = self
             .inspection()
             .and_then(|inspection| inspection.operation.as_ref());
@@ -696,7 +698,7 @@ impl Shell {
                 Value::TabSize(size) => usize::from(size),
                 _ => 4,
             },
-            empty_commit: matches!(&self.commit_paths, Some(Ok(paths)) if paths.is_empty()),
+            empty_commit: self.history.read(cx).empty_commit(),
             rebasing: operation
                 .is_some_and(|operation| operation.kind == desktop_core::OperationKind::Rebase),
             native_actions: operation.is_some_and(|operation| operation.native_actions),
@@ -706,7 +708,7 @@ impl Shell {
     }
 
     pub(super) fn push_diff_context(&mut self, colors: Palette, cx: &mut Context<Self>) {
-        let context = self.diff_context(colors);
+        let context = self.diff_context(colors, cx);
         self.diff
             .update(cx, |diff, cx| diff.set_context(context, cx));
     }
@@ -838,11 +840,7 @@ impl Shell {
         let (Some(registration), Some(service)) = (registration, service) else {
             return;
         };
-        // The view checks results against the context's repository: give it this one now.
-        let mut context = self.diff.read(cx).context;
-        context.repository = Some(registration.id);
         self.diff.update(cx, |diff, cx| {
-            diff.context = context;
             diff.open(query, registration, service, window, cx)
         });
         cx.notify();

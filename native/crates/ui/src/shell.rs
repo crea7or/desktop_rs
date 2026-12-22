@@ -23,10 +23,10 @@ mod activity;
 mod app_menu;
 mod assisted;
 mod check_notifications;
-mod comparison;
 mod copilot_settings;
 mod credentials;
 mod github;
+mod history;
 mod image_review;
 mod inspection;
 mod local;
@@ -321,9 +321,9 @@ pub struct Shell {
     session_task: Option<Task<()>>,
     monitoring: Option<refresh::Monitoring>,
     refresh_pending: bool,
-    history: inspection::HistoryNavigation,
+    /// History's commit list, comparison and commit details, its own entity.
+    history: Entity<history::HistoryView>,
     history_destination: Option<operations::HistoryDestination>,
-    comparison: Option<comparison::Comparison>,
     changes_filter: Entity<InputState>,
     changes: ChangesState,
     inactive_changes: HashMap<RepositoryId, ChangesState>,
@@ -333,8 +333,6 @@ pub struct Shell {
     summaries_task: Option<Task<()>>,
     /// Recently opened repositories, most recent first, for the list's Recent group.
     recent_repositories: Vec<RepositoryId>,
-    commit_paths: Option<Result<Vec<Change>, String>>,
-    commit_task: Option<(Task<()>, CancelToken)>,
     /// The diff review, its own entity.
     diff: Entity<review::DiffView>,
     notice: Option<SharedString>,
@@ -349,10 +347,6 @@ pub struct Shell {
     section: Section,
     simulated_submissions: usize,
     dragging: bool,
-    /// Width of History's changed-file list beside the diff, as in Desktop's resizable split.
-    commit_files_width: f32,
-    /// The pointer x and width when a drag of the History file-list splitter began.
-    commit_files_drag: Option<(f32, f32)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -489,6 +483,7 @@ impl Shell {
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter changed paths"));
         let local_optional = cx.new(|cx| InputState::new(window, cx));
         let diff = cx.new(|cx| review::DiffView::new(root_focus.clone(), window, cx));
+        let history = cx.new(|cx| history::HistoryView::new(diff.clone(), cx));
         let draft = CommitDraft::new(window, cx);
         let wake_window = window.window_handle();
         let wake_shell = cx.weak_entity();
@@ -556,6 +551,7 @@ impl Shell {
                 cx.notify()
             }),
             cx.subscribe_in(&diff, window, Self::on_diff_event),
+            cx.subscribe_in(&history, window, Self::on_history_event),
         ];
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -647,9 +643,8 @@ impl Shell {
             session_task: None,
             monitoring: None,
             refresh_pending: false,
-            history: inspection::HistoryNavigation::default(),
+            history,
             history_destination: None,
-            comparison: None,
             changes_filter,
             changes: ChangesState::default(),
             inactive_changes: HashMap::new(),
@@ -657,8 +652,6 @@ impl Shell {
             repository_summaries: HashMap::new(),
             summaries_task: None,
             recent_repositories: Vec::new(),
-            commit_paths: None,
-            commit_task: None,
             diff,
             notice: None,
             success_notice: None,
@@ -671,8 +664,6 @@ impl Shell {
             section: Section::Accounts,
             simulated_submissions: 0,
             dragging: false,
-            commit_files_width: 230.,
-            commit_files_drag: None,
             _subscriptions: subscriptions,
         };
         shell.update_kit_theme(window, cx);

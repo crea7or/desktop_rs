@@ -96,8 +96,8 @@ impl Shell {
                             || previous.history != after.history
                             || previous.history_error != after.history_error
                     });
-                    if shell.comparison_changed(after)
-                        || (history_changed && shell.comparison.is_some())
+                    if shell.comparison_changed(after, cx)
+                        || (history_changed && shell.comparing(cx))
                     {
                         shell.invalidate_comparison(cx);
                     } else if history_changed {

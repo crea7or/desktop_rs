@@ -641,7 +641,7 @@ impl Shell {
                 &person.email,
                 25.,
                 super::inspection::noreply_user(&person.email)
-                    .and_then(|user| self.history.avatars.get(&user).cloned().flatten()),
+                    .and_then(|user| self.history.read(cx).avatar(user)),
             ),
             None => div()
                 .flex_none()

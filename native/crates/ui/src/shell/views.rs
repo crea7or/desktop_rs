@@ -1109,9 +1109,7 @@ impl Shell {
                             .as_ref()
                             .is_some_and(|choice| choice.name == name_ref)
                     } else {
-                        self.comparison
-                            .as_ref()
-                            .is_some_and(|comparison| comparison.range.branch == name_ref)
+                        self.compared_branch(cx).as_deref() == Some(name_ref.as_str())
                     };
                     list = list.child(
                         list_row(
@@ -2673,15 +2671,17 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.request_commit_author(window, cx);
+        let colors = Palette::new(
+            self.is_dark(window),
+            self.settings.theme() == Theme::HighContrast,
+        );
+        // History reads the window's state in what follows and renders as its own entity.
+        self.push_history_context(colors, cx);
         self.request_history_avatars(window, cx);
         self.select_default_rows(window, cx);
         if self.overlay.is_none() {
             self.edit_focus = window.focused(cx);
         }
-        let colors = Palette::new(
-            self.is_dark(window),
-            self.settings.theme() == Theme::HighContrast,
-        );
         // The diff renders as its own entity after this frame's tree: give it this frame's
         // state first.
         self.push_diff_context(colors, cx);
@@ -2819,14 +2819,9 @@ impl Render for Shell {
                     if this.dragging {
                         this.resize(f32::from(event.position.x).round() as i32, window, cx);
                     }
-                    if let Some((start, width)) = this.commit_files_drag {
-                        this.commit_files_width = (width + f32::from(event.position.x) - start)
-                            .clamp(
-                                super::inspection::COMMIT_FILES_MIN,
-                                super::inspection::COMMIT_FILES_MAX,
-                            );
-                        cx.notify();
-                    }
+                    let x = f32::from(event.position.x);
+                    this.history
+                        .update(cx, |history, cx| history.drag_files(x, cx));
                 }),
             )
             .on_mouse_up(
@@ -2836,7 +2831,8 @@ impl Render for Shell {
                         this.dragging = false;
                         this.queue_save(window, cx);
                     }
-                    this.commit_files_drag = None;
+                    this.history
+                        .update(cx, |history, _| history.end_files_drag());
                     this.end_line_drag(cx);
                 }),
             )

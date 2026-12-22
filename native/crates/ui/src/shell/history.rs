@@ -1,0 +1,2358 @@
+//! History: the commit list, its selection and paging, the branch comparison, the selected
+//! commits' changed files and the commit details, as its own entity.
+//!
+//! Shell passes a [`HistoryContext`] each frame and handles [`HistoryEvent`]s for what it owns:
+//! notices, refreshes, the row menu, dialogs and Git actions. The commit details render
+//! through [`CommitDetails`] so Shell can place them beside its sidebar.
+
+use super::inspection::{
+    RowMenuTarget, attribution, avatar_stack, avatar_users, navigation_row, noreply_user,
+    wants_row_menu,
+};
+use super::review::DiffView;
+use super::*;
+use crate::controls::status;
+use desktop_core::{
+    BranchComparison, Commit, ComparisonRange, ComparisonSide, DiffQuery, GitPath, HistoryPage,
+    HistoryReadError, Inspection,
+};
+use gpui::{
+    EventEmitter, KeyDownEvent, Modifiers, Point, ScrollHandle, ScrollStrategy,
+    UniformListScrollHandle, WeakEntity,
+};
+use std::collections::BTreeSet;
+
+const MAX_SELECTED_COMMITS: usize = 500;
+const MAX_HISTORY_FILES: usize = 100;
+
+/// Bounds of History's resizable changed-file list.
+pub(super) const COMMIT_FILES_MIN: f32 = 160.;
+pub(super) const COMMIT_FILES_MAX: f32 = 600.;
+
+#[derive(Clone)]
+struct DraggedCommits {
+    repository: RepositoryId,
+    tip: ObjectId,
+    commits: Vec<ObjectId>,
+    parent: Option<ObjectId>,
+    colors: Palette,
+}
+
+impl Render for DraggedCommits {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .bg(self.colors.surface)
+            .border_1()
+            .border_color(self.colors.accent)
+            .rounded_md()
+            .px_2()
+            .py_1()
+            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+            .child(if self.commits.len() == 1 {
+                format!("Commit {}", self.commits[0].short())
+            } else {
+                format!("{} commits", self.commits.len())
+            })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct HistoryNavigation {
+    page: Option<HistoryPage>,
+    error: Option<String>,
+    task: Option<(Task<()>, CancelToken)>,
+    selection: CommitSelection,
+    show_metadata: bool,
+    author_avatar: Option<(ObjectId, Arc<gpui::RenderImage>)>,
+    avatar_read: Option<CancelToken>,
+    /// Commit-list avatars by GitHub user id; `None` while loading or when unavailable.
+    pub(super) avatars: std::collections::HashMap<u64, Option<Arc<gpui::RenderImage>>>,
+    avatar_batch: Option<CancelToken>,
+}
+
+#[derive(Clone, Default)]
+struct CommitSelection {
+    rows: BTreeSet<usize>,
+    anchor: Option<usize>,
+    cursor: Option<usize>,
+}
+
+impl CommitSelection {
+    fn select(&mut self, row: usize, extend: bool, toggle: bool) -> bool {
+        if extend && let Some(anchor) = self.anchor {
+            if anchor.abs_diff(row) >= MAX_SELECTED_COMMITS {
+                return false;
+            }
+            self.rows = (anchor.min(row)..=anchor.max(row)).collect();
+            self.cursor = Some(row);
+            return true;
+        }
+        if toggle && self.rows.len() >= MAX_SELECTED_COMMITS && !self.rows.contains(&row) {
+            return false;
+        }
+        if !toggle {
+            self.rows.clear();
+        }
+        if !self.rows.remove(&row) {
+            self.rows.insert(row);
+        }
+        self.anchor = Some(row);
+        self.cursor = Some(row);
+        true
+    }
+
+    fn contiguous(&self) -> bool {
+        self.rows
+            .first()
+            .zip(self.rows.last())
+            .is_some_and(|(first, last)| last - first + 1 == self.rows.len())
+    }
+}
+
+impl HistoryNavigation {
+    fn commit_at<'a>(&'a self, current: &'a HistoryPage, index: usize) -> Option<&'a Commit> {
+        index
+            .checked_sub(current.offset)
+            .and_then(|row| current.commits.get(row))
+    }
+}
+
+pub(super) struct Comparison {
+    pub range: ComparisonRange,
+    pub side: ComparisonSide,
+    pub result: Option<BranchComparison>,
+    error: Option<String>,
+    task: Option<(Task<()>, CancelToken)>,
+}
+
+/// The window's state that History reads, pushed by Shell every frame.
+#[derive(Clone)]
+pub(super) struct HistoryContext {
+    pub(super) tab: Tab,
+    /// The main surfaces accept input.
+    pub(super) active: bool,
+    /// Rows may be selected and pages read: no dialog, folder picker or quit. Unlike
+    /// `active`, a running write does not stop this.
+    pub(super) selectable: bool,
+    pub(super) quitting: bool,
+    pub(super) overlay_open: bool,
+    /// History's own commands (clear or switch the comparison) may run.
+    pub(super) history_enabled: bool,
+    /// The branch picker may open.
+    pub(super) branches_enabled: bool,
+    /// Retry (the Refresh command) may run.
+    pub(super) refresh_enabled: bool,
+    pub(super) repository: Option<RepositoryId>,
+    pub(super) inspection: Option<Arc<Inspection>>,
+    pub(super) registration: Option<Registration>,
+    pub(super) service: Option<Arc<dyn RepositoryService>>,
+    pub(super) github: Option<Arc<dyn desktop_core::GitHubService>>,
+    pub(super) colors: Palette,
+    pub(super) date_style: Option<crate::time::DateStyle>,
+    /// The sidebar's width, where keyboard-opened menus appear.
+    pub(super) sidebar: f32,
+    /// The commit author's GitHub user id, whose avatar the commit form shows.
+    pub(super) author_user: Option<u64>,
+    pub(super) current_branch: String,
+}
+
+/// What History asks Shell to do.
+pub(super) enum HistoryEvent {
+    Notice(Option<SharedString>),
+    Refresh,
+    /// Run the Refresh command, as History's retry button does.
+    Retry,
+    RowMenu(RowMenuTarget, Point<Pixels>),
+    CherryPick {
+        commits: Vec<ObjectId>,
+        base: Option<ObjectId>,
+    },
+    Edit(desktop_core::HistoryEdit),
+    ToolsAtCommit(ObjectId),
+    Detach(ObjectId),
+    /// Open the branch picker for a comparison.
+    ChooseBranch,
+    /// Merge the compared branch into the current one.
+    Merge,
+}
+
+pub(super) struct HistoryLists {
+    pub(super) commits: FocusHandle,
+    pub(super) files: FocusHandle,
+    commit_scroll: UniformListScrollHandle,
+    file_scroll: ScrollHandle,
+}
+
+pub(super) struct HistoryView {
+    history: HistoryNavigation,
+    pub(super) comparison: Option<Comparison>,
+    commit_paths: Option<Result<Vec<Change>, String>>,
+    commit_task: Option<(Task<()>, CancelToken)>,
+    /// Width of the changed-file list beside the diff, as in Desktop's resizable split.
+    commit_files_width: f32,
+    /// The pointer x and width when a drag of the file-list splitter began.
+    commit_files_drag: Option<(f32, f32)>,
+    pub(super) lists: HistoryLists,
+    diff: Entity<DiffView>,
+    details: Entity<CommitDetails>,
+    pub(super) context: HistoryContext,
+}
+
+impl EventEmitter<HistoryEvent> for HistoryView {}
+
+/// The selected commits' details and files beside the diff. Renders through History.
+pub(super) struct CommitDetails {
+    history: WeakEntity<HistoryView>,
+}
+
+impl Render for CommitDetails {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.history
+            .update(cx, |history, cx| history.details_view(window, cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+impl Render for HistoryView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sidebar_view(cx)
+    }
+}
+
+impl HistoryView {
+    pub(super) fn new(diff: Entity<DiffView>, cx: &mut Context<Self>) -> Self {
+        let weak = cx.weak_entity();
+        Self {
+            history: HistoryNavigation::default(),
+            comparison: None,
+            commit_paths: None,
+            commit_task: None,
+            commit_files_width: 230.,
+            commit_files_drag: None,
+            lists: HistoryLists {
+                commits: cx.focus_handle(),
+                files: cx.focus_handle(),
+                commit_scroll: UniformListScrollHandle::new(),
+                file_scroll: ScrollHandle::new(),
+            },
+            diff,
+            details: cx.new(|_| CommitDetails { history: weak }),
+            context: HistoryContext {
+                tab: Tab::Changes,
+                active: false,
+                selectable: false,
+                quitting: false,
+                overlay_open: false,
+                history_enabled: false,
+                branches_enabled: false,
+                refresh_enabled: false,
+                repository: None,
+                inspection: None,
+                registration: None,
+                service: None,
+                github: None,
+                colors: Palette::new(false, false),
+                date_style: None,
+                sidebar: 0.,
+                author_user: None,
+                current_branch: String::new(),
+            },
+        }
+    }
+
+    pub(super) fn details(&self) -> gpui::AnyElement {
+        self.details.clone().into_any_element()
+    }
+
+    fn inspection(&self) -> Option<&Arc<Inspection>> {
+        self.context.inspection.as_ref()
+    }
+
+    fn navigable(&self) -> bool {
+        self.context.tab == Tab::History && self.context.active
+    }
+
+    fn date_style(&self) -> Option<crate::time::DateStyle> {
+        self.context.date_style
+    }
+
+    /// A cached commit-list avatar by GitHub user id.
+    pub(super) fn avatar(&self, user: u64) -> Option<Arc<gpui::RenderImage>> {
+        self.history.avatars.get(&user).cloned().flatten()
+    }
+
+    /// The selected commit has no changed files.
+    pub(super) fn empty_commit(&self) -> bool {
+        matches!(&self.commit_paths, Some(Ok(paths)) if paths.is_empty())
+    }
+
+    /// The selected commits on the current page, newest first.
+    pub(super) fn selected_commits(&self) -> Vec<Commit> {
+        self.current_history()
+            .into_iter()
+            .flat_map(|page| {
+                self.history
+                    .selection
+                    .rows
+                    .iter()
+                    .filter_map(|row| self.history.commit_at(page, *row))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn review_query(&self, cx: &App) -> Option<DiffQuery> {
+        self.diff.read(cx).state.query.clone()
+    }
+
+    fn review_view(&self) -> gpui::AnyElement {
+        self.diff.clone().into_any_element()
+    }
+
+    /// Clears History's diff; the Changes diff is not History's to clear.
+    fn clear_review(&mut self, cx: &mut Context<Self>) {
+        if self.context.tab == Tab::History {
+            self.diff.update(cx, |diff, cx| {
+                diff.clear();
+                cx.notify();
+            });
+        }
+    }
+
+    fn open_review(&mut self, query: DiffQuery, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context.quitting || self.context.overlay_open {
+            return;
+        }
+        let (Some(registration), Some(service)) = (
+            self.context.registration.clone(),
+            self.context.service.clone(),
+        ) else {
+            return;
+        };
+        self.diff.update(cx, |diff, cx| {
+            diff.open(query, registration, service, window, cx)
+        });
+        cx.notify();
+    }
+
+    /// Follows a drag of the file-list splitter.
+    pub(super) fn drag_files(&mut self, x: f32, cx: &mut Context<Self>) {
+        if let Some((start, width)) = self.commit_files_drag {
+            self.commit_files_width = (width + x - start).clamp(COMMIT_FILES_MIN, COMMIT_FILES_MAX);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn end_files_drag(&mut self) {
+        self.commit_files_drag = None;
+    }
+
+    /// Selects the newest commit when nothing is selected, as Desktop does on opening History.
+    /// Returns whether it selected one.
+    pub(super) fn select_default(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.history.selection.rows.is_empty() {
+            return false;
+        }
+        let Some(id) = self
+            .current_history()
+            .filter(|page| page.offset == 0)
+            .and_then(|page| page.commits.first())
+            .map(|commit| commit.id.clone())
+        else {
+            return false;
+        };
+        self.select_commit(0, &id, Modifiers::default(), window, cx);
+        true
+    }
+
+    fn sidebar_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let colors = self.context.colors;
+        let active = self.context.active;
+        let error = self
+            .inspection()
+            .and_then(|inspection| inspection.history_error.clone())
+            .filter(|_| self.comparison.is_none());
+        let list = match self.current_history().filter(|_| error.is_none()) {
+            Some(page) => self.list_view(page, active, colors, cx),
+            None => div().into_any_element(),
+        };
+        // Desktop pads the compare form; the commit list runs edge to edge.
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p(px(5.))
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(self.comparison_controls(active, colors, cx))
+                    .when_some(error, |panel, error| {
+                        panel
+                            .child(status("history-unavailable", error, true, colors))
+                            .child(button(
+                                "retry-history",
+                                "Retry history",
+                                self.context.refresh_enabled,
+                                colors,
+                                cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::Retry)),
+                            ))
+                    }),
+            )
+            .child(list)
+            .into_any_element()
+    }
+
+    fn details_view(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let colors = self.context.colors;
+        let active = self.context.active;
+        let unavailable = self
+            .inspection()
+            .is_some_and(|inspection| inspection.history_error.is_some())
+            && self.comparison.is_none();
+        match self.current_history().filter(|_| !unavailable) {
+            Some(page) => self.commit_view(page, active, colors, window, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn valid_history_drop(&self, dragged: &DraggedCommits, editing: bool) -> bool {
+        self.navigable()
+            && self.context.repository == Some(dragged.repository)
+            && self.inspection().is_some_and(|inspection| {
+                inspection.operation.is_none()
+                    && inspection.status.head.as_ref() == Some(&dragged.tip)
+                    && inspection.status.branch.is_some()
+                    && inspection.status.changes.is_empty()
+                    && (!editing || self.comparison.is_none())
+            })
+    }
+
+    pub(super) fn restore_history_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context.tab == Tab::History
+            && self.history.selection.rows.len() == 1
+            && self.review_query(cx).is_none()
+            && let Some(path) = self
+                .commit_paths
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|paths| paths.first())
+                .map(|change| change.path.clone())
+        {
+            self.open_commit_path(path, false, window, cx);
+        }
+    }
+
+    fn show_commit_menu(
+        &mut self,
+        row: usize,
+        id: &ObjectId,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.navigable() {
+            return;
+        }
+        let Some(page) = self.current_history() else {
+            return;
+        };
+        if page.commits.get(row).is_none_or(|commit| &commit.id != id) {
+            return;
+        }
+        let absolute = page.offset + row;
+        if self.history.selection.rows.contains(&absolute) {
+            self.history.selection.cursor = Some(absolute);
+        } else {
+            self.select_commit(row, id, Modifiers::default(), window, cx);
+        }
+        window.focus(&self.lists.commits, cx);
+        cx.emit(HistoryEvent::RowMenu(RowMenuTarget::Commits, position));
+    }
+
+    fn commits_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.navigable() || !self.lists.commits.is_focused(window) {
+            return;
+        }
+        let Some(page) = self.current_history() else {
+            return;
+        };
+        let count = page.commits.len();
+        let current = self
+            .history
+            .selection
+            .cursor
+            .and_then(|row| row.checked_sub(page.offset))
+            .filter(|row| *row < count);
+        let key = &event.keystroke;
+        if wants_row_menu(event) {
+            let row = current.unwrap_or(0);
+            if let Some(commit) = page.commits.get(row) {
+                let id = commit.id.clone();
+                self.show_commit_menu(row, &id, point(px(18.), px(145.)), window, cx);
+            }
+        } else if matches!(key.key.as_str(), "enter" | "space") && count > 0 {
+            let row = current.unwrap_or(0);
+            let id = page.commits[row].id.clone();
+            self.select_commit(row, &id, key.modifiers, window, cx);
+            self.lists
+                .commit_scroll
+                .scroll_to_item(row, ScrollStrategy::Nearest);
+        } else if let Some(row) = navigation_row(key.key.as_str(), current, count).or_else(|| {
+            const SCREEN: usize = 10;
+            match key.key.as_str() {
+                "pagedown" if count > 0 => {
+                    Some(current.map_or(0, |row| (row + SCREEN).min(count - 1)))
+                }
+                "pageup" if count > 0 => Some(current.map_or(0, |row| row.saturating_sub(SCREEN))),
+                _ => None,
+            }
+        }) {
+            if !key.modifiers.shift && (key.modifiers.control || key.modifiers.platform) {
+                self.history.selection.cursor = Some(page.offset + row);
+                cx.notify();
+            } else {
+                let id = page.commits[row].id.clone();
+                self.select_commit(row, &id, key.modifiers, window, cx);
+            }
+            self.lists
+                .commit_scroll
+                .scroll_to_item(row, ScrollStrategy::Nearest);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+
+    fn history_files_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.navigable() || !self.lists.files.is_focused(window) {
+            return;
+        }
+        let Some(Ok(paths)) = &self.commit_paths else {
+            return;
+        };
+        let count = paths.len().min(MAX_HISTORY_FILES);
+        let shown = self.review_query(cx);
+        let current = shown.as_ref().and_then(|query| {
+            paths
+                .iter()
+                .take(count)
+                .position(|change| &change.path == query.path())
+        });
+        if wants_row_menu(event) {
+            if let Some(change) = paths.get(current.unwrap_or(0)) {
+                let path = change.path.clone();
+                cx.emit(HistoryEvent::RowMenu(
+                    RowMenuTarget::HistoryFile(path),
+                    point(px(self.context.sidebar + 12.), px(190.)),
+                ));
+            }
+        } else if !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.platform
+            && let Some(row) =
+                navigation_row(event.keystroke.key.as_str(), current, count).or_else(|| {
+                    (event.keystroke.key == "enter" && count > 0).then_some(current.unwrap_or(0))
+                })
+        {
+            let path = paths[row].path.clone();
+            self.open_commit_path(path, false, window, cx);
+            self.lists.file_scroll.scroll_to_item(row);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn cancel_commit_details(&mut self, cx: &mut Context<Self>) {
+        self.history.selection = CommitSelection::default();
+        self.history.show_metadata = false;
+        self.cancel_commit_paths(cx);
+    }
+
+    fn cancel_commit_paths(&mut self, cx: &mut Context<Self>) {
+        if self.context.tab == Tab::History {
+            self.clear_review(cx);
+        }
+        if let Some((_, cancel)) = self.commit_task.take() {
+            cancel.cancel();
+        }
+        self.commit_paths = None;
+        if let Some(token) = self.history.avatar_read.take() {
+            token.cancel();
+        }
+        self.history.author_avatar = None;
+    }
+
+    pub(super) fn open_commit_path(
+        &mut self,
+        path: GitPath,
+        merge_base: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context.tab != Tab::History || !self.context.selectable {
+            return;
+        }
+        if !self.commit_paths.as_ref().is_some_and(|result| {
+            result
+                .as_ref()
+                .is_ok_and(|paths| paths.iter().any(|change| change.path == path))
+        }) {
+            return;
+        }
+        let query = if merge_base {
+            let Some(comparison) = &self.comparison else {
+                return;
+            };
+            let range = &comparison.range;
+            let (base, tip) = match comparison.side {
+                ComparisonSide::Ahead => (&range.base, &range.head),
+                ComparisonSide::Behind => (&range.head, &range.base),
+            };
+            DiffQuery::MergeBase {
+                base: base.clone(),
+                tip: tip.clone(),
+                path,
+            }
+        } else {
+            let Some(page) = self.current_history() else {
+                return;
+            };
+            let commits: Vec<_> = self
+                .history
+                .selection
+                .rows
+                .iter()
+                .filter_map(|row| self.history.commit_at(page, *row))
+                .collect();
+            match commits.as_slice() {
+                [commit] => DiffQuery::Commit {
+                    id: commit.id.clone(),
+                    first_parent: commit.parents.first().cloned(),
+                    path,
+                },
+                [tip, .., oldest]
+                    if commits
+                        .windows(2)
+                        .all(|pair| pair[0].parents.first() == Some(&pair[1].id)) =>
+                {
+                    DiffQuery::Revisions {
+                        base: oldest.parents.first().cloned(),
+                        tip: tip.id.clone(),
+                        path,
+                    }
+                }
+                _ => {
+                    cx.emit(HistoryEvent::Notice(Some("Select one commit or a consecutive first-parent range to review a file diff.".into())));
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        self.open_review(query, window, cx);
+    }
+
+    pub(super) fn reset_history(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, cancel)) = self.history.task.take() {
+            cancel.cancel();
+        }
+        if let Some(batch) = self.history.avatar_batch.take() {
+            batch.cancel();
+        }
+        // Avatars outlive the page they were read for; unfinished reads are retried.
+        let mut avatars = std::mem::take(&mut self.history.avatars);
+        avatars.retain(|_, image| image.is_some());
+        self.history = HistoryNavigation {
+            avatars,
+            ..HistoryNavigation::default()
+        };
+        self.cancel_commit_details(cx);
+        if self.context.tab == Tab::History {
+            self.clear_review(cx);
+        }
+    }
+
+    /// Reads the avatars of the visible page's authors, as Desktop's commit list shows them.
+    pub(super) fn request_history_avatars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        const BATCH: usize = 24;
+        if self.history.avatar_batch.is_some() {
+            return;
+        }
+        let Some(service) = self.context.github.clone() else {
+            return;
+        };
+        let author = self.context.author_user;
+        let history = if self.context.tab == Tab::History {
+            self.current_history()
+        } else {
+            None
+        };
+        let mut wanted = Vec::new();
+        for id in author.into_iter().chain(
+            history
+                .into_iter()
+                .flat_map(|page| page.commits.iter())
+                .filter_map(|commit| noreply_user(&commit.author_email)),
+        ) {
+            if !self.history.avatars.contains_key(&id) && !wanted.contains(&id) {
+                wanted.push(id);
+                if wanted.len() == BATCH {
+                    break;
+                }
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        for id in &wanted {
+            self.history.avatars.insert(*id, None);
+        }
+        let token = CancelToken::default();
+        let read = token.clone();
+        self.history.avatar_batch = Some(token.clone());
+        let worker = cx.background_spawn(async move {
+            wanted
+                .into_iter()
+                .map(|id| {
+                    if read.is_cancelled() {
+                        return (id, None);
+                    }
+                    let source = format!("https://avatars.githubusercontent.com/u/{id}");
+                    let image = service
+                        .avatar("https://github.com", &source, &read)
+                        .ok()
+                        .and_then(super::image_review::decode_avatar);
+                    (id, image)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let results = worker.await;
+            let _ = weak.update_in(cx, |shell, _, cx| {
+                if token.is_cancelled() {
+                    return;
+                }
+                shell.history.avatar_batch = None;
+                shell.history.avatars.extend(results);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn first_history(&self) -> Option<&HistoryPage> {
+        if let Some(comparison) = &self.comparison {
+            return comparison
+                .result
+                .as_ref()
+                .map(|result| &result.side(comparison.side).1);
+        }
+        self.inspection().map(|inspection| &inspection.history)
+    }
+
+    pub(super) fn current_history(&self) -> Option<&HistoryPage> {
+        self.history.page.as_ref().or_else(|| self.first_history())
+    }
+
+    /// Appends the next batch of commits, as Desktop's history list does near its end.
+    fn load_more_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.context.selectable || self.history.task.is_some() {
+            return;
+        }
+        let cursor = self.current_history().and_then(|page| page.next.clone());
+        let registration = self.context.registration.clone();
+        let service = self.context.service.clone();
+        let (Some(cursor), Some(registration), Some(service)) = (cursor, registration, service)
+        else {
+            return;
+        };
+        self.history.error = None;
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        let worker_cursor = cursor.clone();
+        let comparison = self
+            .comparison
+            .as_ref()
+            .map(|context| (context.range.clone(), context.side));
+        let worker = cx.background_spawn(async move {
+            if let Some((range, side)) = comparison {
+                service.comparison_page(&registration, &range, side, &worker_cursor, &worker_cancel)
+            } else {
+                service.history_page(&registration, &worker_cursor, &worker_cancel)
+            }
+        });
+        let completion_cancel = cancel.clone();
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            let result = worker.await;
+            if completion_cancel.is_cancelled() {
+                return;
+            }
+            let _ = weak.update_in(cx, |shell, _, cx| {
+                shell.history.task.take();
+                match result {
+                    Ok(page) => {
+                        let previous = shell.current_history().cloned();
+                        shell.history.page = Some(match previous {
+                            Some(previous)
+                                if previous.offset + previous.commits.len() == page.offset =>
+                            {
+                                let mut local_only = previous.local_only;
+                                local_only.extend(page.local_only);
+                                HistoryPage {
+                                    commits: previous
+                                        .commits
+                                        .iter()
+                                        .chain(page.commits.iter())
+                                        .cloned()
+                                        .collect(),
+                                    offset: previous.offset,
+                                    next: page.next,
+                                    local_only,
+                                }
+                            }
+                            _ => page,
+                        });
+                        shell.discard_unavailable_selection(cx);
+                    }
+                    Err(HistoryReadError::Stale) => {
+                        if shell.comparison.is_some() {
+                            shell.invalidate_comparison(cx);
+                        } else {
+                            shell.reset_history(cx);
+                            cx.emit(HistoryEvent::Notice(Some(
+                                "History changed. Returning to the first page.".into(),
+                            )));
+                        }
+                        cx.emit(HistoryEvent::Refresh);
+                    }
+                    Err(HistoryReadError::Failed(error)) => shell.history.error = Some(error),
+                }
+                cx.notify();
+            });
+        });
+        self.history.task = Some((task, cancel));
+        cx.notify();
+    }
+
+    fn discard_unavailable_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(page) = self.current_history()
+            && self
+                .history
+                .selection
+                .rows
+                .iter()
+                .any(|row| self.history.commit_at(page, *row).is_none())
+        {
+            self.cancel_commit_details(cx);
+        }
+    }
+
+    fn select_commit(
+        &mut self,
+        row: usize,
+        id: &ObjectId,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.context.selectable {
+            return;
+        }
+        let current = self
+            .current_history()
+            .filter(|page| page.commits.get(row).is_some_and(|commit| &commit.id == id))
+            .cloned();
+        let registration = self.context.registration.clone();
+        let service = self.context.service.clone();
+        let (Some(current), Some(registration), Some(service)) = (current, registration, service)
+        else {
+            return;
+        };
+        let previous = self.history.selection.clone();
+        let selected = self.history.selection.select(
+            current.offset + row,
+            modifiers.shift,
+            modifiers.control || modifiers.platform,
+        );
+        let commits = selected
+            .then(|| {
+                self.history
+                    .selection
+                    .rows
+                    .iter()
+                    .map(|index| self.history.commit_at(&current, *index).cloned())
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
+        let Some(commits) = commits else {
+            self.history.selection = previous;
+            cx.emit(HistoryEvent::Notice(Some(
+                "Select up to 500 commits from nearby History pages.".into(),
+            )));
+            cx.notify();
+            return;
+        };
+        cx.emit(HistoryEvent::Notice(None));
+        self.history.show_metadata = false;
+        self.cancel_commit_paths(cx);
+        if let [commit] = commits.as_slice() {
+            self.load_history_author_avatar(commit, window, cx);
+        }
+        if !self.history.selection.contiguous() {
+            cx.notify();
+            return;
+        }
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        let worker = cx.background_spawn(async move {
+            service.changed_paths(&registration, &commits, &worker_cancel)
+        });
+        let completion_cancel = cancel.clone();
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            let result = worker.await;
+            if completion_cancel.is_cancelled() {
+                return;
+            }
+            let _ = weak.update_in(cx, |shell, window, cx| {
+                shell.commit_paths = Some(result.map_err(String::from));
+                shell.commit_task.take();
+                shell.restore_history_review(window, cx);
+                cx.notify();
+            });
+        });
+        self.commit_task = Some((task, cancel));
+        cx.notify();
+    }
+
+    fn load_history_author_avatar(
+        &mut self,
+        commit: &Commit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Only an explicit GitHub numeric no-reply address can identify a local author
+        // without making an email lookup that sends repository data to a provider.
+        let Some(id) = noreply_user(&commit.author_email) else {
+            return;
+        };
+        let Some(service) = self.context.github.clone() else {
+            return;
+        };
+        let key = commit.id.clone();
+        let source = format!("https://avatars.githubusercontent.com/u/{id}");
+        let token = CancelToken::default();
+        let read = token.clone();
+        self.history.avatar_read = Some(token.clone());
+        let worker = cx.background_spawn(async move {
+            let bytes = service.avatar("https://github.com", &source, &read).ok()?;
+            super::image_review::decode_avatar(bytes)
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = worker.await;
+            let _ = weak.update_in(cx, |shell, _, cx| {
+                if !token.is_cancelled() {
+                    shell.history.avatar_read.take();
+                    shell.history.author_avatar = result.map(|image| (key, image));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Tag names by the commit they point at.
+    fn tags(&self) -> HashMap<ObjectId, Vec<String>> {
+        let mut tags = HashMap::<ObjectId, Vec<String>>::new();
+        for reference in self
+            .inspection()
+            .iter()
+            .flat_map(|inspection| &inspection.refs)
+        {
+            if let (Some(commit), Some(tag)) = (
+                &reference.tag_commit,
+                reference.name.strip_prefix("refs/tags/"),
+            ) {
+                tags.entry(commit.clone()).or_default().push(tag.to_owned());
+            }
+        }
+        tags
+    }
+
+    /// The commit list; with no commits the details pane says why.
+    fn list_view(
+        &self,
+        page: &HistoryPage,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let count = page.commits.len();
+        if count == 0 {
+            return div().into_any_element();
+        }
+        let selected = self.history.selection.rows.clone();
+        let tags = Arc::new(self.tags());
+        let can_navigate = active && self.history.task.is_none();
+        let list_id = match self.comparison.as_ref().map(|comparison| comparison.side) {
+            Some(ComparisonSide::Ahead) => "ahead-history",
+            Some(ComparisonSide::Behind) => "behind-history",
+            None => "real-history",
+        };
+        let weak = cx.weak_entity();
+        let drag_context =
+            self.context
+                .repository
+                .zip(self.inspection())
+                .and_then(|(repository, inspection)| {
+                    let status = &inspection.status;
+                    (can_navigate
+                        && inspection.operation.is_none()
+                        && status.changes.is_empty()
+                        && status.branch.is_some())
+                    .then_some((repository, status.head.clone()?))
+                });
+        let can_edit_drop = drag_context.is_some() && self.comparison.is_none();
+        let selected_commits: Vec<_> = selected
+            .iter()
+            .rev()
+            .filter_map(|row| self.history.commit_at(page, *row))
+            .cloned()
+            .collect();
+        let list = div()
+            .id("commit-list")
+            .role(Role::List)
+            .aria_label("Commits")
+            .track_focus(&self.lists.commits)
+            .tab_stop(active)
+            .focus(|style| style.border_1().border_color(colors.accent))
+            .on_key_down(cx.listener(Self::commits_key))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .when(drag_context.is_some(), |list| list.child(
+                div().id("history-cherry-pick-drop").flex_none().px_2().py_1()
+                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM)).text_color(colors.muted)
+                    .role(Role::Group).aria_label("Cherry-pick drop target")
+                    .drag_over::<DraggedCommits>(move |style, _, _, _| style.bg(colors.accent.opacity(0.18)))
+                    .on_drop(cx.listener(|this, dragged: &DraggedCommits, _, cx| {
+                        if this.valid_history_drop(dragged, false) {
+                            cx.emit(HistoryEvent::CherryPick {
+                                commits: dragged.commits.clone(), base: dragged.parent.clone(),
+                            });
+                        }
+                    }))
+                    .child("Drop commits here to cherry-pick"),
+            ))
+            .child(
+                uniform_list((list_id, page.offset), count, {
+                    let load_more = weak.clone();
+                    let wants_more = can_navigate
+                        && page.next.is_some()
+                        && self.history.error.is_none();
+                    let rows = selected.clone();
+                    let commits = page.commits.clone();
+                    let local_only = page.local_only.clone();
+                    let tags = Arc::clone(&tags);
+                    let offset = page.offset;
+                    let cursor = self.history.selection.cursor;
+                    let commits_focus = self.lists.commits.clone();
+                    let avatars: std::collections::HashMap<u64, Arc<gpui::RenderImage>> = self
+                        .history
+                        .avatars
+                        .iter()
+                        .filter_map(|(id, image)| Some((*id, image.clone()?)))
+                        .collect();
+                    let absolute_dates = self.date_style();
+                    move |range, window, cx| {
+                        // Desktop loads the next batch when the last rows come into view.
+                        if wants_more && range.end + 20 >= count {
+                            let load_more = load_more.clone();
+                            window.defer(cx, move |window, cx| {
+                                let _ = load_more.update(cx, |shell, cx| {
+                                    shell.load_more_history(window, cx)
+                                });
+                            });
+                        }
+                        range
+                            .map(|index| {
+                                let commit = &commits[index];
+                                let selected = rows.contains(&(offset + index));
+                                let mut name =
+                                    format!("{} · {}", commit.id.short(), commit.summary);
+                                if let Some(tags) = tags.get(&commit.id) {
+                                    name.push_str(&format!(" · {}", tags.join(", ")));
+                                }
+                                let local = if local_only.contains(&commit.id) {
+                                    " · Local only"
+                                } else {
+                                    ""
+                                };
+                                name.push_str(local);
+                                let id = commit.id.clone();
+                                let drop_target = id.clone();
+                                let reorder_target = id.clone();
+                                let menu_id = id.clone();
+                                let menu_weak = weak.clone();
+                                let click_weak = weak.clone();
+                                let squash_weak = weak.clone();
+                                let reorder_weak = weak.clone();
+                                let dragged = drag_context.as_ref().and_then(|(repository, tip)| {
+                                    let sources = if selected { selected_commits.as_slice() } else { std::slice::from_ref(commit) };
+                                    (!sources.is_empty() && sources.len() <= 32 && sources.iter().all(|item| item.parents.len() == 1))
+                                        .then(|| DraggedCommits {
+                                            repository: *repository, tip: tip.clone(),
+                                            commits: sources.iter().map(|item| item.id.clone()).collect(),
+                                            parent: sources[0].parents.first().cloned(), colors,
+                                        })
+                                });
+                                let focused = commits_focus.contains_focused(window, cx);
+                                let active_row = selected && focused;
+                                let (text_color, muted_color) = if active_row {
+                                    (colors.button_text, colors.button_text.opacity(0.85))
+                                } else {
+                                    (colors.text, colors.muted)
+                                };
+                                let badge = |content: gpui::AnyElement| {
+                                    div()
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .h(px(16.))
+                                        .px(px(5.))
+                                        .rounded(px(8.))
+                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .bg(if active_row {
+                                            colors.button_text.opacity(0.25)
+                                        } else {
+                                            colors.surface_alt
+                                        })
+                                        .text_color(muted_color)
+                                        .child(content)
+                                };
+                                let people = avatar_users(commit);
+                                let avatar = avatar_stack(&people, colors.background, |_, email| {
+                                    noreply_user(email).and_then(|user| avatars.get(&user).cloned())
+                                });
+                                let attribution = attribution(&people);
+                                let when = crate::time::display(&commit.authored_at, absolute_dates);
+                                let commit_tags = tags.get(&commit.id).cloned().unwrap_or_default();
+                                let unpushed = !local.is_empty();
+                                let row = crate::controls::plain_button_frame(
+                                    ("commit", index),
+                                    name,
+                                    active,
+                                    colors,
+                                    move |event, window, cx| {
+                                        let _ = click_weak.update(cx, |shell, cx| {
+                                            window.focus(&shell.lists.commits, cx);
+                                            shell.select_commit(
+                                                index,
+                                                &id,
+                                                event.modifiers(),
+                                                window,
+                                                cx,
+                                            )
+                                        });
+                                    },
+                                )
+                                .tab_stop(false)
+                                .when_some(dragged, |row, dragged| {
+                                    row.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                                })
+                                .when(can_edit_drop && !selected, |row| {
+                                    row.drag_over::<DraggedCommits>(move |style, _, _, _| style.bg(colors.accent.opacity(0.18)))
+                                        .on_drop(move |dragged: &DraggedCommits, _, cx| {
+                                            let _ = squash_weak.update(cx, |this, cx| {
+                                                if this.valid_history_drop(dragged, true) && !dragged.commits.contains(&drop_target) {
+                                                    cx.emit(HistoryEvent::Edit(desktop_core::HistoryEdit::Squash {
+                                                        commits: dragged.commits.clone(), onto: drop_target.clone(),
+                                                    }));
+                                                }
+                                            });
+                                        })
+                                })
+                                .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                                    if active {
+                                        let _ = menu_weak.update(cx, |shell, cx| {
+                                            shell.show_commit_menu(
+                                                index,
+                                                &menu_id,
+                                                event.position,
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                })
+                                // Desktop's commit row: 50px, summary over an avatar and byline,
+                                // tag and unpushed badges on the right.
+                                .h(px(50.))
+                                .w_full()
+                                .min_w_0()
+                                .pl(px(10.))
+                                .pr(px(15.))
+                                .py_0()
+                                .gap(px(10.))
+                                .rounded_none()
+                                .border_0()
+                                .border_b_1()
+                                .border_color(colors.border)
+                                .role(Role::ListItem)
+                                .aria_selected(selected)
+                                .text_color(text_color)
+                                .bg(if active_row {
+                                    colors.button
+                                } else if selected {
+                                    colors.selected
+                                } else if cursor == Some(offset + index) {
+                                    colors.hover
+                                } else {
+                                    colors.background
+                                })
+                                .when(active && !selected, |row| row.hover(|s| s.bg(colors.hover)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(3.))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .when(commit.summary.trim().is_empty(), |el| el.text_color(muted_color))
+                                                .child(gpui::Text::new_inaccessible(
+                                                    if commit.summary.trim().is_empty() {
+                                                        "Empty commit message".into()
+                                                    } else {
+                                                        commit.summary.clone().into()
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(5.))
+                                                .min_w_0()
+                                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                                .text_color(muted_color)
+                                                .child(avatar)
+                                                .child(
+                                                    div().min_w_0().truncate().child(gpui::Text::new_inaccessible(
+                                                        format!("{attribution} • {when}").into(),
+                                                    )),
+                                                ),
+                                        ),
+                                )
+                                .when(!commit_tags.is_empty() || unpushed, |row| {
+                                    row.child(
+                                        div()
+                                            .flex_none()
+                                            .max_w(gpui::relative(0.5))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .when_some(commit_tags.first().cloned(), |indicators, tag| {
+                                                indicators.child(badge(
+                                                    div()
+                                                        .max_w(px(120.))
+                                                        .truncate()
+                                                        .child(gpui::Text::new_inaccessible(
+                                                            if commit_tags.len() > 1 {
+                                                                format!("{tag} +{}", commit_tags.len() - 1)
+                                                            } else {
+                                                                tag
+                                                            }
+                                                            .into(),
+                                                        ))
+                                                        .into_any_element(),
+                                                ))
+                                            })
+                                            .when(unpushed, |indicators| {
+                                                indicators.child(badge(
+                                                    crate::controls::octicon(crate::controls::Octicon::ARROW_UP, muted_color)
+                                                        .size(px(12.))
+                                                        .into_any_element(),
+                                                ))
+                                            }),
+                                    )
+                                });
+                                div().id(("history-commit-row", index)).w_full().min_w_0().overflow_hidden().flex().flex_col().child(row)
+                                    .when(can_edit_drop, |row| row.child(
+                                        div().id(("reorder-drop", index)).h(px(6.))
+                                            .drag_over::<DraggedCommits>(move |style, _, _, _| style.bg(colors.accent.opacity(0.55)))
+                                            .on_drop(move |dragged: &DraggedCommits, _, cx| {
+                                                let _ = reorder_weak.update(cx, |this, cx| {
+                                                    if this.valid_history_drop(dragged, true) && !dragged.commits.contains(&reorder_target) {
+                                                        cx.emit(HistoryEvent::Edit(desktop_core::HistoryEdit::Reorder {
+                                                            commits: dragged.commits.clone(), before: Some(reorder_target.clone()),
+                                                        }));
+                                                    }
+                                                });
+                                            }),
+                                    ))
+                            })
+                            .collect()
+                    }
+                })
+                .track_scroll(&self.lists.commit_scroll)
+                .flex_1()
+                .w_full()
+                .min_h_0(),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_1()
+            .child(list)
+            .when(self.history.task.is_some(), |panel| {
+                panel.child(status(
+                    "history-loading",
+                    "Loading more commits…",
+                    false,
+                    colors,
+                ))
+            })
+            .when_some(self.history.error.as_ref(), |panel, message| {
+                panel.child(status("history-page-error", message.clone(), true, colors))
+            })
+            .into_any_element()
+    }
+
+    fn commit_view(
+        &self,
+        page: &HistoryPage,
+        active: bool,
+        colors: Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let count = page.commits.len();
+        if count == 0 {
+            let empty = match self.comparison.as_ref().map(|comparison| comparison.side) {
+                Some(ComparisonSide::Ahead) => "HEAD has no commits absent from this branch.",
+                Some(ComparisonSide::Behind) => "This branch has no commits absent from HEAD.",
+                None => "This repository has no commits yet.",
+            };
+            return div()
+                .flex_1()
+                .p_4()
+                .text_color(colors.muted)
+                .child(text!(empty))
+                .into_any_element();
+        }
+        let selected = self.history.selection.rows.clone();
+        let selected_count = selected.len();
+        let details = selected
+            .first()
+            .filter(|_| selected_count == 1)
+            .and_then(|row| self.history.commit_at(page, *row));
+        let tags = Arc::new(self.tags());
+        let summary = div()
+            .id("commit-details")
+            .role(Role::Group)
+            .aria_label("Commit details")
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .max_h(gpui::relative(0.4))
+            .overflow_y_scroll()
+            .gap_2()
+            .p_3()
+            .bg(colors.surface)
+            .border_b_1()
+            .border_color(colors.border)
+            .when(selected_count == 0, |panel| {
+                panel.child(crate::controls::blankslate(
+                    "no-commit-selected",
+                    crate::illustrations::empty_no_commit(),
+                    "No commit selected",
+                    Some("Select a commit or Shift-select a range."),
+                    colors,
+                ))
+            })
+            .when(selected_count > 1, |panel| {
+                let ids = selected
+                    .iter()
+                    .filter_map(|row| self.history.commit_at(page, *row))
+                    .map(|commit| commit.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(text!(format!(
+                                    "Showing changes from {selected_count} commits"
+                                ))),
+                        )
+                        .child(crate::controls::icon_button(
+                            "copy-selected-shas",
+                            "Copy SHAs",
+                            crate::controls::Octicon::COPY,
+                            active,
+                            false,
+                            colors,
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(ids.clone()));
+                            },
+                        )),
+                )
+            })
+            .when_some(details, |panel, commit| {
+                let expanded = self.history.show_metadata;
+                let summary = if commit.summary.trim().is_empty() {
+                    "Empty commit message".to_owned()
+                } else {
+                    commit.summary.clone()
+                };
+                let sha = commit.id.as_str().to_owned();
+                let people = avatar_users(commit);
+                let author_image = self
+                    .history
+                    .author_avatar
+                    .as_ref()
+                    .filter(|(id, _)| id == &commit.id)
+                    .map(|(_, image)| image.clone());
+                let people_avatars = avatar_stack(&people, colors.background, |position, email| {
+                    (position == 0)
+                        .then(|| author_image.clone())
+                        .flatten()
+                        .or_else(|| {
+                            noreply_user(email)
+                                .and_then(|user| self.history.avatars.get(&user).cloned().flatten())
+                        })
+                });
+                let meta = |id: &'static str| {
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .min_w_0()
+                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .text_color(colors.muted)
+                };
+                panel
+                    // Desktop's ecs-title: the summary, then the expand toggle beside it.
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .when(!expanded, |title| title.truncate())
+                                    .when(commit.summary.trim().is_empty(), |title| {
+                                        title.text_color(colors.muted)
+                                    })
+                                    .child(text!(summary)),
+                            )
+                            .child(
+                                crate::controls::icon_button(
+                                    "toggle-commit-metadata",
+                                    if expanded { "Collapse" } else { "Expand" },
+                                    if expanded {
+                                        crate::controls::Octicon::FOLD
+                                    } else {
+                                        crate::controls::Octicon::UNFOLD
+                                    },
+                                    active,
+                                    false,
+                                    colors,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.history.show_metadata = !this.history.show_metadata;
+                                        cx.notify();
+                                    }),
+                                )
+                                .aria_expanded(expanded)
+                                .aria_label(if expanded {
+                                    "Collapse commit details"
+                                } else {
+                                    "Expand commit details"
+                                }),
+                            ),
+                    )
+                    .when(!commit.body.trim().is_empty(), |panel| {
+                        panel.child(
+                            // Desktop's ecs-description: monospace text on the alternate box
+                            // background, at most 80px tall until expanded.
+                            div()
+                                .id("commit-description")
+                                .when(!expanded, |body| body.max_h(px(80.)))
+                                .overflow_y_scroll()
+                                .p(px(5.))
+                                .bg(colors.surface_alt)
+                                .font_family(crate::controls::MONOSPACE_FAMILY)
+                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                .child(text!(commit.body.trim().to_owned())),
+                        )
+                    })
+                    // Desktop's ecs-meta: authors, commit ref and tags.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(px(12.))
+                            .gap_y(px(4.))
+                            // Desktop's authors: the avatar stack and attribution, or each
+                            // author in full while expanded.
+                            .child(meta("commit-authors").child(people_avatars).child(
+                                div().truncate().child(text!(if expanded {
+                                    people
+                                        .iter()
+                                        .map(|(name, email)| format!("{name} <{email}>"))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                } else {
+                                    attribution(&people)
+                                })),
+                            ))
+                            .child(
+                                meta("commit-ref")
+                                    .child(crate::controls::octicon(
+                                        crate::controls::Octicon::GIT_COMMIT,
+                                        colors.muted,
+                                    ))
+                                    .child(text!(if expanded {
+                                        sha.clone()
+                                    } else {
+                                        commit.id.short().to_string()
+                                    }))
+                                    .child({
+                                        let sha = sha.clone();
+                                        crate::controls::icon_button(
+                                            "copy-commit-sha",
+                                            "Copy the full SHA",
+                                            crate::controls::Octicon::COPY,
+                                            active,
+                                            false,
+                                            colors,
+                                            move |_, _, cx| {
+                                                cx.write_to_clipboard(
+                                                    gpui::ClipboardItem::new_string(sha.clone()),
+                                                );
+                                            },
+                                        )
+                                        .size(px(20.))
+                                    }),
+                            )
+                            .when_some(tags.get(&commit.id), |row, tags| {
+                                row.child(
+                                    meta("commit-tags")
+                                        .child(crate::controls::octicon(
+                                            crate::controls::Octicon::TAG,
+                                            colors.muted,
+                                        ))
+                                        .child(text!(tags.join(", "))),
+                                )
+                            }),
+                    )
+                    .when(expanded, |panel| {
+                        let start = commit.id.clone();
+                        let detach = commit.id.clone();
+                        let when = crate::time::display(&commit.authored_at, self.date_style());
+                        panel.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                .text_color(colors.muted)
+                                .child(text!(format!("Authored {when}")))
+                                .when(commit.committer_email != commit.author_email, |group| {
+                                    group.child(text!(format!(
+                                        "Committed by {} <{}>",
+                                        commit.committer, commit.committer_email
+                                    )))
+                                })
+                                .when(!commit.parents.is_empty(), |group| {
+                                    group.child(text!(format!(
+                                        "Parents {}",
+                                        commit
+                                            .parents
+                                            .iter()
+                                            .map(ObjectId::short)
+                                            .collect::<Vec<_>>()
+                                            .join(", ")
+                                    )))
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .pt_1()
+                                        .child(button(
+                                            "create-at-commit",
+                                            "Create branch or tag here…",
+                                            active,
+                                            colors,
+                                            cx.listener(move |_, _, _, cx| {
+                                                cx.emit(HistoryEvent::ToolsAtCommit(start.clone()))
+                                            }),
+                                        ))
+                                        .child(button(
+                                            "detach-at-commit",
+                                            "Detach here…",
+                                            active,
+                                            colors,
+                                            cx.listener(move |_, _, _, cx| {
+                                                cx.emit(HistoryEvent::Detach(detach.clone()))
+                                            }),
+                                        )),
+                                ),
+                        )
+                    })
+            });
+        let show_files = self.history.selection.contiguous();
+        let wide = window.viewport_size().width >= px(self.context.sidebar + 620.);
+        let reviewed_query = self.review_query(cx);
+        let reviewed_path = reviewed_query.as_ref().map(DiffQuery::path);
+        let files_focused = self.lists.files.contains_focused(window, cx);
+        let files = div()
+            .id("commit-files")
+            .role(Role::List)
+            .aria_label("Changed files in selected commits")
+            .flex_none()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .border_color(colors.border)
+            .when(wide, |files| files.w(px(self.commit_files_width)))
+            .when(!wide, |files| files.max_h(px(116.)).border_b_1())
+            // Desktop drops the count header when the commit has no files.
+            .when(
+                !matches!(&self.commit_paths, Some(Ok(paths)) if paths.is_empty()),
+                |files| {
+                    files.child(
+                        div()
+                            .flex_none()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .bg(colors.surface_alt)
+                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .text_color(colors.muted)
+                            .child(text!(match &self.commit_paths {
+                                Some(Ok(paths)) if paths.len() == 1 => "1 changed file".to_owned(),
+                                Some(Ok(paths)) => format!("{} changed files", paths.len()),
+                                _ => "Changed files".to_owned(),
+                            })),
+                    )
+                },
+            )
+            .when(
+                details.is_some_and(|commit| commit.parents.len() > 1),
+                |files| {
+                    files.child(
+                        div()
+                            .px(px(10.))
+                            .pt_1()
+                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .text_color(colors.muted)
+                            .child("Relative to first parent"),
+                    )
+                },
+            )
+            .child(match &self.commit_paths {
+                None => div()
+                    .p(px(10.))
+                    .child(status(
+                        "loading-commit-paths",
+                        "Loading changed files…",
+                        false,
+                        colors,
+                    ))
+                    .into_any_element(),
+                Some(Err(error)) => div()
+                    .p(px(10.))
+                    .child(status("commit-path-error", error.clone(), true, colors))
+                    .into_any_element(),
+                Some(Ok(paths)) if paths.is_empty() => div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(10.))
+                    .child(text!("No files in commit"))
+                    .into_any_element(),
+                Some(Ok(paths)) => div()
+                    .id("commit-file-rows")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.lists.file_scroll)
+                    .track_focus(&self.lists.files)
+                    .tab_stop(active)
+                    .on_key_down(cx.listener(Self::history_files_key))
+                    .children(paths.iter().take(MAX_HISTORY_FILES).enumerate().map(
+                        |(index, change)| {
+                            let path = change.path.to_string();
+                            let label = format!("{} · {}", change.description(), path);
+                            let active_path = reviewed_path == Some(&change.path);
+                            let review_path = change.path.clone();
+                            let menu_path = change.path.clone();
+                            // Desktop's committed-file row: path and status icon, selected
+                            // in blue while the list has focus. Copy and compare live in
+                            // the row's context menu.
+                            let selected_focused = active_path && files_focused;
+                            crate::controls::plain_button_frame(
+                                ("review-history-path", index),
+                                label,
+                                active,
+                                colors,
+                                cx.listener(move |this, _, window, cx| {
+                                    window.focus(&this.lists.files, cx);
+                                    this.open_commit_path(review_path.clone(), false, window, cx);
+                                }),
+                            )
+                            .tab_stop(false)
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        if active && this.navigable() {
+                                            window.focus(&this.lists.files, cx);
+                                            this.open_commit_path(
+                                                menu_path.clone(),
+                                                false,
+                                                window,
+                                                cx,
+                                            );
+                                            cx.emit(HistoryEvent::RowMenu(
+                                                RowMenuTarget::HistoryFile(menu_path.clone()),
+                                                event.position,
+                                            ));
+                                        }
+                                    },
+                                ),
+                            )
+                            .role(Role::ListItem)
+                            .aria_selected(active_path)
+                            .w_full()
+                            .min_w_0()
+                            .flex_none()
+                            .h(px(crate::controls::metrics::LIST_ROW_HEIGHT))
+                            .px(px(10.))
+                            .py_0()
+                            .gap(px(8.))
+                            .rounded_none()
+                            .border_0()
+                            .bg(if selected_focused {
+                                colors.button
+                            } else if active_path {
+                                colors.selected
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .text_color(if selected_focused {
+                                colors.button_text
+                            } else {
+                                colors.text
+                            })
+                            .when(!active_path, |row| {
+                                row.hover(|style| style.bg(colors.hover))
+                            })
+                            .child(
+                                crate::controls::path_label(&path, colors)
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
+                            .child(crate::controls::change_status_icon(change, colors))
+                        },
+                    ))
+                    .when(paths.len() > MAX_HISTORY_FILES, |panel| {
+                        panel.child(text!(format!(
+                            "Showing {MAX_HISTORY_FILES} of {} files",
+                            paths.len()
+                        )))
+                    })
+                    .into_any_element(),
+            });
+        let details = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(summary)
+            .when(selected_count > 1 && !show_files, |panel| {
+                panel.child(div().p_3().child(text!(
+                    "Select consecutive commits to inspect their changed files."
+                )))
+            })
+            .when(show_files, |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .when(!wide, |panel| panel.flex_col())
+                        .child(files)
+                        .when(wide, |panel| {
+                            let width = self.commit_files_width;
+                            panel.child(
+                                div()
+                                    .id("commit-files-splitter")
+                                    .role(Role::Slider)
+                                    .aria_label("Changed files width")
+                                    .aria_orientation(gpui::Orientation::Horizontal)
+                                    .aria_numeric_value(width as f64)
+                                    .aria_min_numeric_value(COMMIT_FILES_MIN as f64)
+                                    .aria_max_numeric_value(COMMIT_FILES_MAX as f64)
+                                    .w(px(4.))
+                                    .flex_none()
+                                    .bg(colors.border)
+                                    .cursor_col_resize()
+                                    .hover(|splitter| splitter.bg(colors.accent))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                                this.commit_files_drag =
+                                                    Some((f32::from(event.position.x), width));
+                                                cx.stop_propagation();
+                                            },
+                                        ),
+                                    ),
+                            )
+                        })
+                        .child(self.review_view()),
+                )
+            });
+        details.into_any_element()
+    }
+
+    pub(super) fn reset_comparison(&mut self, cx: &mut Context<Self>) {
+        if let Some(comparison) = self.comparison.take()
+            && let Some((_, cancel)) = comparison.task
+        {
+            cancel.cancel();
+        }
+        self.reset_history(cx);
+    }
+
+    pub(super) fn comparison_changed(&self, inspection: &Inspection) -> bool {
+        self.comparison.as_ref().is_some_and(|comparison| {
+            inspection.status.head.as_ref() != Some(&comparison.range.head)
+                || !inspection.refs.iter().any(|reference| {
+                    reference.name == comparison.range.branch
+                        && reference.object == comparison.range.base
+                })
+        })
+    }
+
+    pub(super) fn invalidate_comparison(&mut self, cx: &mut Context<Self>) {
+        self.reset_comparison(cx);
+        cx.emit(HistoryEvent::Notice(Some(
+            "The branch comparison changed. Choose a branch to compare again.".into(),
+        )));
+    }
+
+    pub(super) fn start_comparison(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context.quitting {
+            return;
+        }
+        let Some(inspection) = self.inspection() else {
+            return;
+        };
+        let (Some(head), Some(reference)) = (
+            inspection.status.head.as_ref(),
+            inspection
+                .refs
+                .iter()
+                .find(|reference| reference.name == name),
+        ) else {
+            return;
+        };
+        let range = ComparisonRange {
+            head: head.clone(),
+            branch: name.into(),
+            base: reference.object.clone(),
+        };
+        let (Some(registration), Some(service)) = (
+            self.context.registration.clone(),
+            self.context.service.clone(),
+        ) else {
+            return;
+        };
+        self.reset_comparison(cx);
+        cx.emit(HistoryEvent::Notice(None));
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        let worker_range = range.clone();
+        let worker = cx.background_spawn(async move {
+            service.compare(&registration, &worker_range, &worker_cancel)
+        });
+        let task_cancel = cancel.clone();
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            let result = worker.await;
+            if task_cancel.is_cancelled() {
+                return;
+            }
+            let _ = weak.update_in(cx, |shell, _, cx| {
+                let Some(comparison) = &mut shell.comparison else {
+                    return;
+                };
+                comparison.task.take();
+                match result {
+                    Ok(result) => {
+                        // Desktop opens on Behind, the side its merge call to action uses,
+                        // unless only the Ahead side has commits.
+                        if result.behind.0 == 0 && result.ahead.0 > 0 {
+                            comparison.side = ComparisonSide::Ahead;
+                        }
+                        comparison.result = Some(result);
+                    }
+                    Err(HistoryReadError::Failed(message)) => comparison.error = Some(message),
+                    Err(HistoryReadError::Stale) => {
+                        shell.invalidate_comparison(cx);
+                        cx.emit(HistoryEvent::Refresh);
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.comparison = Some(Comparison {
+            range,
+            side: ComparisonSide::Behind,
+            result: None,
+            error: None,
+            task: Some((task, cancel)),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn comparison_controls(
+        &self,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let ready = self
+            .inspection()
+            .is_some_and(|inspection| inspection.status.head.is_some());
+        let compared = self.comparison.as_ref().map(|comparison| {
+            let branch = comparison.range.branch.as_str();
+            branch
+                .strip_prefix("refs/heads/")
+                .or_else(|| branch.strip_prefix("refs/remotes/"))
+                .unwrap_or(branch)
+                .to_owned()
+        });
+        let enabled = active && ready;
+        // Desktop's compare field: a branch icon and "Select branch to compare...", or the
+        // compared branch with a button that clears it.
+        let field = div()
+            .flex()
+            .items_center()
+            .h(px(crate::controls::metrics::CONTROL_HEIGHT + 2.))
+            .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+            .border_1()
+            .border_color(colors.border_strong)
+            .bg(colors.background)
+            .child(
+                crate::controls::plain_button_frame(
+                    "choose-comparison-branch",
+                    match &compared {
+                        Some(branch) => format!("Compared with {branch}"),
+                        None => "Select branch to compare…".to_owned(),
+                    },
+                    enabled,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        if this.context.branches_enabled {
+                            cx.emit(HistoryEvent::ChooseBranch);
+                        }
+                    }),
+                )
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .px(px(6.))
+                .gap(px(6.))
+                .border_0()
+                .bg(gpui::transparent_black())
+                .child(crate::controls::octicon(
+                    crate::controls::Octicon::GIT_BRANCH,
+                    colors.muted,
+                ))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if compared.is_some() {
+                            colors.text
+                        } else {
+                            colors.muted
+                        })
+                        .child(gpui::Text::new_inaccessible(
+                            compared
+                                .clone()
+                                .unwrap_or_else(|| "Select branch to compare…".to_owned())
+                                .into(),
+                        )),
+                ),
+            )
+            .when(compared.is_some(), |field| {
+                field.child(
+                    crate::controls::icon_button(
+                        "close-comparison",
+                        "Clear comparison",
+                        crate::controls::Octicon::X,
+                        active,
+                        false,
+                        colors,
+                        cx.listener(|this, _, _, cx| {
+                            if this.context.history_enabled {
+                                this.reset_comparison(cx);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .mr(px(2.)),
+                )
+            });
+        let Some(comparison) = &self.comparison else {
+            return field.into_any_element();
+        };
+        let current = self.context.current_branch.clone();
+        let branch = compared.clone().unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(field)
+            .when(comparison.task.is_some(), |panel| {
+                panel.child(status(
+                    "loading-comparison",
+                    "Comparing branches…",
+                    false,
+                    colors,
+                ))
+            })
+            .when_some(comparison.error.as_ref(), |panel, message| {
+                panel.child(status("comparison-error", message.clone(), true, colors))
+            })
+            .when_some(comparison.result.as_ref(), |panel, result| {
+                // Desktop's compare TabBar: "Behind (n)" then "Ahead (n)", underlined.
+                let tabs = [
+                    ("comparison-behind", "Behind", ComparisonSide::Behind),
+                    ("comparison-ahead", "Ahead", ComparisonSide::Ahead),
+                ]
+                .map(|(id, name, side)| {
+                    let label = format!("{name} ({})", result.side(side).0);
+                    let selected = comparison.side == side;
+                    crate::controls::plain_button_frame(
+                        id,
+                        label.clone(),
+                        active,
+                        colors,
+                        cx.listener(move |this, _, _, cx| {
+                            if this.context.history_enabled
+                                && let Some(comparison) = &mut this.comparison
+                                && comparison.side != side
+                            {
+                                comparison.side = side;
+                                this.reset_history(cx);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .role(Role::Tab)
+                    .aria_selected(selected)
+                    .flex_1()
+                    .justify_center()
+                    .h(px(crate::controls::metrics::TAB_BAR_HEIGHT))
+                    .rounded_none()
+                    .bg(gpui::transparent_black())
+                    .border_0()
+                    .border_b_2()
+                    .border_color(if selected {
+                        colors.tab_active
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .hover(|s| s.bg(colors.hover))
+                    .child(gpui::Text::new_inaccessible(label.into()))
+                });
+                let behind = result.behind.0;
+                panel
+                    .child(
+                        div()
+                            .id("comparison-tabs")
+                            .role(Role::TabList)
+                            .flex()
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .children(tabs),
+                    )
+                    .when(comparison.side == ComparisonSide::Behind && behind > 0, |panel| {
+                        // Desktop's merge call to action under the Behind tab.
+                        let commits = if behind == 1 { "commit" } else { "commits" };
+                        panel.child(
+                            div()
+                                .id("merge-call-to-action")
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .pt_1()
+                                .child(
+                                    div()
+                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .child(text!(format!(
+                                            "This will merge {behind} {commits} from {branch} into {current}"
+                                        ))),
+                                )
+                                .child(
+                                    crate::controls::primary_button(
+                                        "merge-compared-branch",
+                                        format!("Merge into {current}"),
+                                        active && !self.context.overlay_open,
+                                        colors,
+                                        cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::Merge)),
+                                    )
+                                    .w_full()
+                                    .justify_center(),
+                                ),
+                        )
+                    })
+            })
+            .into_any_element()
+    }
+}
+
+impl Shell {
+    /// History's view of the window. Off-frame callers keep the last frame's colors.
+    pub(super) fn history_context(&self, colors: Option<Palette>, cx: &App) -> HistoryContext {
+        let activity = self.activity();
+        HistoryContext {
+            tab: self.tab,
+            active: activity.navigable(),
+            selectable: self.overlay.is_none() && self.folder_prompt.is_none() && !self.quitting,
+            quitting: self.quitting,
+            overlay_open: self.overlay.is_some(),
+            history_enabled: self.overlay.is_none() && self.command_enabled(Command::History),
+            branches_enabled: self.overlay.is_none() && self.command_enabled(Command::Branches),
+            refresh_enabled: self.command_enabled(Command::Refresh)
+                && (self.overlay.is_none() || self.overlay == Some(Overlay::Menu)),
+            repository: self.active,
+            inspection: self.inspection().cloned(),
+            registration: self.active.and_then(|id| self.registration(id)).cloned(),
+            service: self
+                .services
+                .repositories
+                .as_ref()
+                .map(|access| Arc::clone(&access.service)),
+            github: self.services.github.clone(),
+            colors: colors.unwrap_or_else(|| self.history.read(cx).context.colors),
+            date_style: self.date_style(),
+            sidebar: self.settings.sidebar as f32,
+            author_user: self
+                .commit_author
+                .as_ref()
+                .and_then(|(_, person)| person.as_ref())
+                .and_then(|person| noreply_user(&person.email)),
+            current_branch: self.current_branch_label(),
+        }
+    }
+
+    /// Gives History this frame's state; render calls it before anything reads History.
+    pub(super) fn push_history_context(&mut self, colors: Palette, cx: &mut Context<Self>) {
+        let context = self.history_context(Some(colors), cx);
+        self.history
+            .update(cx, |history, _| history.context = context);
+    }
+
+    /// Runs `action` on History with the window's current state.
+    pub(super) fn with_history<R>(
+        &mut self,
+        cx: &mut App,
+        action: impl FnOnce(&mut HistoryView, &mut Context<HistoryView>) -> R,
+    ) -> R {
+        let context = self.history_context(None, cx);
+        self.history.update(cx, |history, cx| {
+            history.context = context;
+            action(history, cx)
+        })
+    }
+
+    pub(super) fn on_history_event(
+        &mut self,
+        _: &Entity<HistoryView>,
+        event: &HistoryEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            HistoryEvent::Notice(notice) => self.notice = notice.clone(),
+            HistoryEvent::Refresh => self.refresh(window, cx),
+            HistoryEvent::Retry => self.run(Command::Refresh, window, cx),
+            HistoryEvent::RowMenu(target, position) => {
+                self.show_row_menu(target.clone(), *position, window, cx)
+            }
+            HistoryEvent::CherryPick { commits, base } => self.open_history_destination(
+                super::operations::HistoryDestination::CherryPick {
+                    commits: commits.clone(),
+                    base: base.clone(),
+                },
+                window,
+                cx,
+            ),
+            HistoryEvent::Edit(edit) => self.preview_history_edit(edit.clone(), window, cx),
+            HistoryEvent::ToolsAtCommit(id) => self.open_tools_at_commit(id, window, cx),
+            HistoryEvent::Detach(id) => {
+                let detail = format!(
+                    "Detach HEAD at {}. Create a branch to keep subsequent commits reachable.",
+                    id.short()
+                );
+                self.confirm_local(
+                    desktop_core::LocalAction::Detach(id.clone()),
+                    detail,
+                    window,
+                    cx,
+                );
+            }
+            HistoryEvent::ChooseBranch => {
+                if self.overlay.is_none() && self.command_enabled(Command::Branches) {
+                    self.open(Overlay::CompareBranches, window, cx);
+                }
+            }
+            HistoryEvent::Merge => self.merge_compared_branch(window, cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reset_comparison(&mut self, cx: &mut App) {
+        self.with_history(cx, |history, cx| history.reset_comparison(cx));
+    }
+
+    pub(super) fn reset_history(&mut self, cx: &mut App) {
+        self.with_history(cx, |history, cx| history.reset_history(cx));
+    }
+
+    pub(super) fn invalidate_comparison(&mut self, cx: &mut App) {
+        self.with_history(cx, |history, cx| history.invalidate_comparison(cx));
+    }
+
+    pub(super) fn comparison_changed(&self, inspection: &Inspection, cx: &App) -> bool {
+        self.history.read(cx).comparison_changed(inspection)
+    }
+
+    pub(super) fn comparing(&self, cx: &App) -> bool {
+        self.history.read(cx).comparison.is_some()
+    }
+
+    /// The compared branch's full reference name.
+    pub(super) fn compared_branch(&self, cx: &App) -> Option<String> {
+        self.history
+            .read(cx)
+            .comparison
+            .as_ref()
+            .map(|comparison| comparison.range.branch.clone())
+    }
+
+    pub(super) fn start_comparison(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.overlay != Some(Overlay::CompareBranches) || self.quitting {
+            return;
+        }
+        self.dismiss(window, cx);
+        self.with_history(cx, |history, cx| history.start_comparison(name, window, cx));
+    }
+
+    pub(super) fn restore_history_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_history(cx, |history, cx| history.restore_history_review(window, cx));
+    }
+
+    pub(super) fn request_history_avatars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history.update(cx, |history, cx| {
+            history.request_history_avatars(window, cx)
+        });
+    }
+
+    pub(super) fn open_compared_file(
+        &mut self,
+        path: GitPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_history(cx, |history, cx| {
+            history.open_commit_path(path, true, window, cx)
+        });
+    }
+
+    pub(super) fn history_view(&self) -> gpui::AnyElement {
+        self.history.clone().into_any_element()
+    }
+
+    pub(super) fn commit_details_view(&self, cx: &App) -> gpui::AnyElement {
+        self.history.read(cx).details()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommitSelection, MAX_SELECTED_COMMITS};
+
+    #[test]
+    fn commit_ranges_are_contiguous_in_both_directions() {
+        let mut selection = CommitSelection::default();
+        selection.select(3, false, false);
+        selection.select(1, true, false);
+        assert!(selection.contiguous());
+        assert_eq!(selection.cursor, Some(1));
+        assert_eq!(selection.anchor, Some(3));
+        assert_eq!(
+            selection.rows.iter().copied().collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        selection.select(4, true, false);
+        assert_eq!(selection.rows.iter().copied().collect::<Vec<_>>(), [3, 4]);
+        selection.select(1, false, true);
+        assert!(!selection.contiguous());
+        selection.select(1, false, true);
+        assert!(selection.contiguous());
+        assert!(!selection.select(3 + MAX_SELECTED_COMMITS, true, false));
+        assert_eq!(selection.cursor, Some(1));
+    }
+}

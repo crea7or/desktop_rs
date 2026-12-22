@@ -466,11 +466,7 @@ impl Shell {
 
     /// Desktop's compare call to action: merge the compared branch into the current one.
     pub(super) fn merge_compared_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = self
-            .comparison
-            .as_ref()
-            .map(|comparison| comparison.range.branch.clone())
-        else {
+        let Some(name) = self.compared_branch(cx) else {
             return;
         };
         if !self.activity().navigable() {

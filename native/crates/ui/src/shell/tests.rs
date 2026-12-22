@@ -359,3 +359,35 @@ async fn commits_skip_review_like_desktop_unless_a_safeguard_applies(cx: &mut Te
         assert!(!shell.commits_without_review(&commit(false, false, WorkingIndex::Clean)));
     });
 }
+
+#[gpui::test]
+async fn dialogs_offer_desktops_default_and_cancel_buttons(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, _, cx| {
+        // Desktop's choose-branch dialogs name their operation and wait for a branch.
+        for (overlay, label) in [
+            (Overlay::MergeBranches, "Create a merge commit"),
+            (Overlay::SquashBranches, "Squash and merge"),
+            (Overlay::RebaseBranches, "Rebase"),
+        ] {
+            let action = shell.dialog_action(overlay, cx).expect("a default button");
+            assert_eq!(action.label, label);
+            assert!(!action.enabled, "{label} needs a chosen branch");
+            assert!(!views::primary_free(overlay));
+        }
+        let remove = shell
+            .dialog_action(Overlay::ForgetLocal, cx)
+            .expect("Remove");
+        assert_eq!(remove.label, "Remove");
+        assert!(!remove.enabled, "nothing to remove without a repository");
+        // Preferences, About and errors close with a single Close button.
+        for overlay in [Overlay::Preferences, Overlay::About, Overlay::Error] {
+            assert!(
+                shell.dialog_action(overlay, cx).is_none() || views::primary_free(overlay),
+                "only Close for {overlay:?}"
+            );
+        }
+        assert!(views::primary_free(Overlay::Preferences));
+        assert!(views::primary_free(Overlay::Error));
+    });
+}

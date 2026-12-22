@@ -521,7 +521,7 @@ impl Shell {
     }
 
     /// The default action of a dialog: shown first in its footer, and run by Enter.
-    fn dialog_action(&self, overlay: Overlay, cx: &App) -> Option<DialogAction> {
+    pub(super) fn dialog_action(&self, overlay: Overlay, cx: &App) -> Option<DialogAction> {
         let action = |id, label, enabled, run| {
             Some(DialogAction {
                 id,
@@ -2988,7 +2988,7 @@ impl Render for DraggedBranch {
 }
 
 /// Dialogs that always label their dismiss button Close, even beside another action.
-fn primary_free(overlay: Overlay) -> bool {
+pub(super) fn primary_free(overlay: Overlay) -> bool {
     matches!(overlay, Overlay::Error | Overlay::Preferences)
 }
 
@@ -3022,10 +3022,10 @@ fn local_action_label(action: &desktop_core::LocalAction) -> Option<&'static str
 }
 
 /// A dialog's default action; see [`Shell::dialog_action`].
-struct DialogAction {
+pub(super) struct DialogAction {
     id: &'static str,
-    label: &'static str,
-    enabled: bool,
+    pub(super) label: &'static str,
+    pub(super) enabled: bool,
     run: fn(&mut Shell, &mut Window, &mut Context<Shell>),
 }
 

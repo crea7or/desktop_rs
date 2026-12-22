@@ -9,7 +9,7 @@ use desktop_core::{
     ConflictSide, DiffError, DiffQuery, DiffReview, GitPath,
     diff::{Highlights, Kind, LineId, Row},
 };
-use gpui::{EventEmitter, ScrollStrategy, UniformListScrollHandle};
+use gpui::EventEmitter;
 use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use std::{collections::BTreeSet, ops::RangeInclusive};
 
@@ -42,6 +42,30 @@ enum ReviewOption {
     TabWidth,
 }
 
+/// A diff row's height before wrapping: one line.
+pub(super) const ROW_HEIGHT: f32 = 20.;
+
+/// The diff's list state: rows of measured height, so long lines wrap as in Desktop.
+pub(super) struct DiffScroll(gpui::ListState);
+
+impl Default for DiffScroll {
+    fn default() -> Self {
+        Self(gpui::ListState::new(
+            0,
+            gpui::ListAlignment::Top,
+            gpui::px(400.),
+        ))
+    }
+}
+
+impl std::ops::Deref for DiffScroll {
+    type Target = gpui::ListState;
+
+    fn deref(&self) -> &gpui::ListState {
+        &self.0
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ReviewState {
     pub query: Option<DiffQuery>,
@@ -54,7 +78,6 @@ pub(super) struct ReviewState {
     highlights: Arc<Highlights>,
     /// The changed characters of paired lines, Desktop's intra-line highlight.
     inner: Arc<std::collections::HashMap<LineId, std::ops::Range<usize>>>,
-    max_columns: usize,
     pub(super) included: BTreeSet<LineId>,
     include_anchor: Option<LineId>,
     /// A drag across the line gutter: where it started, whether it includes, and the
@@ -64,7 +87,7 @@ pub(super) struct ReviewState {
     text_anchor: Option<usize>,
     matches: Vec<usize>,
     current_match: usize,
-    scroll: UniformListScrollHandle,
+    scroll: DiffScroll,
     pub(super) notice: Option<&'static str>,
     options_open: bool,
     find_open: bool,
@@ -111,6 +134,7 @@ impl ReviewState {
     }
 
     fn project(&mut self, mode: ViewOptions) {
+        let mut reveal = false;
         let anchor = self
             .text_anchor
             .and_then(|index| self.rows.get(index))
@@ -126,7 +150,7 @@ impl ReviewState {
         if let Some(anchor) = anchor
             && let Some(index) = rows.iter().position(|row| row_has(row, anchor))
         {
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            reveal = true;
             self.text_anchor = Some(index);
             // Only a highlighted selection stays highlighted; a placed anchor stays plain.
             self.text_rows = self.text_rows.is_some().then_some(index..=index);
@@ -135,16 +159,17 @@ impl ReviewState {
             self.text_anchor = None;
         }
         self.rows = rows.into();
-        self.max_columns = self.ready().map_or(0, |review| {
-            self.rows
-                .iter()
-                .flat_map(row_ids)
-                .filter_map(|id| review.document.line(id))
-                .map(|line| review.document.content(line).len())
-                .max()
-                .unwrap_or(0)
-                .min(4096)
-        });
+        // Rows wrap, so their heights are measured; start from one line each and keep the
+        // row at the top where it was, as the fixed-height list kept its offset.
+        let top = self.scroll.logical_scroll_top();
+        self.scroll
+            .reset_with_uniform_height(self.rows.len(), gpui::px(ROW_HEIGHT));
+        if top.item_ix < self.rows.len() {
+            self.scroll.scroll_to(top);
+        }
+        if let Some(index) = self.text_anchor.filter(|_| reveal) {
+            self.scroll.scroll_to_reveal_item(index);
+        }
     }
 }
 
@@ -453,9 +478,7 @@ impl DiffView {
             });
         self.state.current_match = 0;
         if let Some(&index) = self.state.matches.first() {
-            self.state
-                .scroll
-                .scroll_to_item(index, ScrollStrategy::Nearest);
+            self.state.scroll.scroll_to_reveal_item(index);
         }
         cx.notify();
     }
@@ -519,10 +542,9 @@ impl DiffView {
         }
         let step = if forward { 1 } else { count - 1 };
         self.state.current_match = (self.state.current_match + step) % count;
-        self.state.scroll.scroll_to_item(
-            self.state.matches[self.state.current_match],
-            ScrollStrategy::Nearest,
-        );
+        self.state
+            .scroll
+            .scroll_to_reveal_item(self.state.matches[self.state.current_match]);
         cx.notify();
     }
 
@@ -626,9 +648,7 @@ impl DiffView {
         let anchor = self.state.text_anchor.filter(|_| extend).unwrap_or(index);
         self.state.text_anchor = Some(anchor);
         self.state.text_rows = (extend || mark).then(|| anchor.min(index)..=anchor.max(index));
-        self.state
-            .scroll
-            .scroll_to_item(index, ScrollStrategy::Nearest);
+        self.state.scroll.scroll_to_reveal_item(index);
         cx.notify();
     }
 

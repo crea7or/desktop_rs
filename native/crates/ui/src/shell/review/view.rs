@@ -736,8 +736,6 @@ impl DiffView {
         let data = Arc::clone(review);
         let highlights = Arc::clone(&self.state.highlights);
         let inner = Arc::clone(&self.state.inner);
-        let minimum_width = px((self.state.max_columns * if mode.split { 2 } else { 1 } * 8
-            + if mode.split { 260 } else { 170 }) as f32);
         panel
             // Desktop gives a commit's diff no notice: it is read-only by nature.
             .when_some(
@@ -840,20 +838,16 @@ impl DiffView {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .overflow_x_scroll()
-                    // The wheel scrolls the rows; without this GPUI turns it into
-                    // horizontal scrolling of this container once the rows overflow it.
-                    .restrict_scroll_to_axis()
+                    // Desktop wraps long lines: rows have measured heights and no
+                    // horizontal scrolling.
                     .child(
-                        div().size_full().min_w(minimum_width).child(
-                            uniform_list("file-diff-lines", count, move |range, _, _| {
-                                range
-                                    .map(|index| {
+                        div().size_full().child(
+                            gpui::list((*self.state.scroll).clone(), move |index, _, _| {
+                                {
                                         let row = &rows[index];
                                         let weak = weak.clone();
                                         let style = div()
                                             .id(("diff-row", index))
-                                            .h(px(20.))
                                             .w_full()
                                             .min_w_0()
                                             .flex()
@@ -868,6 +862,7 @@ impl DiffView {
                                         });
                                         match row {
                                             Row::Metadata { file, entry } => style
+                                                .h(px(ROW_HEIGHT))
                                                 .px_2()
                                                 .gap_2()
                                                 .bg(colors.surface_alt)
@@ -886,6 +881,7 @@ impl DiffView {
                                             Row::Hunk { file, hunk } => {
                                                 let (file, hunk) = (*file, *hunk);
                                                 style
+                                                    .h(px(ROW_HEIGHT))
                                                     .pr_2()
                                                     .bg(colors.diff_hunk)
                                                     .text_color(colors.diff_hunk_text)
@@ -918,6 +914,7 @@ impl DiffView {
                                                 let fold_weak = weak.clone();
                                                 let label = format!("Expand {count} hidden lines");
                                                 style
+                                                    .h(px(ROW_HEIGHT))
                                                     .pr_2()
                                                     .bg(colors.diff_hunk)
                                                     .text_color(colors.diff_hunk_text)
@@ -983,13 +980,15 @@ impl DiffView {
                                                     )
                                             }
                                             Row::Lines { left, right } => {
+                                                // A wrapped line makes the row taller; its
+                                                // gutters and handle stretch to match.
+                                                let style = style.min_h(px(ROW_HEIGHT)).items_stretch();
                                                 let pane = |id: Option<LineId>, side| {
                                                     let mut pane = div()
                                                         .flex_1()
                                                         .min_w_0()
-                                                        .h_full()
                                                         .flex()
-                                                        .items_center()
+                                                        .items_stretch()
                                                         .when(mode.split && side == 1, |pane| {
                                                             pane.border_l_1()
                                                                 .border_color(colors.border)
@@ -1119,9 +1118,8 @@ impl DiffView {
                                                         let gutter = |number: String, selected: bool, check: bool| {
                                                             div()
                                                                 .w(px(50.))
-                                                                .h_full()
                                                                 .flex()
-                                                                .items_center()
+                                                                .items_start()
                                                                 .justify_end()
                                                                 .flex_none()
                                                                 .pl(px(6.))
@@ -1170,7 +1168,6 @@ impl DiffView {
                                                         let numbers = div()
                                                             .flex()
                                                             .flex_none()
-                                                            .h_full()
                                                             .when(!mode.split || side == 0, |numbers| {
                                                                 numbers.child(gutter(old, on, on))
                                                             })
@@ -1223,8 +1220,8 @@ impl DiffView {
                                                                     Toggled::False
                                                                 })
                                                                 .flex_none()
-                                                                .h_full()
                                                                 .min_h(px(0.))
+                                                                .items_stretch()
                                                                 .p_0()
                                                                 .gap_0()
                                                                 .border_0()
@@ -1299,15 +1296,18 @@ impl DiffView {
                                                                         );
                                                                     },
                                                                 )
-                                                                .child(styled)
+                                                                // The text needs a width of its own to wrap
+                                                                // inside the button's flex row.
+                                                                .child(div().flex_1().min_w_0().child(styled))
                                                                 .flex_1()
                                                                 .min_w_0()
-                                                                .h_full()
+                                                                .min_h(px(0.))
+                                                                .items_start()
+                                                                .whitespace_normal()
                                                                 .p_0()
                                                                 .border_0()
                                                                 .rounded_none()
                                                                 .bg(gpui::transparent_black())
-                                                                .truncate()
                                                                 .font_family(MONOSPACE)
                                                                 .when(marked, |row| {
                                                                     row.bg(colors.accent.opacity(
@@ -1346,10 +1346,9 @@ impl DiffView {
                                             }
                                         }
                                         .role(Role::ListItem)
-                                    })
-                                    .collect()
+                                        .into_any_element()
+                                }
                             })
-                            .track_scroll(&self.state.scroll)
                             .size_full(),
                         ),
                     ),
@@ -1372,7 +1371,7 @@ fn hunk_handle(
     colors: Palette,
     weak: gpui::WeakEntity<DiffView>,
 ) -> gpui::AnyElement {
-    let frame = div().w(px(20.)).h_full().flex_none();
+    let frame = div().w(px(20.)).flex_none();
     let Some((runs, run, first)) = run else {
         return frame.into_any_element();
     };
@@ -1406,7 +1405,6 @@ fn hunk_handle(
             .role(Role::CheckBox)
     })
     .w(px(20.))
-    .h_full()
     .min_h(px(0.))
     .flex_none()
     .p_0()

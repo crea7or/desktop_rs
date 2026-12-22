@@ -30,8 +30,8 @@ impl CreateExtras {
                     .rows(2)
                     .placeholder("Optional .gitignore rules")
             }),
-            holder: cx.new(|cx| InputState::new(window, cx).placeholder("MIT copyright holder")),
-            year: cx.new(|cx| InputState::new(window, cx).placeholder("MIT copyright year")),
+            holder: cx.new(|cx| InputState::new(window, cx).placeholder("Copyright holder")),
+            year: cx.new(|cx| InputState::new(window, cx).placeholder("Year")),
         }
     }
 }
@@ -370,70 +370,92 @@ impl Shell {
         self.open(Overlay::CreateLocal, window, cx);
     }
 
+    /// Desktop's "Create a new repository" dialog (`app/src/ui/add-repository`), with the
+    /// port's full-path model: one local path, an initial branch and an existing-folder option.
     pub(super) fn create_local_view(
         &self,
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
+        use crate::controls::{checkbox, field, hint};
+        let option = |id: &'static str, label: &'static str, on: bool, flip: fn(&mut Self)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(checkbox(
+                    id,
+                    label,
+                    if on { Toggled::True } else { Toggled::False },
+                    true,
+                    colors,
+                    cx.listener(move |this, _, _, cx| {
+                        flip(this);
+                        cx.notify();
+                    }),
+                ))
+                .child(gpui::Text::new_inaccessible(label.into()))
+        };
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .child(
-                crate::controls::field("Repository folder path", colors)
-                    .child(Input::new(&self.search).aria_label("Repository folder path")),
+                field("Local path", colors)
+                    .child(Input::new(&self.search).aria_label("Local path"))
+                    .child(hint(
+                        if self.create_in_existing {
+                            "The absolute path of an existing folder. Its files stay in place."
+                        } else {
+                            "The absolute path of a new folder inside an existing directory."
+                        },
+                        colors,
+                    )),
             )
+            .child(option(
+                "create-in-existing",
+                "Initialize an existing folder",
+                self.create_in_existing,
+                |this| this.create_in_existing = !this.create_in_existing,
+            ))
             .child(
-                crate::controls::field("Initial branch", colors)
+                field("Initial branch", colors)
                     .child(Input::new(&self.local_optional).aria_label("Initial branch")),
             )
-            .child(
-                button(
-                    "create-in-existing",
-                    "Initialize an existing folder",
-                    true,
-                    colors,
-                    cx.listener(|this, _, _, cx| {
-                        this.create_in_existing = !this.create_in_existing;
-                        cx.notify();
-                    }),
-                )
-                .aria_toggled(if self.create_in_existing {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                }),
-            )
-            .child(
-                Textarea::new(&self.create_extras.ignore)
-                    .aria_label("Optional initial ignore rules"),
-            )
-            .child(text!(
-                "Fill in both copyright fields to add an MIT license."
+            .child(option(
+                "create-readme",
+                "Initialize this repository with a README",
+                self.create_readme,
+                |this| this.create_readme = !this.create_readme,
             ))
-            .child(Input::new(&self.create_extras.holder).aria_label("MIT copyright holder"))
-            .child(Input::new(&self.create_extras.year).aria_label("MIT copyright year"))
-            .child(text!(if self.create_in_existing {
-                "Enter the absolute path of an existing folder. Existing files will stay in place."
-            } else {
-                "Enter the absolute path of a new folder inside an existing directory."
-            }))
             .child(
-                button(
-                    "create-readme",
-                    "Add README.md",
-                    true,
-                    colors,
-                    cx.listener(|this, _, _, cx| {
-                        this.create_readme = !this.create_readme;
-                        cx.notify();
-                    }),
-                )
-                .aria_toggled(if self.create_readme {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                }),
+                field("Git ignore", colors).child(
+                    Textarea::new(&self.create_extras.ignore).aria_label("Git ignore rules"),
+                ),
+            )
+            .child(
+                field("License (MIT)", colors)
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.create_extras.holder)
+                                        .aria_label("MIT copyright holder"),
+                                ),
+                            )
+                            .child(
+                                div().w(px(90.)).child(
+                                    Input::new(&self.create_extras.year)
+                                        .aria_label("MIT copyright year"),
+                                ),
+                            ),
+                    )
+                    .child(hint(
+                        "Fill in the holder and year to add an MIT license; leave both empty for none.",
+                        colors,
+                    )),
             )
             .into_any_element()
     }

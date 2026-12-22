@@ -112,7 +112,7 @@ impl Shell {
             Overlay::RemoteEditor => "Edit repository remote",
             Overlay::Recovery => "Review interrupted Git write",
             Overlay::CommitIdentity => "Commit identity",
-            Overlay::CreateLocal => "Create local repository",
+            Overlay::CreateLocal => "Create a new repository",
             Overlay::CloneLocal => "Clone a repository",
             Overlay::Credentials => "Sign in to Git",
             Overlay::Error => "Action could not be completed",

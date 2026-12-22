@@ -113,7 +113,7 @@ impl Shell {
             Overlay::Recovery => "Review interrupted Git write",
             Overlay::CommitIdentity => "Commit identity",
             Overlay::CreateLocal => "Create local repository",
-            Overlay::CloneLocal => "Clone repository",
+            Overlay::CloneLocal => "Clone a repository",
             Overlay::Credentials => "Sign in to Git",
             Overlay::Error => "Action could not be completed",
             Overlay::Quit => "Quit Desktop Native?",
@@ -516,7 +516,10 @@ impl Shell {
             Overlay::CloneLocal => action(
                 "clone-local-run",
                 "Clone",
-                self.local_task.is_none() && filled(&self.search) && filled(&self.local_optional),
+                self.local_task.is_none()
+                    && !self.clone_github_tab
+                    && filled(&self.search)
+                    && filled(&self.local_optional),
                 |this, window, cx| this.clone_local(window, cx),
             ),
             Overlay::CreateWorktree => action(

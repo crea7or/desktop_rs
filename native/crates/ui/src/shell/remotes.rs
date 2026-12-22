@@ -509,43 +509,128 @@ impl Shell {
         cx.notify();
     }
 
+    /// Desktop's Clone dialog (`app/src/ui/clone-repository`): GitHub and URL tabs, the URL
+    /// tab holding the repository URL and the local path with Choose….
     pub(super) fn clone_local_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
+        use crate::controls::{checkbox, field, hint};
+        let idle = self.local_task.is_none();
+        let tab = |id: &'static str, label: &'static str, github: bool| {
+            let selected = self.clone_github_tab == github;
+            crate::controls::plain_button_frame(
+                id,
+                label,
+                idle,
+                colors,
+                cx.listener(move |this, _, _, cx| {
+                    this.clone_github_tab = github;
+                    cx.notify();
+                }),
+            )
+            .child(gpui::Text::new_inaccessible(label.into()))
+            .role(Role::Tab)
+            .aria_selected(selected)
+            .flex_1()
+            .justify_center()
+            .h(px(crate::controls::metrics::TAB_BAR_HEIGHT))
+            .rounded_none()
+            .border_0()
+            .border_b_2()
+            .border_color(if selected {
+                colors.tab_active
+            } else {
+                gpui::transparent_black()
+            })
+            .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+            .hover(|s| s.bg(colors.hover))
+        };
+        let option = |id: &'static str, label: &'static str, on: bool, flip: fn(&mut Self)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(checkbox(
+                    id,
+                    label,
+                    if on { Toggled::True } else { Toggled::False },
+                    idle,
+                    colors,
+                    cx.listener(move |this, _, _, cx| {
+                        flip(this);
+                        cx.notify();
+                    }),
+                ))
+                .child(gpui::Text::new_inaccessible(label.into()))
+        };
+        let tabs = div()
+            .id("clone-tabs")
+            .role(Role::TabList)
+            .aria_label("Clone source")
+            .flex()
+            .border_b_1()
+            .border_color(colors.border)
+            .child(tab("clone-tab-github", "GitHub", true))
+            .child(tab("clone-tab-url", "URL", false));
+        let body = if self.clone_github_tab {
+            div().flex().flex_col().gap_2().child(hint(
+                "Your GitHub.com repositories are listed in the pull request list: sign in there, then choose Browse repositories…. Switch to URL to clone by address.",
+                colors,
+            ))
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    field("Repository URL or path to a bare repository", colors).child(
+                        Input::new(&self.search)
+                            .aria_label("Repository URL or path to a bare repository"),
+                    ),
+                )
+                .child(
+                    field("Local path", colors).child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(Input::new(&self.local_optional).aria_label("Local path")),
+                            )
+                            .child(button(
+                                "clone-choose-parent",
+                                "Choose…",
+                                idle,
+                                colors,
+                                cx.listener(|this, _, window, cx| this.choose_clone_parent(window, cx)),
+                            )),
+                    ),
+                )
+                .child(
+                    field("Branch (optional)", colors)
+                        .child(Input::new(&self.clone_branch).aria_label("Branch (optional)")),
+                )
+                .when(self.search.read(cx).value().trim().starts_with("https://"), |panel| {
+                    panel
+                        .child(option("clone-download-lfs", "Download Git LFS files", self.clone_lfs, |this| this.clone_lfs = !this.clone_lfs))
+                        .child(option("clone-submodules", "Initialize submodules from the same origin", self.clone_submodules, |this| this.clone_submodules = !this.clone_submodules))
+                        .child(option("clone-native-sign-in", "Sign in over HTTPS from this app", self.clone_credentials, |this| this.clone_credentials = !this.clone_credentials))
+                })
+                .when(self.clone_replacing.is_some(), |panel| {
+                    panel.child(hint(
+                        "This replaces the missing registration and resets its commit identity and synchronization preferences.",
+                        colors,
+                    ))
+                })
+        };
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(crate::controls::field("Source URL or bare repository path", colors).child(Input::new(&self.search).aria_label("Source URL or bare repository path")))
-            .child(crate::controls::field("New clone folder", colors).child(Input::new(&self.local_optional).aria_label("New clone folder")))
-            .child(crate::controls::field("Optional branch", colors).child(Input::new(&self.clone_branch).aria_label("Optional branch")))
-            .when(self.search.read(cx).value().trim().starts_with("https://"), |panel| {
-                panel.child(button(
-                    "clone-download-lfs",
-                    if self.clone_lfs { "Download LFS files is on" } else { "Download LFS files is off" },
-                    self.local_task.is_none(), colors,
-                    cx.listener(|this, _, _, cx| { this.clone_lfs = !this.clone_lfs; cx.notify(); }),
-                )).child(button(
-                    "clone-submodules",
-                    if self.clone_submodules { "Initialize same-origin submodules is on" } else { "Initialize same-origin submodules is off" },
-                    self.local_task.is_none(), colors,
-                    cx.listener(|this, _, _, cx| { this.clone_submodules = !this.clone_submodules; cx.notify(); }),
-                )).child(button(
-                    "clone-native-sign-in",
-                    if self.clone_credentials { "Native HTTPS sign-in is on" } else { "Native HTTPS sign-in is off" },
-                    self.local_task.is_none(), colors,
-                    cx.listener(|this, _, _, cx| { this.clone_credentials = !this.clone_credentials; cx.notify(); }),
-                ))
+            .gap_3()
+            .child(tabs)
+            .when_some(self.notice.clone(), |panel, notice| {
+                panel.child(status("clone-notice", notice, true, colors))
             })
-            .child(button(
-                "clone-choose-parent", "Choose parent folder…", self.local_task.is_none(),
-                colors, cx.listener(|this, _, window, cx| this.choose_clone_parent(window, cx)),
-            ))
-            .child(text!(
-                "Enter an HTTPS URL, SSH URL or absolute path to a bare repository. Choose a new folder for the clone."
-            ))
-            .when(self.clone_replacing.is_some(), |panel| panel.child(text!(
-                "This replaces the missing registration and resets its commit identity and synchronization preferences."
-            )))
-            .when_some(self.notice.clone(), |panel, notice| panel.child(status("clone-notice", notice, true, colors)))
+            .child(div().id("clone-tab-panel").role(Role::TabPanel).child(body))
             .into_any_element()
     }
 

@@ -290,6 +290,8 @@ pub struct Shell {
     clone_lfs: bool,
     clone_submodules: bool,
     clone_credentials: bool,
+    /// The Clone dialog shows Desktop's GitHub tab instead of its URL tab.
+    clone_github_tab: bool,
     create_readme: bool,
     create_in_existing: bool,
     create_extras: local::CreateExtras,
@@ -614,6 +616,7 @@ impl Shell {
             clone_lfs: false,
             clone_submodules: false,
             clone_credentials: false,
+            clone_github_tab: false,
             create_readme: false,
             create_in_existing: false,
             create_extras: local::CreateExtras::new(window, cx),

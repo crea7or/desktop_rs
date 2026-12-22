@@ -7,7 +7,7 @@ use std::{
 use tree_sitter::{Language, ParseOptions, Parser};
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Syntax {
     Comment,
     String,
@@ -40,7 +40,14 @@ impl Document {
             b"ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             b"tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
             b"json" => tree_sitter_json::LANGUAGE.into(),
-            _ => return Highlights::default(),
+            _ => {
+                return match super::lexical::for_extension(extension) {
+                    Some(lexicon) if self.raw().len() <= MAX_SOURCE => {
+                        self.lexical_highlights(lexicon, cancelled)
+                    }
+                    _ => Highlights::default(),
+                };
+            }
         };
         if self.raw().len() > MAX_SOURCE {
             return Highlights::default();
@@ -144,6 +151,55 @@ impl Document {
                         }
                         if cancelled() || Instant::now() >= deadline {
                             return result;
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+}
+
+impl Document {
+    /// Highlights each side of each hunk line by line with a lexical fallback.
+    fn lexical_highlights(
+        &self,
+        lexicon: &super::lexical::Lexicon,
+        cancelled: impl Fn() -> bool,
+    ) -> Highlights {
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let mut result = Highlights::default();
+        for (file, patch) in self.files.iter().enumerate() {
+            for (hunk, block) in patch.hunks.iter().enumerate() {
+                for new_side in [false, true] {
+                    if cancelled() || Instant::now() >= deadline {
+                        return result;
+                    }
+                    let spans = if new_side {
+                        &mut result.new
+                    } else {
+                        &mut result.old
+                    };
+                    let mut state = super::lexical::LineState::default();
+                    for (line, row) in block.lines.iter().enumerate() {
+                        if row.kind == if new_side { Kind::Removed } else { Kind::Added } {
+                            continue;
+                        }
+                        let Ok(content) = std::str::from_utf8(self.content(row)) else {
+                            state = Default::default();
+                            continue;
+                        };
+                        let found: Vec<_> = lexicon
+                            .line(content, &mut state)
+                            .into_iter()
+                            .filter(|(range, _)| {
+                                range.start < range.end
+                                    && boundary(content, range.start)
+                                    && boundary(content, range.end)
+                            })
+                            .collect();
+                        if !found.is_empty() {
+                            spans.insert(LineId { file, hunk, line }, found);
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 use std::{fmt, ops::Range, sync::Arc};
 
 mod highlight;
+mod lexical;
 mod patch;
 pub use highlight::{Highlights, Syntax};
 pub use patch::{PatchError, PatchPlan};

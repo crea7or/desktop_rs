@@ -194,13 +194,13 @@ try {
     Write-Output "PASS onboarding, repository, branch, $($visibleRows.Count) exposed rows of 1,000, tabs, form, mixed toggle and error dialog"
 
     Expand-Control 'File' 'menu-bar-file'
-    Invoke-Control 'Preferences…'
+    Invoke-Control 'Options…'
     Select-Control 'Appearance'
     Assert-Chosen 'Theme: System'
     Choose-Control 'Theme: Dark'
     Assert-Chosen 'Theme: Dark'
     Invoke-Control 'Close' 'dialog-close'
-    Write-Output 'PASS changed theme in Preferences'
+    Write-Output 'PASS changed theme in Options'
     Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Quit' 'menu-quit'
     $null = Control 'Quit Desktop Native?'
@@ -216,7 +216,7 @@ try {
     $window = Window-Of $restart
     $null = Control "Let's get started!"
     Expand-Control 'File' 'menu-bar-file'
-    Invoke-Control 'Preferences…'
+    Invoke-Control 'Options…'
     Select-Control 'Appearance'
     Assert-Chosen 'Theme: Dark'
     Invoke-Control 'Reset this section'

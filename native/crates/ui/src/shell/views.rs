@@ -88,7 +88,9 @@ impl Shell {
                 .map_or("Row actions", |menu| menu.title()),
             Overlay::ForgetMissing | Overlay::ForgetLocal => "Forget repository?",
             Overlay::RepositoryAlias => "Repository alias",
-            Overlay::Preferences => "Preferences",
+            // Desktop's names: Options on Windows and Linux, Settings on macOS.
+            Overlay::Preferences if cfg!(target_os = "macos") => "Settings",
+            Overlay::Preferences => "Options",
             Overlay::ConfirmDraft => "Submit simulated draft?",
             Overlay::ConfirmLocal
                 if self
@@ -2137,6 +2139,14 @@ impl Shell {
                 ]
                 .map(|(id, label, tab, command)| {
                     let selected = self.tab == tab;
+                    // Desktop's counter after "Changes": the number of changed files.
+                    let count = (tab == Tab::Changes)
+                        .then(|| {
+                            self.inspection()
+                                .map(|inspection| inspection.status.changes.len())
+                        })
+                        .flatten()
+                        .filter(|count| *count > 0);
                     crate::controls::plain_button_frame(
                         id,
                         label,
@@ -2146,7 +2156,20 @@ impl Shell {
                             this.run(command, window, cx);
                         }),
                     )
+                    .gap(px(6.))
                     .child(gpui::Text::new_inaccessible(label.into()))
+                    .when_some(count, |tab, count| {
+                        tab.child(
+                            div()
+                                .flex_none()
+                                .px(px(6.))
+                                .rounded_full()
+                                .bg(colors.surface_alt)
+                                .text_size(px(metrics::FONT_SIZE_SM))
+                                .line_height(px(16.))
+                                .child(gpui::Text::new_inaccessible(count.to_string().into())),
+                        )
+                    })
                     .role(Role::Tab)
                     .aria_selected(selected)
                     .flex_1()
@@ -2163,7 +2186,6 @@ impl Shell {
                         gpui::transparent_black()
                     })
                     .bg(colors.surface)
-                    .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
                     .hover(|s| s.bg(colors.hover))
                 }),
             )
@@ -2475,6 +2497,10 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.request_commit_author(window, cx);
         self.request_history_avatars(window, cx);
+        self.select_default_rows(window, cx);
+        if self.overlay.is_none() {
+            self.edit_focus = window.focused(cx);
+        }
         let colors = Palette::new(
             self.is_dark(window),
             self.settings.theme() == Theme::HighContrast,
@@ -2538,6 +2564,9 @@ impl Render for Shell {
             )
             .on_action(cx.listener(|this, _: &OpenFileMenu, window, cx| {
                 this.open_menu_section(app_menu::MenuSection::File, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenEditMenu, window, cx| {
+                this.open_menu_section(app_menu::MenuSection::Edit, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenViewMenu, window, cx| {
                 this.open_menu_section(app_menu::MenuSection::View, window, cx)

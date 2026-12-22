@@ -12,6 +12,47 @@ const fn keys(windows: &'static str, macos: &'static str) -> &'static str {
     }
 }
 
+/// Desktop's Edit menu roles, sent to the focused text field.
+#[derive(Clone, Copy)]
+enum EditRole {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl EditRole {
+    fn action(self) -> Box<dyn gpui::Action> {
+        use gpui_component::input;
+        match self {
+            Self::Undo => Box::new(input::Undo),
+            Self::Redo => Box::new(input::Redo),
+            Self::Cut => Box::new(input::Cut),
+            Self::Copy => Box::new(input::Copy),
+            Self::Paste => Box::new(input::Paste),
+            Self::SelectAll => Box::new(input::SelectAll),
+        }
+    }
+}
+
+/// A Windows accelerator in macOS notation on macOS (Ctrl+Z becomes ⌘Z, Ctrl+Y becomes ⇧⌘Z).
+fn macos_keys(windows: &'static str) -> &'static str {
+    if !cfg!(target_os = "macos") {
+        return windows;
+    }
+    match windows {
+        "Ctrl+Z" => "⌘Z",
+        "Ctrl+Y" => "⇧⌘Z",
+        "Ctrl+X" => "⌘X",
+        "Ctrl+C" => "⌘C",
+        "Ctrl+V" => "⌘V",
+        "Ctrl+A" => "⌘A",
+        other => other,
+    }
+}
+
 impl Shell {
     fn command_item(
         &self,
@@ -147,7 +188,7 @@ impl Shell {
     /// The menus that have items now, in Desktop's order.
     pub(super) fn menu_sections(&self) -> Vec<MenuSection> {
         let inspection = self.inspection();
-        let mut sections = vec![MenuSection::File, MenuSection::View];
+        let mut sections = vec![MenuSection::File, MenuSection::Edit, MenuSection::View];
         if inspection.is_some() || self.command_enabled(Command::RenameRepository) {
             sections.push(MenuSection::Repository);
         }
@@ -222,7 +263,11 @@ impl Shell {
                 items.push(
                     self.command_item(
                         "menu-prefs",
-                        "Preferences…",
+                        if cfg!(target_os = "macos") {
+                            "Settings…"
+                        } else {
+                            "Options…"
+                        },
                         Command::Preferences,
                         Some(keys("Ctrl+,", "⌘,")),
                         colors,
@@ -246,6 +291,56 @@ impl Shell {
                     )
                     .into_any_element(),
                 );
+            }
+            MenuSection::Edit => {
+                // Desktop's role items: they act on the text field that had focus before the
+                // menu opened.
+                let groups: [&[(&'static str, &'static str, &'static str, EditRole)]; 2] = [
+                    &[
+                        ("menu-undo", "Undo", "Ctrl+Z", EditRole::Undo),
+                        ("menu-redo", "Redo", "Ctrl+Y", EditRole::Redo),
+                    ],
+                    &[
+                        ("menu-cut", "Cut", "Ctrl+X", EditRole::Cut),
+                        ("menu-copy", "Copy", "Ctrl+C", EditRole::Copy),
+                        ("menu-paste", "Paste", "Ctrl+V", EditRole::Paste),
+                        (
+                            "menu-select-all",
+                            "Select all",
+                            "Ctrl+A",
+                            EditRole::SelectAll,
+                        ),
+                    ],
+                ];
+                for (index, group) in groups.into_iter().enumerate() {
+                    if index > 0 {
+                        items.push(menu_separator(colors).into_any_element());
+                    }
+                    for &(id, label, shortcut, role) in group {
+                        items.push(
+                            self.action_item(
+                                id,
+                                label,
+                                true,
+                                colors,
+                                move |this, window, cx| {
+                                    let target = this.edit_focus.clone();
+                                    this.dismiss(window, cx);
+                                    if let Some(target) = target {
+                                        window.focus(&target, cx);
+                                    }
+                                    // After the field has focus again.
+                                    window.defer(cx, move |window, cx| {
+                                        window.dispatch_action(role.action(), cx);
+                                    });
+                                },
+                                cx,
+                            )
+                            .child(accelerator(macos_keys(shortcut)))
+                            .into_any_element(),
+                        );
+                    }
+                }
             }
             MenuSection::View => {
                 for (id, label, command, shortcut) in [
@@ -617,7 +712,7 @@ impl Shell {
 
 /// Focus handles for the application menu's two panes, reused across renders.
 pub(super) struct MenuFocus {
-    sections: [FocusHandle; 5],
+    sections: [FocusHandle; 6],
     items: Vec<FocusHandle>,
     /// How many item handles the last render used, in order.
     rendered: std::cell::Cell<usize>,
@@ -640,6 +735,7 @@ impl MenuFocus {
 pub(super) enum MenuSection {
     #[default]
     File,
+    Edit,
     View,
     Repository,
     Branch,
@@ -650,6 +746,7 @@ impl MenuSection {
     fn id(self) -> &'static str {
         match self {
             Self::File => "menu-section-file",
+            Self::Edit => "menu-section-edit",
             Self::View => "menu-section-view",
             Self::Repository => "menu-section-repository",
             Self::Branch => "menu-section-branch",
@@ -661,6 +758,7 @@ impl MenuSection {
     pub(super) fn bar_id(self) -> &'static str {
         match self {
             Self::File => "menu-bar-file",
+            Self::Edit => "menu-bar-edit",
             Self::View => "menu-bar-view",
             Self::Repository => "menu-bar-repository",
             Self::Branch => "menu-bar-branch",
@@ -671,6 +769,7 @@ impl MenuSection {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::File => "File",
+            Self::Edit => "Edit",
             Self::View => "View",
             Self::Repository => "Repository",
             Self::Branch => "Branch",

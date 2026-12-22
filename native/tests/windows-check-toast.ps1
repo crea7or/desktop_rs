@@ -216,8 +216,8 @@ try {
     $window = Window-Of $process
     $null = Control 'unrelated'
     Expand-Control 'File' 'menu-bar-file'
-    Invoke-Control 'Preferences…'
-    $null = Control 'Preferences'
+    Invoke-Control 'Options…'
+    $null = Control 'Options'
     Wait-ForMarker 'baseline-read' 40
     if (Find-NativeToastAction) { throw 'The baseline unexpectedly produced a native toast.' }
     Set-Content -LiteralPath (Join-Path $root 'fail-check') -Value 'fail the check'
@@ -250,7 +250,7 @@ try {
     [void](Wait-For 'the toast activation forwarded from Windows' {
         Select-String -LiteralPath (Join-Path $profile 'diagnostics.log') -Pattern '^activation_received$' -Quiet
     })
-    $null = Control 'Preferences'
+    $null = Control 'Options'
     if (Find-Control '' 'github-pull-title') { throw 'The notification replaced an open modal.' }
     Invoke-Control 'Close' 'dialog-close'
     $deadline = (Get-Date).AddSeconds(24)
@@ -258,7 +258,7 @@ try {
         $pull = Find-Control '' 'github-pull-title'
         $title = Find-Control '#9 Controlled native toast routing'
         if ((Find-Control 'watched') -and ($title -or ($pull -and $pull.Current.Name -eq '#9 Controlled native toast routing'))) {
-            Write-Output 'PASS Windows toast click queued behind Preferences and opened PR 9 in the watched worktree'
+            Write-Output 'PASS Windows toast click queued behind Options and opened PR 9 in the watched worktree'
             if ($VerifyReconnect) { Test-CheckReconnect }
             return
         }

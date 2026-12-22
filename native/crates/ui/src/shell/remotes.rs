@@ -1,5 +1,5 @@
 use super::*;
-use crate::controls::{Octicon, octicon, toolbar_button};
+use crate::controls::{Octicon, octicon, toolbar_action_button};
 use desktop_core::{
     LfsSetup, LocalAction, RemoteEdit, RemoteRefEdit, Status, SyncKind, TransportTool,
 };
@@ -864,7 +864,7 @@ impl Shell {
             .min_w_0()
             .flex_shrink(1.)
             .child(
-                toolbar_button(
+                toolbar_action_button(
                     sync_action_id(kind),
                     icon,
                     &title,

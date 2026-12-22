@@ -316,8 +316,8 @@ try {
         }
         function Open-ConflictPreference {
             Expand-Control 'File' 'menu-bar-file'
-            Invoke-Control 'Preferences' 'menu-prefs'
-            $null = Control 'Preferences'
+            Invoke-Control 'Options' 'menu-prefs'
+            $null = Control 'Options'
             $toggle = Wait-For 'the Copilot controls' {
                 $item = Find-Control 'Always use Copilot for conflict suggestions'
                 if ($item) { return $item }

@@ -481,6 +481,41 @@ pub(crate) fn toolbar_button(
     colors: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    toolbar_frame(
+        id, icon, title, detail, false, enabled, expanded, colors, click,
+    )
+}
+
+/// Desktop's push, pull and fetch button: the same frame as a toolbar dropdown, with the
+/// action ("Push origin") in bold and its description ("Last fetched …") muted under it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn toolbar_action_button(
+    id: &'static str,
+    icon: Octicon,
+    title: &str,
+    detail: &str,
+    enabled: bool,
+    expanded: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    toolbar_frame(
+        id, icon, title, detail, true, enabled, expanded, colors, click,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn toolbar_frame(
+    id: &'static str,
+    icon: Octicon,
+    title: &str,
+    detail: &str,
+    action: bool,
+    enabled: bool,
+    expanded: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let (fg, secondary, bg) = if expanded {
         (
             colors.toolbar_active_text,
@@ -527,15 +562,27 @@ pub(crate) fn toolbar_button(
                 .flex_1()
                 .child(
                     div()
-                        .text_size(px(metrics::FONT_SIZE_SM))
-                        .text_color(secondary)
+                        .when(action, |line| {
+                            line.text_size(px(metrics::FONT_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                        })
+                        .when(!action, |line| {
+                            line.text_size(px(metrics::FONT_SIZE_SM))
+                                .text_color(secondary)
+                        })
                         .truncate()
                         .child(gpui::Text::new_inaccessible(title.to_owned().into())),
                 )
                 .child(
                     div()
-                        .text_size(px(metrics::FONT_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .when(action, |line| {
+                            line.text_size(px(metrics::FONT_SIZE_SM))
+                                .text_color(secondary)
+                        })
+                        .when(!action, |line| {
+                            line.text_size(px(metrics::FONT_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                        })
                         .truncate()
                         .child(gpui::Text::new_inaccessible(detail.to_owned().into())),
                 ),

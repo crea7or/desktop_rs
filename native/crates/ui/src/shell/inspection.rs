@@ -1203,6 +1203,52 @@ impl Shell {
         }
     }
 
+    /// Desktop opens Changes on the first changed file and History on the newest commit.
+    /// Selecting them here keeps keyboard focus where it was.
+    pub(super) fn select_default_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.is_some() || self.folder_prompt.is_some() || self.quitting {
+            return;
+        }
+        let focus = window.focused(cx);
+        match self.tab {
+            Tab::Changes => {
+                if self.changes.focused.is_some() || self.review.query.is_some() {
+                    return;
+                }
+                let query = self.changes_filter.read(cx).value().to_lowercase();
+                let Some(path) = self.inspection().and_then(|inspection| {
+                    inspection
+                        .status
+                        .changes
+                        .iter()
+                        .find(|change| self.changes.matches(change, &query))
+                        .map(|change| change.path.clone())
+                }) else {
+                    return;
+                };
+                self.select_change(&path, Modifiers::default(), None, window, cx);
+            }
+            Tab::History => {
+                if !self.history.selection.rows.is_empty() {
+                    return;
+                }
+                let Some(id) = self
+                    .current_history()
+                    .filter(|page| page.offset == 0)
+                    .and_then(|page| page.commits.first())
+                    .map(|commit| commit.id.clone())
+                else {
+                    return;
+                };
+                self.select_commit(0, &id, Modifiers::default(), window, cx);
+            }
+        }
+        match focus {
+            Some(focus) => window.focus(&focus, cx),
+            None => window.focus(&self.root_focus, cx),
+        }
+    }
+
     fn select_commit(
         &mut self,
         row: usize,

@@ -96,9 +96,9 @@ $surfaces = [ordered]@{
     'repository-list'        = { Act 'current-repository' }
     'file-menu'              = { Act 'menu-bar-file' 'expand' }
     'repository-menu'        = { Act 'menu-bar-repository' 'expand' }
-    'preferences-accounts'   = { Menu 'menu-bar-file' 'Preferences*'; Act 'Accounts' 'select' }
-    'preferences-appearance' = { Menu 'menu-bar-file' 'Preferences*'; Act 'Appearance' 'select' }
-    'preferences-prompts'    = { Menu 'menu-bar-file' 'Preferences*'; Act 'Prompts' 'select' }
+    'preferences-accounts'   = { Menu 'menu-bar-file' 'Options*'; Act 'Accounts' 'select' }
+    'preferences-appearance' = { Menu 'menu-bar-file' 'Options*'; Act 'Appearance' 'select' }
+    'preferences-prompts'    = { Menu 'menu-bar-file' 'Options*'; Act 'Prompts' 'select' }
     'repository-settings'    = { Menu 'menu-bar-repository' 'Repository settings*' }
     'ignored-files'          = { Menu 'menu-bar-repository' 'Repository settings*'; Act 'Ignored files' 'select' }
     'merge-dialog'           = { Menu 'menu-bar-branch' 'Merge into current branch*' }
@@ -136,7 +136,7 @@ foreach ($name in $surfaces.Keys) {
         Start-Sleep -Seconds 2
         & $surfaces[$name]
         # Let loading text settle and animations finish.
-        Start-Sleep -Milliseconds 2000
+        Start-Sleep -Milliseconds 3500
         Save $name
     } catch {
         Write-Warning "skipped ${name}: $($_.Exception.Message)"

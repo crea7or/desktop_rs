@@ -2365,6 +2365,9 @@ impl Render for Shell {
                 } else if this.review.menu_at.is_some() {
                     this.review.menu_at = None;
                     cx.notify();
+                } else if this.review.options_open {
+                    this.review.options_open = false;
+                    cx.notify();
                 } else if this.overlay.is_some() && !this.quitting {
                     this.policy.resolve(false);
                     this.dismiss(window, cx);

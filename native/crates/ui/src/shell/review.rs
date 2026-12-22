@@ -57,7 +57,7 @@ pub(super) struct ReviewState {
     scroll: UniformListScrollHandle,
     notice: Option<&'static str>,
     line_totals: (usize, usize),
-    options_open: bool,
+    pub(super) options_open: bool,
     file_actions_open: bool,
     find_open: bool,
     /// Where Desktop's diff context menu was opened, while it is open.

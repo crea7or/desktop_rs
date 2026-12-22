@@ -1,6 +1,8 @@
 use super::*;
 use desktop_core::diff::Syntax;
 
+/// The diff options button's width; the popover's right edge lines up with its own.
+const OPTIONS_BUTTON_WIDTH: f32 = 42.;
 /// Desktop's monospace stack resolves to Consolas on Windows.
 const MONOSPACE: &str = if cfg!(target_os = "macos") {
     "Menlo"
@@ -110,6 +112,329 @@ impl Shell {
                 .child(menu),
         )
         .with_priority(1)
+    }
+
+    /// Desktop's diff options control: a gear and triangle that opens the Diff Options
+    /// popover under it, aligned to its right edge.
+    fn diff_options_button(
+        &self,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let open = self.review.options_open;
+        let button = crate::controls::plain_button_frame(
+            "diff-options",
+            "Diff Options",
+            active,
+            colors,
+            cx.listener(|this, _, _, cx| {
+                this.review.options_open = !this.review.options_open;
+                cx.notify();
+            }),
+        )
+        .aria_expanded(open)
+        // Assistive technology opens and closes the popover by expanding the button.
+        .on_a11y_action(gpui::accesskit::Action::Expand, {
+            let shell = cx.weak_entity();
+            move |_, _, cx| {
+                shell
+                    .update(cx, |this, cx| {
+                        this.review.options_open = true;
+                        cx.notify();
+                    })
+                    .ok();
+            }
+        })
+        .on_a11y_action(gpui::accesskit::Action::Collapse, {
+            let shell = cx.weak_entity();
+            move |_, _, cx| {
+                shell
+                    .update(cx, |this, cx| {
+                        this.review.options_open = false;
+                        cx.notify();
+                    })
+                    .ok();
+            }
+        })
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new("Diff Options").build(window, cx)
+        })
+        .h(px(crate::controls::metrics::CONTROL_HEIGHT))
+        .w(px(OPTIONS_BUTTON_WIDTH))
+        .justify_center()
+        .px_0()
+        .gap(px(2.))
+        .border_0()
+        .bg(if open {
+            colors.selected
+        } else {
+            gpui::transparent_black()
+        })
+        .when(active, |el| el.hover(|s| s.bg(colors.hover)))
+        .child(crate::controls::octicon(
+            crate::controls::Octicon::GEAR,
+            colors.muted,
+        ))
+        .child(
+            crate::controls::octicon(crate::controls::Octicon::TRIANGLE_DOWN, colors.muted)
+                .size(px(12.)),
+        );
+        div()
+            .relative()
+            .flex_none()
+            .child(button)
+            .when(open, |wrapper| {
+                wrapper.child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .anchor(gpui::Anchor::TopRight)
+                            .position_mode(gpui::AnchoredPositionMode::Local)
+                            .position(gpui::point(
+                                px(OPTIONS_BUTTON_WIDTH),
+                                px(crate::controls::metrics::CONTROL_HEIGHT + 4.),
+                            ))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(self.diff_options_popover(active, colors, cx)),
+                    )
+                    .with_priority(1),
+                )
+            })
+    }
+
+    /// Desktop's Diff Options popover: Whitespace and Diff display, followed by this port's
+    /// line tools.
+    fn diff_options_popover(
+        &self,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(review) = self.review.ready() else {
+            return div().into_any_element();
+        };
+        let legend = |text: &'static str| {
+            div()
+                .id(text)
+                .role(Role::Heading)
+                .aria_level(4)
+                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(colors.muted)
+                .child(text)
+        };
+        let mode = self.review_options();
+        let eligible = review.selection_unavailable.is_none() && !mode.hide_whitespace;
+        let mut controls = div()
+            .id("diff-options-panel")
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .gap_1();
+        controls = controls.child(
+            button(
+                "diff-context",
+                "Expand context",
+                active,
+                colors,
+                cx.listener(|this, _, window, cx| {
+                    this.review_option(ReviewOption::Context, window, cx)
+                }),
+            )
+            .aria_toggled(if mode.expand {
+                Toggled::True
+            } else {
+                Toggled::False
+            }),
+        );
+        controls = controls.child(button(
+            "copy-diff-lines",
+            "Copy lines",
+            active && self.review.text_rows.is_some(),
+            colors,
+            cx.listener(|this, _, _, cx| this.copy_review_text(cx)),
+        ));
+        controls = controls.child(button(
+            "diff-tab-width",
+            format!("Tab width {}", mode.tab_width),
+            active,
+            colors,
+            cx.listener(|this, _, window, cx| {
+                this.review_option(ReviewOption::TabWidth, window, cx)
+            }),
+        ));
+        if eligible {
+            controls = controls
+                .child(button(
+                    "include-all-diff",
+                    "Include all lines",
+                    active,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(review) = this
+                            .review
+                            .ready()
+                            .filter(|review| review.selection_unavailable.is_none())
+                        {
+                            this.review.included = review.document.changed_lines().collect();
+                            cx.notify();
+                        }
+                    }),
+                ))
+                .child(button(
+                    "exclude-all-diff",
+                    "Exclude all lines",
+                    active,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.review.included.clear();
+                        cx.notify();
+                    }),
+                ));
+            for (id, label, reverse) in [
+                ("copy-selected-patch", "Copy patch", false),
+                ("copy-reverse-patch", "Copy reverse patch", true),
+            ] {
+                controls = controls.child(button(
+                    id,
+                    label,
+                    active && !self.review.included.is_empty(),
+                    colors,
+                    cx.listener(move |this, _, _, cx| this.copy_selected_patch(reverse, cx)),
+                ));
+            }
+            let selected = active && !self.review.included.is_empty();
+            controls = controls
+                .child(button(
+                    "commit-diff-lines",
+                    "Use selected lines for commit",
+                    selected,
+                    colors,
+                    cx.listener(|this, _, _, cx| this.use_selected_lines(cx)),
+                ))
+                .child(button(
+                    "discard-diff-lines",
+                    "Discard selected lines…",
+                    selected,
+                    colors,
+                    cx.listener(|this, _, window, cx| this.confirm_discard_lines(window, cx)),
+                ));
+        }
+        let interactive = review.selection_unavailable.is_none();
+        div()
+            .id("diff-options-popover")
+            .role(Role::Dialog)
+            .aria_label("Diff Options")
+            .occlude()
+            .w(px(320.))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+            .border_1()
+            .border_color(colors.border_strong)
+            .bg(colors.background)
+            .text_color(colors.text)
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                this.review.options_open = false;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("diff-options-heading")
+                    .role(Role::Heading)
+                    .aria_level(3)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Diff Options"),
+            )
+            .child(
+                div()
+                    .id("diff-options-whitespace")
+                    .role(Role::Group)
+                    .aria_label("Whitespace")
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(legend("Whitespace"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(crate::controls::checkbox(
+                                "diff-whitespace",
+                                "Hide whitespace changes",
+                                if mode.hide_whitespace {
+                                    Toggled::True
+                                } else {
+                                    Toggled::False
+                                },
+                                active,
+                                colors,
+                                cx.listener(|this, _, window, cx| {
+                                    this.review_option(ReviewOption::Whitespace, window, cx)
+                                }),
+                            ))
+                            .child(gpui::Text::new_inaccessible(
+                                "Hide whitespace changes".into(),
+                            )),
+                    )
+                    .when(interactive, |group| {
+                        group.child(
+                            div()
+                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                .text_color(colors.muted)
+                                .child(
+                                    "Interacting with individual lines or hunks will be disabled \
+                                     while hiding whitespace.",
+                                ),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("diff-options-display")
+                    .role(Role::RadioGroup)
+                    .aria_label("Diff display")
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(legend("Diff display"))
+                    .children(
+                        [
+                            ("diff-unified", "Unified", false),
+                            ("diff-split", "Split", true),
+                        ]
+                        .map(|(id, label, split)| {
+                            crate::controls::radio(
+                                id,
+                                label,
+                                mode.split == split,
+                                active,
+                                colors,
+                                cx.listener(move |this, _, window, cx| {
+                                    if this.review_options().split != split {
+                                        this.review_option(ReviewOption::Layout, window, cx)
+                                    }
+                                }),
+                            )
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .child(legend("Lines"))
+                    .child(controls),
+            )
+            .into_any_element()
     }
 
     pub(in crate::shell) fn review_view(
@@ -233,6 +558,21 @@ impl Shell {
                                         .child(format!("−{removed}")),
                                 ),
                         )
+                    })
+                    .when(ready.is_some(), |header| {
+                        header
+                            .child(crate::controls::icon_button(
+                                "show-diff-find",
+                                "Find in diff (Ctrl+F)",
+                                crate::controls::Octicon::SEARCH,
+                                active
+                                    && !self.review.rows.is_empty()
+                                    && ready.is_some_and(|review| review.images.is_none()),
+                                self.review.find_open,
+                                colors,
+                                cx.listener(|this, _, window, cx| this.show_diff_find(window, cx)),
+                            ))
+                            .child(self.diff_options_button(active, colors, cx))
                     })
                     .when(file_actions.is_some(), |header| {
                         header.child(
@@ -440,112 +780,6 @@ impl Shell {
         }
         let mode = self.review_options();
         let eligible = review.selection_unavailable.is_none() && !mode.hide_whitespace;
-        let mut controls = div()
-            .id("diff-options-panel")
-            .flex()
-            .flex_wrap()
-            .flex_none()
-            .p_2()
-            .bg(colors.surface)
-            .gap_1();
-        for (id, label, on, option) in [
-            (
-                "diff-context",
-                "Expand context",
-                mode.expand,
-                ReviewOption::Context,
-            ),
-            (
-                "diff-whitespace",
-                "Hide whitespace changes",
-                mode.hide_whitespace,
-                ReviewOption::Whitespace,
-            ),
-        ] {
-            controls = controls.child(
-                button(
-                    id,
-                    label,
-                    active,
-                    colors,
-                    cx.listener(move |this, _, window, cx| this.review_option(option, window, cx)),
-                )
-                .aria_toggled(if on { Toggled::True } else { Toggled::False }),
-            );
-        }
-        controls = controls.child(button(
-            "copy-diff-lines",
-            "Copy lines",
-            active && self.review.text_rows.is_some(),
-            colors,
-            cx.listener(|this, _, _, cx| this.copy_review_text(cx)),
-        ));
-        controls = controls.child(button(
-            "diff-tab-width",
-            format!("Tab width {}", mode.tab_width),
-            active,
-            colors,
-            cx.listener(|this, _, window, cx| {
-                this.review_option(ReviewOption::TabWidth, window, cx)
-            }),
-        ));
-        if eligible {
-            controls = controls
-                .child(button(
-                    "include-all-diff",
-                    "Include all lines",
-                    active,
-                    colors,
-                    cx.listener(|this, _, _, cx| {
-                        if let Some(review) = this
-                            .review
-                            .ready()
-                            .filter(|review| review.selection_unavailable.is_none())
-                        {
-                            this.review.included = review.document.changed_lines().collect();
-                            cx.notify();
-                        }
-                    }),
-                ))
-                .child(button(
-                    "exclude-all-diff",
-                    "Exclude all lines",
-                    active,
-                    colors,
-                    cx.listener(|this, _, _, cx| {
-                        this.review.included.clear();
-                        cx.notify();
-                    }),
-                ));
-            for (id, label, reverse) in [
-                ("copy-selected-patch", "Copy patch", false),
-                ("copy-reverse-patch", "Copy reverse patch", true),
-            ] {
-                controls = controls.child(button(
-                    id,
-                    label,
-                    active && !self.review.included.is_empty(),
-                    colors,
-                    cx.listener(move |this, _, _, cx| this.copy_selected_patch(reverse, cx)),
-                ));
-            }
-            let selected = active && !self.review.included.is_empty();
-            controls = controls
-                .child(button(
-                    "commit-diff-lines",
-                    "Use selected lines for commit",
-                    selected,
-                    colors,
-                    cx.listener(|this, _, _, cx| this.use_selected_lines(cx)),
-                ))
-                .child(button(
-                    "discard-diff-lines",
-                    "Discard selected lines…",
-                    selected,
-                    colors,
-                    cx.listener(|this, _, window, cx| this.confirm_discard_lines(window, cx)),
-                ));
-        }
         let rows = Arc::clone(&self.review.rows);
         let count = rows.len();
         let weak = cx.weak_entity();
@@ -560,57 +794,6 @@ impl Shell {
                 + if mode.split { 260 } else { 170 }) as f32,
         );
         panel
-            .child(
-                div()
-                    .id("diff-toolbar")
-                    .flex()
-                    .flex_wrap()
-                    .flex_none()
-                    .gap_1()
-                    .child(
-                        button(
-                            "diff-layout",
-                            "Split view",
-                            active,
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                this.review_option(ReviewOption::Layout, window, cx)
-                            }),
-                        )
-                        .aria_toggled(if mode.split {
-                            Toggled::True
-                        } else {
-                            Toggled::False
-                        })
-                        .when(mode.split, |button| button.border_color(colors.accent)),
-                    )
-                    .child(
-                        button(
-                            "diff-options",
-                            "Diff options…",
-                            active,
-                            colors,
-                            cx.listener(|this, _, _, cx| {
-                                this.review.options_open = !this.review.options_open;
-                                cx.notify();
-                            }),
-                        )
-                        .when(self.review.options_open, |button| {
-                            button.border_color(colors.accent)
-                        }),
-                    )
-                    .child(
-                        button(
-                            "show-diff-find",
-                            "Find…",
-                            active && count > 0 && review.images.is_none(),
-                            colors,
-                            cx.listener(|this, _, window, cx| this.show_diff_find(window, cx)),
-                        )
-                        .aria_description("Find in diff (Ctrl+F)"),
-                    ),
-            )
-            .when(self.review.options_open, |panel| panel.child(controls))
             .when_some(review.selection_unavailable, |panel, message| {
                 panel.child(
                     div()

@@ -158,7 +158,7 @@ enum RepositoryFolder {
 
 pub struct ShellServices {
     pub sessions: Arc<dyn SessionService>,
-    pub repositories: Option<RepositoryAccess>,
+    pub repositories: RepositoryAccess,
     pub github: Option<Arc<dyn desktop_core::GitHubService>>,
     pub github_check_poll_interval: Option<std::time::Duration>,
     pub github_toast: Option<GitHubToast>,
@@ -464,11 +464,9 @@ impl Shell {
             cx.on_system_wake(move |cx| {
                 let _ = wake_window.update(cx, |_, window, cx| {
                     let _ = wake_shell.update(cx, |shell, cx| {
-                        if shell.services.repositories.is_some() {
-                            shell.refresh(window, cx);
-                            shell.refresh_visible_github(true, window, cx);
-                            shell.poll_check_notifications(window, cx);
-                        }
+                        shell.refresh(window, cx);
+                        shell.refresh_visible_github(true, window, cx);
+                        shell.poll_check_notifications(window, cx);
                     });
                 });
             }),
@@ -482,7 +480,7 @@ impl Shell {
                 cx.notify();
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() && this.services.repositories.is_some() {
+                if window.is_window_active() {
                     this.refresh(window, cx);
                     this.refresh_visible_github(false, window, cx);
                     this.poll_check_notifications(window, cx);
@@ -624,11 +622,7 @@ impl Shell {
 
     fn open_initial(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.onboarding == Onboarding::Ready
-            && let Some(id) = self
-                .services
-                .repositories
-                .as_mut()
-                .and_then(|access| access.initial.take())
+            && let Some(id) = self.services.repositories.initial.take()
         {
             self.load(id, window, cx);
         }
@@ -655,7 +649,7 @@ impl Shell {
             self.activate_check_notice(tag, window, cx);
             return true;
         }
-        if self.services.repositories.is_none() || self.quitting {
+        if self.quitting {
             return true;
         }
         let activity = self.activity();
@@ -762,10 +756,8 @@ impl Shell {
         }
         match command {
             Command::RenameRepository => self.active.and_then(|id| self.registration(id)).is_some(),
-            Command::Submit if self.services.repositories.is_some() => {
-                self.local_commit_available()
-            }
-            Command::Branches | Command::Submit => {
+            Command::Submit => self.local_commit_available(),
+            Command::Branches => {
                 matches!(self.session.state(), SessionState::Active(..))
             }
             Command::Refresh => self.active.is_some(),
@@ -834,7 +826,7 @@ impl Shell {
     }
 
     fn load(&mut self, repository: RepositoryId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active == Some(repository) && self.services.repositories.is_some() {
+        if self.active == Some(repository) {
             self.refresh(window, cx);
             return;
         }
@@ -900,11 +892,7 @@ impl Shell {
                 ),
             })
         });
-        let service = self
-            .services
-            .repositories
-            .as_ref()
-            .map(|access| Arc::clone(&access.service));
+        let service = Arc::clone(&self.services.repositories.service);
         let executor = cx.background_executor().clone();
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();
@@ -925,7 +913,6 @@ impl Shell {
                     }
                     RepositoryFolder::Dropped(path) => (Some(path), None),
                     RepositoryFolder::Main(registration) => {
-                        let service = service.expect("main worktree requires repository access");
                         return executor
                             .spawn(async move { service.open_main(&registration, &worker_cancel) })
                             .await
@@ -933,14 +920,6 @@ impl Shell {
                     }
                 };
                 let Some(path) = path else { return Ok(None) };
-                let Some(service) = service else {
-                    let _ = weak.update_in(cx, |shell, _, _| {
-                        shell.notice = Some(
-                            "Folder selected. This preview uses simulated repositories.".into(),
-                        );
-                    });
-                    return Ok(None);
-                };
                 let _ = weak.update_in(cx, |shell, _, cx| {
                     shell.notice = Some(
                         if locating {
@@ -992,12 +971,11 @@ impl Shell {
     }
 
     fn remember_registration(&mut self, registration: Registration) {
-        if let Some(access) = &mut self.services.repositories {
-            access
-                .registrations
-                .retain(|known| known.id != registration.id);
-            access.registrations.push(registration);
-        }
+        let access = &mut self.services.repositories;
+        access
+            .registrations
+            .retain(|known| known.id != registration.id);
+        access.registrations.push(registration);
     }
 
     fn missing_registration(&self) -> Option<&Registration> {
@@ -1030,9 +1008,10 @@ impl Shell {
         }
         let registration = self.active.and_then(|id| self.registration(id)).cloned();
         self.dismiss(window, cx);
-        let (Some(registration), Some(access)) = (registration, &self.services.repositories) else {
+        let Some(registration) = registration else {
             return;
         };
+        let access = &self.services.repositories;
         let alias = self.search.read(cx).value().trim().to_owned();
         let alias = (!alias.is_empty()).then_some(alias);
         let service = Arc::clone(&access.service);
@@ -1063,9 +1042,10 @@ impl Shell {
         }
         .cloned();
         self.dismiss(window, cx);
-        let (Some(registration), Some(access)) = (registration, &self.services.repositories) else {
+        let Some(registration) = registration else {
             return;
         };
+        let access = &self.services.repositories;
         self.registration_edit = true;
         let service = Arc::clone(&access.service);
         let id = registration.id;
@@ -1076,9 +1056,11 @@ impl Shell {
                 shell.registration_edit = false;
                 match result {
                     Ok(()) => {
-                        if let Some(access) = &mut shell.services.repositories {
-                            access.registrations.retain(|known| known.id != id);
-                        }
+                        shell
+                            .services
+                            .repositories
+                            .registrations
+                            .retain(|known| known.id != id);
                         shell.unavailable_repositories.remove(&id);
                         shell.clear_repository(cx);
                         shell.inactive_drafts.remove(&id);
@@ -1322,16 +1304,7 @@ impl Shell {
                 .items_center()
                 .gap_2()
                 .child(gpui_component::spinner::Spinner::new())
-                .child(status(
-                    "busy",
-                    if self.services.repositories.is_some() {
-                        "Loading repository…"
-                    } else {
-                        "Loading simulated repository…"
-                    },
-                    false,
-                    colors,
-                ))
+                .child(status("busy", "Loading repository…", false, colors))
                 .into_any_element(),
             SessionState::Missing(_) => self.missing_view(colors, cx),
             SessionState::Failed(_, _) => div()

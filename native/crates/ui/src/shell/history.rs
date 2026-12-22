@@ -2174,11 +2174,7 @@ impl Shell {
             repository: self.active,
             inspection: self.inspection().cloned(),
             registration: self.active.and_then(|id| self.registration(id)).cloned(),
-            service: self
-                .services
-                .repositories
-                .as_ref()
-                .map(|access| Arc::clone(&access.service)),
+            service: Some(Arc::clone(&self.services.repositories.service)),
             github: self.services.github.clone(),
             colors: colors.unwrap_or_else(|| self.history.read(cx).context.colors),
             date_style: self.date_style(),

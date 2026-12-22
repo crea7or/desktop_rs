@@ -71,7 +71,7 @@ impl Shell {
         .child(div().flex().child(button(
             "pref-git-identity",
             "Edit commit identity…",
-            self.active.is_some() && self.services.repositories.is_some(),
+            self.active.is_some(),
             colors,
             cx.listener(|shell, _, window, cx| shell.open_commit_identity(window, cx)),
         )))

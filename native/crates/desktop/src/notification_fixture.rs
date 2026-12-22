@@ -2,7 +2,8 @@
 use super::*;
 use desktop_core::{
     CommandOutput, CommandSpec, GitHubAccount, GitHubCheckWatch, GitHubRepository, GitHubVault,
-    Onboarding, Preferences, ProcessError, ProcessExecutor, SavedGitHubAccount, Secret,
+    Onboarding, Preferences, ProcessError, ProcessExecutor, Registration, SavedGitHubAccount,
+    Secret,
 };
 use desktop_github::{Curl, GitHub};
 use std::{io, os::windows::process::ExitStatusExt, process::ExitStatus};

@@ -676,7 +676,6 @@ impl Shell {
     pub(super) fn registration(&self, id: RepositoryId) -> Option<&Registration> {
         self.services
             .repositories
-            .as_ref()?
             .registrations
             .iter()
             .find(|registration| registration.id == id)

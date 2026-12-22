@@ -35,12 +35,10 @@ impl Shell {
         else {
             return;
         };
-        let (Some(github), Some(access)) = (
-            self.services.github.clone(),
-            self.services.repositories.as_ref(),
-        ) else {
+        let Some(github) = self.services.github.clone() else {
             return;
         };
+        let access = &self.services.repositories;
         let Some(registration) = access
             .registrations
             .iter()

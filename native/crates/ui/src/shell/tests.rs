@@ -67,12 +67,12 @@ async fn open(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
                 settings.onboarding = Onboarding::Ready;
                 let services = ShellServices {
                     sessions: demo.clone(),
-                    repositories: Some(RepositoryAccess {
+                    repositories: RepositoryAccess {
                         service: demo,
                         registrations: crate::demo::registrations(),
                         initial: None,
                         tool_label: String::new(),
-                    }),
+                    },
                     github: None,
                     github_check_poll_interval: None,
                     github_toast: None,

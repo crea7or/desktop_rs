@@ -220,7 +220,7 @@ impl Shell {
         let mut items: Vec<gpui::AnyElement> = Vec::new();
         match open {
             MenuSection::File => {
-                if self.services.repositories.is_some() {
+                {
                     items.push(
                         self.action_item(
                             "create-local-menu",
@@ -245,7 +245,7 @@ impl Shell {
                     )
                     .into_any_element(),
                 );
-                if cfg!(windows) && self.services.repositories.is_some() {
+                if cfg!(windows) {
                     items.push(
                         self.action_item(
                             "clone-local-menu",

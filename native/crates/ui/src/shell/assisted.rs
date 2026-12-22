@@ -130,9 +130,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(access) = self.services.repositories.as_ref() else {
-            return;
-        };
+        let access = &self.services.repositories;
         if self.activity().busy() || self.overlay != Some(Overlay::AssistedConsent) {
             return;
         }

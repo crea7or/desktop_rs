@@ -146,13 +146,12 @@ impl Shell {
         if self.activity().busy() {
             return;
         }
-        let (Some(watch), Some(service), Some(access)) = (
-            self.visible_check_watch(),
-            self.services.github.clone(),
-            &self.services.repositories,
-        ) else {
+        let (Some(watch), Some(service)) =
+            (self.visible_check_watch(), self.services.github.clone())
+        else {
             return;
         };
+        let access = &self.services.repositories;
         let Some(registration) = self.registration(watch.worktree).cloned() else {
             return;
         };

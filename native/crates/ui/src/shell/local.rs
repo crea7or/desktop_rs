@@ -105,9 +105,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         let id = registration.id;
         self.dialog.identity_settings = None;
@@ -234,9 +232,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         let id = registration.id;
         self.dialog.recovery_review = None;
@@ -307,9 +303,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
@@ -337,9 +331,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
@@ -461,9 +453,7 @@ impl Shell {
     }
 
     pub(super) fn create_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(access) = self.services.repositories.as_ref() else {
-            return;
-        };
+        let access = &self.services.repositories;
         if self.activity().busy() || self.overlay != Some(Overlay::CreateLocal) {
             return;
         }
@@ -593,13 +583,12 @@ impl Shell {
         {
             return;
         }
-        let (Some(registration), Some(inspection), Some(access)) = (
-            self.registration(id).cloned(),
-            self.inspection(),
-            self.services.repositories.as_ref(),
-        ) else {
+        let (Some(registration), Some(inspection)) =
+            (self.registration(id).cloned(), self.inspection())
+        else {
             return;
         };
+        let access = &self.services.repositories;
         let expected = inspection.status.clone();
         let service = access.service.clone();
         self.commit_author_pending = true;
@@ -839,9 +828,7 @@ impl Shell {
                 | LocalAction::DiscardFiles { .. }
                 | LocalAction::StashFiles { .. }
         ) {
-            let Some(access) = self.services.repositories.as_ref() else {
-                return;
-            };
+            let access = &self.services.repositories;
             let service = access.service.clone();
             self.notice = Some("Checking selected files…".into());
             let worker = cx.background_spawn(async move {
@@ -1080,9 +1067,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(access) = self.services.repositories.as_ref() else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         let github = self.services.github.clone();
         let tutorial = self
@@ -1761,9 +1746,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = self.services.repositories.as_ref() else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         let repository = registration.id;
         self.dialog.stash_listing = Some(StashListing {

@@ -318,18 +318,15 @@ impl Shell {
                     ))
                 },
             )
-            .when(
-                cfg!(windows) && self.services.repositories.is_some(),
-                |panel| {
-                    panel.child(button(
-                        "open-in-copilot-app",
-                        "Open repository in Copilot app",
-                        enabled && self.inspection().is_some(),
-                        colors,
-                        cx.listener(|shell, _, window, cx| shell.open_in_copilot_app(window, cx)),
-                    ))
-                },
-            )
+            .when(cfg!(windows), |panel| {
+                panel.child(button(
+                    "open-in-copilot-app",
+                    "Open repository in Copilot app",
+                    enabled && self.inspection().is_some(),
+                    colors,
+                    cx.listener(|shell, _, window, cx| shell.open_in_copilot_app(window, cx)),
+                ))
+            })
             .when_some(self.copilot_settings.message.clone(), |panel, message| {
                 panel.child(text!(message))
             })
@@ -409,14 +406,11 @@ impl Shell {
                         cx.listener(|shell, _, window, cx| shell.save_copilot_settings(window, cx)),
                     ))
             })
-            .when(
-                cfg!(windows) && self.services.repositories.is_some(),
-                |panel| {
-                    panel.child(
-                        Input::new(&fields.app_executable).aria_label("Installed Copilot app path"),
-                    )
-                },
-            )
+            .when(cfg!(windows), |panel| {
+                panel.child(
+                    Input::new(&fields.app_executable).aria_label("Installed Copilot app path"),
+                )
+            })
             .into_any_element()
     }
 }

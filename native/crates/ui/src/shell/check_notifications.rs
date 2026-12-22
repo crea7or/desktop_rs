@@ -106,10 +106,10 @@ impl Shell {
         {
             return;
         }
-        let (Some(github), Some(access)) = (&self.services.github, &self.services.repositories)
-        else {
+        let Some(github) = &self.services.github else {
             return;
         };
+        let access = &self.services.repositories;
         let watches = &self.settings.github_check_watches;
         let index = observer.cursor % watches.len();
         let watch = watches[index].clone();
@@ -279,10 +279,7 @@ impl Shell {
             .and_then(|id| self.registration(id))
             .and_then(|row| row.location.as_ref())
             .map(|location| location.common_identity);
-        let worktrees = self
-            .services
-            .repositories
-            .as_ref()
+        let worktrees = Some(&self.services.repositories)
             .map(|access| {
                 access
                     .registrations
@@ -356,10 +353,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let assignment_ok = self
-            .services
-            .repositories
-            .as_ref()
-            .zip(self.registration(watch.worktree))
+            .registration(watch.worktree)
+            .map(|registration| (&self.services.repositories, registration))
             .is_some_and(|(access, registration)| {
                 access
                     .service

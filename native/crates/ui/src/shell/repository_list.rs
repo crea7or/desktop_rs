@@ -32,9 +32,7 @@ impl Shell {
     /// Reads every registered repository's origin, ahead/behind and changes in the
     /// background, replacing the previous summaries when done.
     pub(super) fn refresh_repository_summaries(&mut self, cx: &mut Context<Self>) {
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = Arc::clone(&access.service);
         let registrations = access.registrations.clone();
         let token = CancelToken::default();

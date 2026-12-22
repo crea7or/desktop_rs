@@ -43,9 +43,7 @@ impl Shell {
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let git = access.service.clone();
         let mut registrations = access.registrations.clone();
         registrations.sort_by(|left, right| left.path.cmp(&right.path));
@@ -122,9 +120,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let git = access.service.clone();
         let Some(service) = self.services.github.clone() else {
             return;
@@ -182,13 +178,7 @@ impl Shell {
                     if !matching? {
                         return Err("The repository's GitHub origin changed.".to_owned());
                     }
-                    let fresh = shell
-                        .services
-                        .repositories
-                        .as_ref()
-                        .ok_or("Repository access is unavailable.")?
-                        .service
-                        .clone();
+                    let fresh = shell.services.repositories.service.clone();
                     let current = fresh.github_assignment(&row.registration, &account.origin)?;
                     if current.as_ref().map(|value| value.id)
                         != row.assigned.as_ref().map(|value| value.id)

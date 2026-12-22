@@ -76,13 +76,12 @@ impl Shell {
     }
 
     fn review_fork_workflow(&mut self, approve: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(watch), Some(service), Some(access)) = (
-            self.visible_check_watch(),
-            self.services.github.clone(),
-            self.services.repositories.as_ref(),
-        ) else {
+        let (Some(watch), Some(service)) =
+            (self.visible_check_watch(), self.services.github.clone())
+        else {
             return;
         };
+        let access = &self.services.repositories;
         let Some(registration) = self.registration(watch.worktree).cloned() else {
             return;
         };

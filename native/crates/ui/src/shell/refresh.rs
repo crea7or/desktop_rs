@@ -17,8 +17,6 @@ impl Shell {
         }
         if self.activity().busy() {
             self.refresh_pending = true;
-        } else if self.services.repositories.is_none() {
-            self.load(repository, window, cx);
         } else if self.session_task.is_some() {
             self.invalidate_worktree_review(cx);
             self.refresh_pending = true;
@@ -47,7 +45,7 @@ impl Shell {
         let remote_reader = (!self.remote_facts.contains_key(&repository))
             .then(|| {
                 let github = self.services.github.clone()?;
-                let git = self.services.repositories.as_ref()?.service.clone();
+                let git = self.services.repositories.service.clone();
                 Some((github, git, registration.clone()?))
             })
             .flatten();
@@ -166,9 +164,7 @@ impl Shell {
         let Some(registration) = self.registration(repository).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = Arc::clone(&access.service);
         let executor = cx.background_executor().clone();
         let cancel = CancelToken::default();
@@ -238,9 +234,7 @@ impl Shell {
         {
             return;
         }
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = Arc::clone(&access.service);
         let target = worktree.clone();
         let (events, receiver) = async_channel::bounded(1);

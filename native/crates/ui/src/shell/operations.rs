@@ -329,12 +329,8 @@ impl Shell {
             return;
         };
         let registration = self.active.and_then(|id| self.registration(id)).cloned();
-        let service = self
-            .services
-            .repositories
-            .as_ref()
-            .map(|access| Arc::clone(&access.service));
-        let (Some(registration), Some(service)) = (registration, service) else {
+        let service = Arc::clone(&self.services.repositories.service);
+        let Some(registration) = registration else {
             return;
         };
         let range = desktop_core::ComparisonRange {
@@ -566,9 +562,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         self.notice = Some("Reviewing the Git operation…".into());
         let service = access.service.clone();
         let worker = cx.background_spawn(async move {

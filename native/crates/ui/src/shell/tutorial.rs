@@ -82,14 +82,7 @@ impl Shell {
     }
 
     fn create_tutorial_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(repository) = self
-            .services
-            .repositories
-            .as_ref()
-            .map(|access| access.service.clone())
-        else {
-            return;
-        };
+        let repository = self.services.repositories.service.clone();
         if self.settings.github_tutorial.is_some() || self.activity().busy() {
             return;
         }
@@ -284,14 +277,7 @@ impl Shell {
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(git) = self
-            .services
-            .repositories
-            .as_ref()
-            .map(|access| access.service.clone())
-        else {
-            return;
-        };
+        let git = self.services.repositories.service.clone();
         let Some(state) = self
             .settings
             .github_tutorial

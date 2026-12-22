@@ -344,12 +344,10 @@ impl Shell {
         if self.activity().busy() || self.overlay != Some(Overlay::CopilotSuggestion) {
             return;
         }
-        let (Some(source), Some(access)) = (
-            self.services.assisted.clone(),
-            self.services.repositories.as_ref(),
-        ) else {
+        let Some(source) = self.services.assisted.clone() else {
             return;
         };
+        let access = &self.services.repositories;
         let Some(SuggestionPanel::Consent(request)) = self.dialog.copilot_suggestion.take() else {
             return;
         };

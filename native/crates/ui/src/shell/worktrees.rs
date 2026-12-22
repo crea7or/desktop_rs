@@ -6,9 +6,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         self.open(Overlay::Worktrees, window, cx);
         self.dialog.worktree_list = None;
@@ -230,9 +228,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         self.dismiss(window, cx);
         self.notice = Some("Updating the linked worktree…".into());
@@ -252,11 +248,11 @@ impl Shell {
                     }
                     Ok(WorktreeEditResult::Removed(id)) => {
                         if let Some(id) = id {
-                            if let Some(access) = &mut shell.services.repositories {
-                                access
-                                    .registrations
-                                    .retain(|registration| registration.id != id);
-                            }
+                            shell
+                                .services
+                                .repositories
+                                .registrations
+                                .retain(|registration| registration.id != id);
                             shell.unavailable_repositories.remove(&id);
                         }
                         "Linked worktree removed. Its branch remains in Git.".into()
@@ -310,9 +306,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         let request = CreateWorktree {
             path: self.search.read(cx).value().trim().into(),

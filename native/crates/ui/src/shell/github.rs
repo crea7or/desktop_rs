@@ -125,10 +125,10 @@ impl Shell {
         {
             return;
         }
-        let (Some(github), Some(access)) = (&self.services.github, &self.services.repositories)
-        else {
+        let Some(github) = &self.services.github else {
             return;
         };
+        let access = &self.services.repositories;
         self.next_github_prune = Some((
             registration.id,
             std::time::Instant::now() + std::time::Duration::from_secs(4 * 60 * 60),
@@ -233,9 +233,7 @@ impl Shell {
     }
 
     fn review_github_prune(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let git = access.service.clone();
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
@@ -280,11 +278,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(service), Some(access)) = (&self.services.github, &self.services.repositories)
-        else {
+        let Some(service) = &self.services.github else {
             self.report_open_error("GitHub services are unavailable on this host.".into(), cx);
             return;
         };
+        let access = &self.services.repositories;
         let (service, git) = (service.clone(), access.service.clone());
         let mut registrations = access.registrations.clone();
         let active = self.active;
@@ -397,9 +395,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)) else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let tutorial_worktree =
             self.settings.github_tutorial.as_ref().filter(|state| {
                 state.worktree == registration.id && state.completed_pull.is_none()
@@ -499,14 +495,7 @@ impl Shell {
             self.report_open_error("GitHub services are unavailable on this host.".into(), cx);
             return;
         };
-        let Some(git) = self
-            .services
-            .repositories
-            .as_ref()
-            .map(|access| access.service.clone())
-        else {
-            return;
-        };
+        let git = self.services.repositories.service.clone();
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
@@ -1068,7 +1057,7 @@ impl Shell {
                     .object
                     .clone();
                 let registration = self.active.and_then(|id| self.registration(id))?.clone();
-                let git = self.services.repositories.as_ref()?.service.clone();
+                let git = self.services.repositories.service.clone();
                 Some((
                     git,
                     registration,

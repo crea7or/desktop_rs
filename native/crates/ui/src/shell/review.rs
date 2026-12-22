@@ -832,12 +832,8 @@ impl Shell {
             return;
         }
         let registration = self.active.and_then(|id| self.registration(id)).cloned();
-        let service = self
-            .services
-            .repositories
-            .as_ref()
-            .map(|access| Arc::clone(&access.service));
-        let (Some(registration), Some(service)) = (registration, service) else {
+        let service = Arc::clone(&self.services.repositories.service);
+        let Some(registration) = registration else {
             return;
         };
         self.diff.update(cx, |diff, cx| {

@@ -68,9 +68,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         if let Some((_, cancel)) = self.ignore.task.take() {
             cancel.cancel();
@@ -108,9 +106,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         let text = self.ignore.editor.read(cx).value().to_string();
         let saved = text.clone();

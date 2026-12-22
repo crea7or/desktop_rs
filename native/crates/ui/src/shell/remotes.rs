@@ -73,9 +73,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         self.dismiss(window, cx);
         self.open(Overlay::PendingTags, window, cx);
@@ -170,9 +168,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         self.dismiss(window, cx);
         self.notice = Some("Reviewing the destination…".into());
@@ -327,9 +323,7 @@ impl Shell {
         else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         self.dismiss(window, cx);
         let worker = cx.background_spawn(async move {
@@ -381,9 +375,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         self.dismiss(window, cx);
         self.notice = Some("Checking remote configuration…".into());
@@ -638,9 +630,7 @@ impl Shell {
         if self.activity().busy() || self.overlay != Some(Overlay::CloneLocal) {
             return;
         }
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         let branch = self.clone_branch.read(cx).value().trim().to_owned();
         let source = self.search.read(cx).value().trim().to_owned();
@@ -1067,9 +1057,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         if matches!(
             self.overlay,
@@ -1194,9 +1182,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(access) = &self.services.repositories else {
-            return;
-        };
+        let access = &self.services.repositories;
         let service = access.service.clone();
         let repository = registration.id;
         if let Some((_, cancel)) = self.dialog.remote_task.take() {

@@ -400,18 +400,18 @@ fn run() -> Result<()> {
     let github_check_poll_interval = None;
     #[cfg(all(windows, feature = "notification-fixture"))]
     let mut settings = settings;
-    let (sessions, repositories): (Arc<dyn SessionService>, Option<RepositoryAccess>) =
+    let (sessions, repositories): (Arc<dyn SessionService>, RepositoryAccess) =
         if options.exercise_simulated {
             // The foundation demo: in-memory repositories behind the real services.
             let demo = Arc::new(desktop_ui::demo::DemoRepositories { paced: true });
             (
                 demo.clone(),
-                Some(RepositoryAccess {
+                RepositoryAccess {
                     service: demo,
                     registrations: desktop_ui::demo::registrations(),
                     initial: None,
                     tool_label: "Demo repositories".into(),
-                }),
+                },
             )
         } else {
             let executable = resolve_git(options.git.as_deref(), &paths.resources)?;
@@ -464,17 +464,17 @@ fn run() -> Result<()> {
             );
             (
                 service.clone(),
-                Some(RepositoryAccess {
+                RepositoryAccess {
                     service,
                     registrations,
                     initial,
                     tool_label,
-                }),
+                },
             )
         };
     let write_diagnostics = diagnostics.clone();
     let github = desktop_platform::system_curl()
-        .filter(|_| repositories.is_some() && !options.exercise_simulated)
+        .filter(|_| !options.exercise_simulated)
         .map(|executable| {
             #[cfg(all(windows, feature = "notification-fixture"))]
             if let Some(fixture) = &fixture {

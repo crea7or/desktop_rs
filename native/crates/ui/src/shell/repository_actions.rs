@@ -89,7 +89,7 @@ impl Shell {
     }
 
     pub(super) fn shortcut_new_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.services.repositories.is_some() && self.activity().navigable() {
+        if self.activity().navigable() {
             self.open_create_local(window, cx);
         }
     }
@@ -99,7 +99,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if cfg!(windows) && self.services.repositories.is_some() && self.activity().navigable() {
+        if cfg!(windows) && self.activity().navigable() {
             self.open_clone_local(window, cx);
         }
     }
@@ -380,7 +380,6 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let idle = self.activity().navigable();
-        let real = self.services.repositories.is_some();
         let mut actions: Vec<gpui::AnyElement> = Vec::new();
         if self.services.github.is_some() {
             actions.push(
@@ -396,7 +395,7 @@ impl Shell {
                 .into_any_element(),
             );
         }
-        if cfg!(windows) && real {
+        if cfg!(windows) {
             actions.push(
                 large_action(
                     "clone-empty",
@@ -410,7 +409,7 @@ impl Shell {
                 .into_any_element(),
             );
         }
-        if real {
+        {
             actions.push(
                 large_action(
                     "create-local-empty",
@@ -440,11 +439,7 @@ impl Shell {
             large_action(
                 "choose-demo",
                 Octicon::REPO,
-                if real {
-                    "Choose a recent repository…"
-                } else {
-                    "Choose a simulated repository"
-                },
+                "Choose a recent repository…",
                 false,
                 self.command_enabled(Command::Repositories),
                 colors,
@@ -452,32 +447,6 @@ impl Shell {
             )
             .into_any_element(),
         );
-        if !real {
-            actions.push(
-                large_action(
-                    "tutorial",
-                    Octicon::MORTAR_BOARD,
-                    "Resume local tutorial",
-                    false,
-                    idle,
-                    colors,
-                    cx.listener(|this, _, window, cx| {
-                        this.settings.tutorial_step =
-                            this.settings.tutorial_step.saturating_add(1).min(2);
-                        this.notice = Some(
-                            match this.settings.tutorial_step {
-                                1 => "Choose a simulated repository to see Changes and History.",
-                                _ => "Open Changes and try a simulated submission.",
-                            }
-                            .into(),
-                        );
-                        this.queue_save(window, cx);
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-            );
-        }
         div()
             .id("no-repositories")
             .relative()
@@ -527,12 +496,9 @@ impl Shell {
                                     .font_weight(gpui::FontWeight::LIGHT)
                                     .child(text!("Let's get started!")),
                             )
-                            .child(text!(if real {
-                                "Add a repository to start collaborating"
-                            } else {
-                                "Choose a simulated repository to try the app"
-                            }))
-                            .when_some(self.services.repositories.as_ref(), |header, access| {
+                            .child(text!("Add a repository to start collaborating"))
+                            .map(|header| {
+                                let access = &self.services.repositories;
                                 header.child(
                                     div()
                                         .pt_1()
@@ -550,7 +516,7 @@ impl Shell {
                             .flex_col()
                             .gap(px(10.))
                             .children(actions)
-                            .when(real, |pane| {
+                            .map(|pane| {
                                 pane.child(
                                     div()
                                         .id("drag-drop-info")

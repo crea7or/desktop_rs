@@ -71,8 +71,7 @@ impl Shell {
         let base_title = match overlay {
             Overlay::Menu => "Application menu",
             Overlay::Repositories => "Choose repository",
-            Overlay::Branches if self.services.repositories.is_some() => "Repository references",
-            Overlay::Branches => "Choose branch",
+            Overlay::Branches => "Repository references",
             Overlay::PullRequests => "Pull requests",
             Overlay::GitHubTutorial => "GitHub tutorial",
             Overlay::CompareBranches => "Compare with branch",
@@ -255,11 +254,8 @@ impl Shell {
             _ => 520.,
         };
         let description = match overlay {
-            Overlay::Branches if self.services.repositories.is_some() => {
-                "Filter local branches, remote-tracking branches and tags."
-            }
+            Overlay::Branches => "Filter local branches, remote-tracking branches and tags.",
             Overlay::Repositories
-            | Overlay::Branches
             | Overlay::CompareBranches
             | Overlay::MergeBranches
             | Overlay::SquashBranches
@@ -703,7 +699,6 @@ impl Shell {
             && self.folder_prompt.is_none()
             && !self.registration_edit
             && !self.quitting;
-        let real = self.services.repositories.is_some();
         let name = self
             .missing_registration()
             .map(super::inspection::registration_label)
@@ -732,11 +727,7 @@ impl Shell {
                             .role(Role::Heading)
                             .text_size(px(20.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(text!(if real {
-                                format!("Can't find \"{name}\"")
-                            } else {
-                                "This simulated repository is missing.".into()
-                            })),
+                            .child(text!(format!("Can't find \"{name}\""))),
                     )
                     .child(
                         div()
@@ -879,7 +870,8 @@ impl Shell {
         };
         let mut list = div().id("picker-items").role(Role::List).flex().flex_col();
         if repositories {
-            if let Some(access) = &self.services.repositories {
+            {
+                let access = &self.services.repositories;
                 let matching: Vec<&Registration> = access
                     .registrations
                     .iter()
@@ -1498,17 +1490,14 @@ impl Shell {
                                 .prefix(octicon(Octicon::SEARCH, colors.muted).size(px(14.)))
                                 .aria_label(if repositories {
                                     "Filter repositories"
-                                } else if self.services.repositories.is_some() {
-                                    "Filter references"
                                 } else {
-                                    "Filter branches"
+                                    "Filter references"
                                 }),
                         ),
                     )
-                    .when(
-                        repositories && self.services.repositories.is_some(),
-                        |row| row.child(self.add_repository_button(colors, cx)),
-                    )
+                    .when(repositories, |row| {
+                        row.child(self.add_repository_button(colors, cx))
+                    })
                     .when(
                         overlay == Overlay::Branches && self.inspection().is_some(),
                         |row| {
@@ -2777,10 +2766,7 @@ impl Render for Shell {
             )
             .on_drop(
                 cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
-                    if this.services.repositories.is_some()
-                        && this.overlay.is_none()
-                        && this.command_enabled(Command::Browse)
-                    {
+                    if this.overlay.is_none() && this.command_enabled(Command::Browse) {
                         if let [path] = paths.0.as_slice() {
                             this.open_folder(RepositoryFolder::Dropped(path.clone()), window, cx);
                         } else {
@@ -2921,10 +2907,9 @@ impl Render for Shell {
                             },
                         ),
                     )
-                    .when(
-                        self.services.repositories.is_some() && self.inspection().is_some(),
-                        |toolbar| toolbar.child(self.sync_controls(!has_overlay, colors, cx)),
-                    ),
+                    .when(self.inspection().is_some(), |toolbar| {
+                        toolbar.child(self.sync_controls(!has_overlay, colors, cx))
+                    }),
             )
             .children(self.check_notice_view(colors, cx))
             .children(self.push_recovery_view(colors, cx))

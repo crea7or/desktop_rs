@@ -2424,6 +2424,8 @@ impl Shell {
             .child(
                 div()
                     .id("github-pull-title")
+                    .role(Role::Heading)
+                    .aria_level(2)
                     .flex()
                     .flex_wrap()
                     .gap_1()

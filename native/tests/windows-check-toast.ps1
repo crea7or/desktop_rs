@@ -251,13 +251,13 @@ try {
         Select-String -LiteralPath (Join-Path $profile 'diagnostics.log') -Pattern '^activation_received$' -Quiet
     })
     $null = Control 'Options'
-    if (Find-Control '' 'github-pull-title') { throw 'The notification replaced an open modal.' }
+    if (Find-Control 'Controlled native toast routing #9') { throw 'The notification replaced an open modal.' }
     Invoke-Control 'Cancel' 'dialog-close'
     $deadline = (Get-Date).AddSeconds(24)
     do {
-        $pull = Find-Control '' 'github-pull-title'
-        $title = Find-Control '#9 Controlled native toast routing'
-        if ((Find-Control 'watched') -and ($title -or ($pull -and $pull.Current.Name -eq '#9 Controlled native toast routing'))) {
+        # The pull request detail's heading: the title, then its number.
+        $title = Find-Control 'Controlled native toast routing #9'
+        if ((Find-Control 'watched') -and $title) {
             Write-Output 'PASS Windows toast click queued behind Options and opened PR 9 in the watched worktree'
             if ($VerifyReconnect) { Test-CheckReconnect }
             return
@@ -265,7 +265,7 @@ try {
         Start-Sleep -Milliseconds 100
     } while ((Get-Date) -lt $deadline)
     $window.FindAll($descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object {
-        $_.Current.Name -match 'watched|unrelated|pull request|Controlled|check|fixture' -or $_.Current.AutomationId -eq 'github-pull-title'
+        $_.Current.Name -match 'watched|unrelated|pull request|Controlled|check|fixture'
     } | ForEach-Object { Write-Output "$($_.Current.AutomationId) | $($_.Current.Name)" }
     throw 'The activated toast did not navigate to the watched pull request.'
 } finally {

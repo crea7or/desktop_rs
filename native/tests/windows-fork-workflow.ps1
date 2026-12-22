@@ -52,6 +52,22 @@ public static class FixtureWindowClick {
 }
 '@
 
+function Close-Foldout {
+    # A click outside a toolbar foldout closes it, as in Desktop: post one near the bottom right.
+    $handle = [IntPtr]$window.Current.NativeWindowHandle
+    $bounds = $window.Current.BoundingRectangle
+    $point = [FixtureWindowClick+Point]::new()
+    $point.X = [int]($bounds.Right - 40)
+    $point.Y = [int]($bounds.Bottom - 40)
+    if (![FixtureWindowClick]::ScreenToClient($handle, [ref]$point)) { throw 'The fixture window has no client area.' }
+    $location = [IntPtr]::new(($point.Y -shl 16) -bor ($point.X -band 65535))
+    if (![FixtureWindowClick]::PostMessage($handle, 0x201, [IntPtr]::new(1), $location) -or
+        ![FixtureWindowClick]::PostMessage($handle, 0x202, [IntPtr]::Zero, $location)) {
+        throw 'Could not click outside the foldout.'
+    }
+    $null = Wait-For 'the foldout to close' { !(Find-Control '' 'pull-requests') }
+}
+
 function Click-Control([string]$Id) {
     $target = Wait-For "clickable $Id" {
         $control = Find-Control '' $Id
@@ -115,8 +131,8 @@ try {
         Test-PublicationReconnect
         return
     }
-    Invoke-Control '#9 Controlled native toast routing · Unknown author'
-    $null = Control '#9 Controlled native toast routing'
+    Invoke-Control '#9 Controlled native toast routing' 'github-pull-9'
+    $null = Control 'Controlled native toast routing #9'
     Invoke-Control 'Review fork workflows…' 'list-fork-workflows'
     $null = Wait-For 'the controlled Actions lookup' { Test-Path -LiteralPath (Join-Path $root 'workflow-read') }
     Invoke-Control 'Fixture fork build · run 77 · attempt 1' 'select-fork-workflow-0'
@@ -126,9 +142,10 @@ try {
     $null = Wait-For 'the checked workflow approval receipt' {
         (Test-Path -LiteralPath $receipt) -and (Get-Content -LiteralPath $receipt -Raw).Trim() -eq '77'
     }
-    $null = Control '#9 Controlled native toast routing'
+    $null = Control 'Controlled native toast routing #9'
     Write-Output 'PASS Windows PR review approved exactly one controlled fork workflow after confirmation.'
-    Invoke-Control 'Cancel' 'dialog-close'
+    # The pull requests foldout has no Cancel: a click outside closes it, so links open again.
+    Close-Foldout
     Send-Link '&branch=feature%2Fapproval-link&filepath=README.md'
     Send-Link '&branch=feature%2Fapproval-link&filepath=README.md'
     $null = Control 'Linked branch: feature/approval-link'

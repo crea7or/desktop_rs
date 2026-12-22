@@ -1781,36 +1781,111 @@ impl Shell {
                         })
                         .map(|pull| {
                             let number = pull.number;
-                            let draft = if pull.draft { " · Draft" } else { "" };
-                            let current = if self.is_current_pull(pull, state) {
-                                " · Current branch"
-                            } else {
-                                ""
-                            };
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(self.github_avatar(
-                                    &pull.author,
-                                    pull.author_avatar.as_deref(),
-                                    colors,
-                                ))
-                                .child(
-                                    button(
-                                        ("github-pull", number as usize),
-                                        format!(
-                                            "#{number} {}{draft}{current} · {}",
-                                            pull.title, pull.author
-                                        ),
-                                        !loading,
-                                        colors,
-                                        cx.listener(move |shell, _, window, cx| {
-                                            shell.load_pull_requests(Some(number), window, cx)
-                                        }),
-                                    )
-                                    .text_left(),
+                            let current = self.is_current_pull(pull, state);
+                            // Desktop's pull request row: title (dimmed for drafts), then
+                            // "#N opened … by author".
+                            let opened = pull.created_at.as_deref().map(|when| {
+                                crate::time::display(
+                                    when,
+                                    matches!(
+                                        self.settings.value(desktop_core::Key::AbsoluteDates),
+                                        desktop_core::Value::Toggle(true)
+                                    ),
                                 )
+                            });
+                            let subtitle = match &opened {
+                                Some(when) => format!("#{number} opened {when} by {}", pull.author),
+                                None => format!("#{number} by {}", pull.author),
+                            };
+                            let label = format!(
+                                "#{number} {}{}{} · {}",
+                                pull.title,
+                                if pull.draft { " · Draft" } else { "" },
+                                if current { " · Current branch" } else { "" },
+                                pull.author
+                            );
+                            crate::controls::plain_button_frame(
+                                ("github-pull", number as usize),
+                                label,
+                                !loading,
+                                colors,
+                                cx.listener(move |shell, _, window, cx| {
+                                    shell.load_pull_requests(Some(number), window, cx)
+                                }),
+                            )
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px(px(8.))
+                            .py(px(6.))
+                            .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+                            .when(current, |row| row.bg(colors.selected))
+                            .hover(|row| row.bg(colors.hover))
+                            .child(crate::controls::octicon(
+                                if pull.draft {
+                                    crate::controls::Octicon::GIT_PULL_REQUEST_DRAFT
+                                } else {
+                                    crate::controls::Octicon::GIT_PULL_REQUEST
+                                },
+                                if pull.draft {
+                                    colors.muted
+                                } else {
+                                    colors.status_new
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .when(pull.draft, |title| {
+                                                        title.text_color(colors.muted)
+                                                    })
+                                                    .child(gpui::Text::new_inaccessible(
+                                                        pull.title.clone().into(),
+                                                    )),
+                                            )
+                                            .when(pull.draft, |row| {
+                                                row.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .px(px(5.))
+                                                        .rounded_full()
+                                                        .border_1()
+                                                        .border_color(colors.border_strong)
+                                                        .text_size(px(
+                                                            crate::controls::metrics::FONT_SIZE_SM,
+                                                        ))
+                                                        .text_color(colors.muted)
+                                                        .child(gpui::Text::new_inaccessible(
+                                                            "Draft".into(),
+                                                        )),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                            .text_color(colors.muted)
+                                            .child(gpui::Text::new_inaccessible(subtitle.into())),
+                                    ),
+                            )
+                            .child(self.github_avatar(
+                                &pull.author,
+                                pull.author_avatar.as_deref(),
+                                colors,
+                            ))
                         }),
                 )
                 .into_any_element()

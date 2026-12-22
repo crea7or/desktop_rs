@@ -964,6 +964,7 @@ struct Pull {
     body: Option<String>,
     draft: Option<bool>,
     state: String,
+    created_at: Option<String>,
     base: Branch,
     head: Branch,
 }
@@ -994,6 +995,7 @@ impl Pull {
             author_avatar: self.user.as_ref().and_then(|user| user.avatar_url.clone()),
             draft: self.draft.unwrap_or_default(),
             open: self.state == "open",
+            created_at: self.created_at.as_deref().map(short_text),
             base_repository_id: base.id,
             base: self.base.name.clone(),
             base_tip: oid(&self.base.sha)?,

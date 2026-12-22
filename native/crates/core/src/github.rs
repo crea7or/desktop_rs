@@ -144,6 +144,8 @@ pub struct GitHubPullRequest {
     pub author_avatar: Option<String>,
     pub draft: bool,
     pub open: bool,
+    /// When it was opened, as GitHub's ISO 8601 timestamp.
+    pub created_at: Option<String>,
     pub base_repository_id: u64,
     pub base: String,
     pub base_tip: ObjectId,

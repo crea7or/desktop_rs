@@ -227,13 +227,18 @@ impl Git {
                     .into(),
             );
         }
-        if !self.unpublished(worktree, expected, head, cancel)? {
-            return Err("Undo is available for ordinary commits without an upstream or local publication markers.".into());
+        // As in Desktop, a commit that is not on a remote can be undone on a branch with an
+        // upstream too. Unlike Desktop, one that a tag, another branch or a publication
+        // marker also holds is kept.
+        if !self.local_only(worktree, expected, head, cancel)? {
+            return Err(
+                "Undo is available for commits that are not on a remote, a tag or another branch."
+                    .into(),
+            );
         }
+        // A merge commit is undone to its first parent, as Desktop does after its warning: the
+        // merged changes return to the working tree.
         let (_, parents) = self.commit_shape(worktree, head, cancel)?;
-        if parents.len() > 1 {
-            return Err("Merge commit undo requires the advanced history workflow.".into());
-        }
         let parent = parents.first();
         let root = &worktree.root;
         let message = self

@@ -114,8 +114,11 @@ foreach ($name in $surfaces.Keys) {
         $deadline = (Get-Date).AddSeconds(20)
         while (-not $script:window -and (Get-Date) -lt $deadline) {
             Start-Sleep -Milliseconds 200
+            # The process also owns a console window: take the one GPUI draws in.
             $script:window = $element::RootElement.FindFirst([Windows.Automation.TreeScope]::Children,
-                (New-Object Windows.Automation.PropertyCondition($element::ProcessIdProperty, $process.Id)))
+                (New-Object Windows.Automation.AndCondition(
+                    (New-Object Windows.Automation.PropertyCondition($element::ProcessIdProperty, $process.Id)),
+                    (New-Object Windows.Automation.PropertyCondition($element::ClassNameProperty, 'Zed::Window')))))
         }
         if (-not $script:window) { throw 'The app window did not appear.' }
         $script:handle = [IntPtr]$script:window.Current.NativeWindowHandle
@@ -134,6 +137,10 @@ foreach ($name in $surfaces.Keys) {
             [void][CaptureWindow]::MoveWindow($script:handle, $x, $y, $w, $h, $true)
         }
         Start-Sleep -Seconds 2
+        # A new profile opens on the welcome flow: skip sign-in and keep Git's identity.
+        foreach ($step in 'Skip this step', 'Finish') {
+            if (Find $step) { Act $step }
+        }
         & $surfaces[$name]
         # Let loading text settle and animations finish.
         Start-Sleep -Milliseconds 3500

@@ -7395,3 +7395,90 @@ fn distinguishes_linked_detached_unborn_bare_and_cancelled_reads() {
         Err(Error::Cancelled)
     ));
 }
+
+#[test]
+fn undo_takes_back_unpushed_commits_on_a_tracking_branch_and_merges() {
+    use desktop_core::{LocalAction, LocalOutcome, LocalRequest};
+    let fixture = Fixture::new();
+    let origin = fixture.scratch.path().join("undo origin");
+    let root = fixture.scratch.path().join("undo clone");
+    fs::create_dir(&origin).unwrap();
+    fixture.run(&origin, &["init", "--bare", "--initial-branch=main"]);
+    fs::create_dir(&root).unwrap();
+    fixture.run(&root, &["init", "--initial-branch=main"]);
+    for (key, value) in [
+        ("user.name", "Undo Author"),
+        ("user.email", "undo@example.invalid"),
+        ("core.autocrlf", "false"),
+        ("commit.gpgsign", "false"),
+        ("core.hooksPath", "fixture-no-hooks"),
+    ] {
+        fixture.run(&root, &["config", "--local", key, value]);
+    }
+    fs::write(root.join("file.txt"), "base\n").unwrap();
+    fixture.run(&root, &["add", "file.txt"]);
+    fixture.run(&root, &["commit", "-m", "Published"]);
+    fixture.run(
+        &root,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    fixture.run(&root, &["push", "-u", "origin", "main"]);
+    let published = fixture.run(&root, &["rev-parse", "HEAD"]);
+
+    let token = CancelToken::default();
+    let worktree = fixture.git.discover(&root, &token).unwrap();
+    let inspect = || {
+        fixture
+            .git
+            .inspect(worktree.clone(), &token)
+            .unwrap()
+            .status
+    };
+    let undo = || {
+        fixture.git.mutate_local(
+            &worktree,
+            &LocalRequest {
+                expected: inspect(),
+                action: LocalAction::UndoCommit,
+            },
+            &token,
+        )
+    };
+
+    // A merge of a side branch, not yet pushed, on a branch that tracks origin/main.
+    fixture.run(&root, &["checkout", "-b", "side"]);
+    fs::write(root.join("side.txt"), "side\n").unwrap();
+    fixture.run(&root, &["add", "side.txt"]);
+    fixture.run(&root, &["commit", "-m", "Side work"]);
+    fixture.run(&root, &["checkout", "main"]);
+    fs::write(root.join("file.txt"), "base\nlocal\n").unwrap();
+    fixture.run(&root, &["commit", "-am", "Local work"]);
+    let local = fixture.run(&root, &["rev-parse", "HEAD"]);
+    fixture.run(&root, &["merge", "--no-ff", "-m", "Merge side", "side"]);
+    fixture.run(&root, &["branch", "-D", "side"]);
+    assert!(inspect().upstream.is_some());
+
+    let undone = undo();
+    assert!(
+        matches!(undone, LocalOutcome::Undone { ref summary, .. } if summary == "Merge side"),
+        "{undone:?}"
+    );
+    assert_eq!(fixture.run(&root, &["rev-parse", "HEAD"]), local);
+    assert_eq!(fs::read(root.join("side.txt")).unwrap(), b"side\n");
+
+    fixture.run(&root, &["add", "side.txt"]);
+    fixture.run(&root, &["stash"]);
+    let undone = undo();
+    assert!(
+        matches!(undone, LocalOutcome::Undone { ref summary, .. } if summary == "Local work"),
+        "{undone:?}"
+    );
+    assert_eq!(fixture.run(&root, &["rev-parse", "HEAD"]), published);
+    assert_eq!(fs::read(root.join("file.txt")).unwrap(), b"base\nlocal\n");
+
+    // The pushed commit stays.
+    fixture.run(&root, &["checkout", "--", "file.txt"]);
+    let refused = undo();
+    assert!(matches!(refused, LocalOutcome::Refused(_)), "{refused:?}");
+    assert_eq!(fixture.run(&root, &["rev-parse", "HEAD"]), published);
+}

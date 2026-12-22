@@ -7,6 +7,8 @@
 
 use super::local::CommitScope;
 use super::*;
+use crate::controls::metrics;
+use desktop_core::Inspection;
 use gpui::{EventEmitter, Point};
 
 const SUMMARY_HINT: &str = "Great commit summaries contain fewer than 50 characters. Place extra information in the description field.";
@@ -524,6 +526,116 @@ impl Shell {
         self.commit.update(cx, |form, _| form.set_context(context));
     }
 
+    /// Desktop's undo bar under the commit button: the newest commit that is not on a remote,
+    /// unless a tag points at it, an operation is in progress or the draft amends.
+    pub(super) fn undo_commit_bar(
+        &self,
+        inspection: &Inspection,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let commit = latest_local_commit(inspection)?;
+        if inspection.operation.is_some() || self.commit.read(cx).draft.amend {
+            return None;
+        }
+        let enabled = active && !self.activity().busy();
+        let when = crate::time::display(&commit.authored_at, None);
+        Some(
+            div()
+                .id("undo-commit")
+                .role(Role::Group)
+                .aria_label("Undo commit")
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .border_t_1()
+                .border_color(colors.border)
+                .bg(colors.surface_alt)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .py(px(5.))
+                        .pl(px(10.))
+                        .mr(px(5.))
+                        .text_size(px(metrics::FONT_SIZE_SM))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(colors.muted)
+                                .child(format!("Committed {when}")),
+                        )
+                        .child(div().truncate().child(commit.summary.clone())),
+                )
+                .child(
+                    div().flex_none().p(px(10.)).pl_0().child(
+                        button(
+                            "undo-commit-button",
+                            "Undo",
+                            enabled,
+                            colors,
+                            cx.listener(|shell, _, window, cx| {
+                                shell.undo_latest_commit(window, cx)
+                            }),
+                        )
+                        .text_size(px(metrics::FONT_SIZE_SM))
+                        .px(px(5.))
+                        .when(!enabled, |button| {
+                            button.tooltip(|window, cx| {
+                                gpui_component::tooltip::Tooltip::new(
+                                    "Undo is disabled while the repository is being updated",
+                                )
+                                .build(window, cx)
+                            })
+                        }),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Desktop's Undo: asks first for a merge commit, or when the working tree has changes
+    /// and the "Undo commit" prompt is on; otherwise undoes at once.
+    pub(super) fn undo_latest_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(inspection) = self.inspection().cloned() else {
+            return;
+        };
+        let Some(commit) = latest_local_commit(&inspection) else {
+            return;
+        };
+        let merge = commit.parents.len() > 1;
+        let dirty = !inspection.status.changes.is_empty();
+        let prompt = matches!(
+            self.settings.value(Key::PromptUndoCommit),
+            Value::Toggle(true)
+        );
+        if merge || (dirty && prompt) {
+            const MERGE: &str = "Undoing a merge commit will apply the changes from the merge into your working directory, and committing again will create an entirely new commit. This means you will lose the merge commit and, as a result, commits from the merged branch could disappear from this branch.";
+            let detail = match (merge, dirty) {
+                (false, _) => "You have changes in progress. Undoing the commit might result in some of these changes being lost. Do you want to continue anyway?".to_owned(),
+                (true, false) => format!("{MERGE}\n\nDo you want to continue anyway?"),
+                (true, true) => format!("You have changes in progress. Undoing the merge commit might result in some of these changes being lost.\n\n{MERGE}\n\nDo you want to continue anyway?"),
+            };
+            self.confirm_local(desktop_core::LocalAction::UndoCommit, detail, window, cx);
+            return;
+        }
+        if self.activity().busy() || inspection.operation.is_some() {
+            return;
+        }
+        let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
+            return;
+        };
+        let request = LocalRequest {
+            expected: inspection.status.clone(),
+            action: desktop_core::LocalAction::UndoCommit,
+        };
+        self.execute_local_request(registration, request, window, cx);
+    }
+
     pub(super) fn commit_form_view(&self) -> gpui::AnyElement {
         self.commit.clone().into_any_element()
     }
@@ -544,4 +656,19 @@ impl Shell {
             CommitEvent::SuggestMessage => self.open_message_suggestion(window, cx),
         }
     }
+}
+
+/// The commit Desktop's undo bar offers: HEAD, when it is the newest commit, is not on a
+/// remote and no tag points at it.
+fn latest_local_commit(inspection: &Inspection) -> Option<&desktop_core::Commit> {
+    let head = inspection.status.head.as_ref()?;
+    let commit = inspection
+        .history
+        .commits
+        .first()
+        .filter(|commit| inspection.history.offset == 0 && &commit.id == head)?;
+    let tagged = inspection.refs.iter().any(|reference| {
+        reference.name.starts_with("refs/tags/") && reference.tag_commit.as_ref() == Some(head)
+    });
+    (inspection.history.local_only.contains(head) && !tagged).then_some(commit)
 }

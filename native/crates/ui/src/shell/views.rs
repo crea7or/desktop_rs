@@ -68,68 +68,78 @@ impl Shell {
             _ => None,
         };
         let is_popup = popup.is_some();
-        let base_title = match overlay {
-            Overlay::Menu => "Application menu",
-            Overlay::Repositories => "Choose repository",
-            Overlay::Branches => "Repository references",
-            Overlay::PullRequests => "Pull requests",
-            Overlay::GitHubTutorial => "GitHub tutorial",
-            Overlay::CompareBranches => "Compare with branch",
-            Overlay::MergeBranches => "Merge into current branch",
-            Overlay::SquashBranches => "Squash and merge into current branch",
-            Overlay::RebaseBranches => "Rebase current branch",
-            Overlay::HistoryDestination => match self.dialog.history_destination.as_ref() {
-                Some(super::operations::HistoryDestination::Reorder { .. }) => "Reorder commits",
-                Some(super::operations::HistoryDestination::PullRebase { .. }) => {
-                    "Review interactive rebase"
-                }
-                _ => "Cherry-pick commits",
-            },
-            Overlay::Worktrees => "Worktrees",
-            Overlay::CreateWorktree => "New linked worktree",
-            Overlay::MoveWorktree => "Move linked worktree",
-            Overlay::RemoveWorktree => "Remove linked worktree?",
-            Overlay::ChangeListOptions => "Change list options",
-            Overlay::RowMenu => self
-                .dialog
-                .row_menu
-                .as_ref()
-                .map_or("Row actions", |menu| menu.title()),
-            Overlay::ForgetMissing | Overlay::ForgetLocal => "Forget repository?",
-            Overlay::RepositoryAlias => "Repository alias",
-            // Desktop's names: Options on Windows and Linux, Settings on macOS.
-            Overlay::Preferences if cfg!(target_os = "macos") => "Settings",
-            Overlay::Preferences => "Options",
-            Overlay::ConfirmLocal
-                if self
+        let base_title =
+            match overlay {
+                Overlay::Menu => "Application menu",
+                Overlay::Repositories => "Choose repository",
+                Overlay::Branches => "Repository references",
+                Overlay::PullRequests => "Pull requests",
+                Overlay::GitHubTutorial => "GitHub tutorial",
+                Overlay::CompareBranches => "Compare with branch",
+                Overlay::MergeBranches => "Merge into current branch",
+                Overlay::SquashBranches => "Squash and merge into current branch",
+                Overlay::RebaseBranches => "Rebase current branch",
+                Overlay::HistoryDestination => match self.dialog.history_destination.as_ref() {
+                    Some(super::operations::HistoryDestination::Reorder { .. }) => {
+                        "Reorder commits"
+                    }
+                    Some(super::operations::HistoryDestination::PullRebase { .. }) => {
+                        "Review interactive rebase"
+                    }
+                    _ => "Cherry-pick commits",
+                },
+                Overlay::Worktrees => "Worktrees",
+                Overlay::CreateWorktree => "New linked worktree",
+                Overlay::MoveWorktree => "Move linked worktree",
+                Overlay::RemoveWorktree => "Remove linked worktree?",
+                Overlay::ChangeListOptions => "Change list options",
+                Overlay::RowMenu => self
                     .dialog
-                    .local_confirmation
+                    .row_menu
                     .as_ref()
-                    .is_some_and(|(_, request, _)| {
-                        matches!(request.action, desktop_core::LocalAction::ApplyAssisted(_))
-                    }) =>
-            {
-                "Review proposed commits"
-            }
-            Overlay::ConfirmLocal => "Confirm local Git action",
-            Overlay::AssistedConsent => "Review proposal request",
-            Overlay::CopilotSuggestion => self.suggestion_title(),
-            Overlay::LocalTools => "Local repository actions",
-            Overlay::Stashes => "Stashes",
-            Overlay::StashFiles => "Stashed changes",
-            Overlay::SyncActions => "Remote actions",
-            Overlay::Remotes => "Repository settings",
-            Overlay::PendingTags => "Pending remote tags",
-            Overlay::RemoteEditor => "Edit repository remote",
-            Overlay::Recovery => "Review interrupted Git write",
-            Overlay::CommitIdentity => "Commit identity",
-            Overlay::CreateLocal => "Create a new repository",
-            Overlay::CloneLocal => "Clone a repository",
-            Overlay::Credentials => "Sign in to Git",
-            Overlay::Error => "Action could not be completed",
-            Overlay::Quit => "Quit Desktop Native?",
-            Overlay::About => "About Desktop Native",
-        };
+                    .map_or("Row actions", |menu| menu.title()),
+                Overlay::ForgetMissing | Overlay::ForgetLocal => "Forget repository?",
+                Overlay::RepositoryAlias => "Repository alias",
+                // Desktop's names: Options on Windows and Linux, Settings on macOS.
+                Overlay::Preferences if cfg!(target_os = "macos") => "Settings",
+                Overlay::Preferences => "Options",
+                Overlay::ConfirmLocal
+                    if self.dialog.local_confirmation.as_ref().is_some_and(
+                        |(_, request, _)| {
+                            matches!(request.action, desktop_core::LocalAction::ApplyAssisted(_))
+                        },
+                    ) =>
+                {
+                    "Review proposed commits"
+                }
+                Overlay::ConfirmLocal
+                    if self.dialog.local_confirmation.as_ref().is_some_and(
+                        |(_, request, _)| {
+                            matches!(request.action, desktop_core::LocalAction::UndoCommit)
+                        },
+                    ) =>
+                {
+                    "Undo commit"
+                }
+                Overlay::ConfirmLocal => "Confirm local Git action",
+                Overlay::AssistedConsent => "Review proposal request",
+                Overlay::CopilotSuggestion => self.suggestion_title(),
+                Overlay::LocalTools => "Local repository actions",
+                Overlay::Stashes => "Stashes",
+                Overlay::StashFiles => "Stashed changes",
+                Overlay::SyncActions => "Remote actions",
+                Overlay::Remotes => "Repository settings",
+                Overlay::PendingTags => "Pending remote tags",
+                Overlay::RemoteEditor => "Edit repository remote",
+                Overlay::Recovery => "Review interrupted Git write",
+                Overlay::CommitIdentity => "Commit identity",
+                Overlay::CreateLocal => "Create a new repository",
+                Overlay::CloneLocal => "Clone a repository",
+                Overlay::Credentials => "Sign in to Git",
+                Overlay::Error => "Action could not be completed",
+                Overlay::Quit => "Quit Desktop Native?",
+                Overlay::About => "About Desktop Native",
+            };
         // Desktop names the current branch in the choose-branch dialog titles.
         let title: SharedString = match overlay {
             Overlay::MergeBranches if self.inspection().is_some() => {
@@ -3127,6 +3137,8 @@ fn local_action_label(action: &desktop_core::LocalAction) -> Option<&'static str
             HistoryEdit::Reorder { .. } => "Reorder commits",
         },
         LocalAction::CherryPickTo { .. } => "Cherry-pick",
+        // Desktop's undo warning continues; it has no separate confirmation otherwise.
+        LocalAction::UndoCommit => "Continue",
         LocalAction::EditRemote(review) => review.edit.label(),
         _ => return None,
     })

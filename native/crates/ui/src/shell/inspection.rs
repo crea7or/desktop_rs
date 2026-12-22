@@ -760,6 +760,7 @@ impl Shell {
                     .min_h_0()
                     .child(files)
                     .child(self.commit_form_view())
+                    .children(self.undo_commit_bar(inspection, active, colors, cx))
                     .into_any_element();
                 (sidebar, review)
             }

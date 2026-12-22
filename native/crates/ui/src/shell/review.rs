@@ -52,6 +52,8 @@ pub(super) struct ReviewState {
     options: [ViewOptions; 2],
     rows: Arc<[Row]>,
     highlights: Arc<Highlights>,
+    /// The changed characters of paired lines, Desktop's intra-line highlight.
+    inner: Arc<std::collections::HashMap<LineId, std::ops::Range<usize>>>,
     max_columns: usize,
     pub(super) included: BTreeSet<LineId>,
     include_anchor: Option<LineId>,
@@ -367,11 +369,15 @@ impl DiffView {
                         .highlights(worker_query.path().bytes(), || token.is_cancelled())
                 })
                 .unwrap_or_default();
-            (result, images, Arc::new(highlights))
+            let inner = result
+                .as_ref()
+                .map(|review| review.document.inner_changes())
+                .unwrap_or_default();
+            (result, images, Arc::new(highlights), Arc::new(inner))
         });
         let token = cancel.clone();
         let task = cx.spawn_in(window, async move |weak, cx| {
-            let (result, images, highlights) = worker.await;
+            let (result, images, highlights, inner) = worker.await;
             let result = result.map(Arc::new);
             if token.is_cancelled() {
                 return;
@@ -387,6 +393,7 @@ impl DiffView {
                         && a.images == b.images);
                 if !unchanged {
                     view.state.highlights = highlights;
+                    view.state.inner = inner;
                     view.state.notice = None;
                     view.state.included.clear();
                     view.state.include_anchor = None;

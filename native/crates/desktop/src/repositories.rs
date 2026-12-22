@@ -559,6 +559,20 @@ impl RepositoryReads for GitRepositories {
         .map_err(desktop_core::ServiceError::from)
     }
 
+    fn changed_paths_and_lines(
+        &self,
+        registration: &Registration,
+        commits: &[Commit],
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::ChangedPaths, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            self.git
+                .changed_paths_and_lines(&worktree, commits, cancel)
+                .map(|(changes, lines)| (changes, Some(lines)))
+        })
+        .map_err(desktop_core::ServiceError::from)
+    }
+
     fn watch(
         &self,
         worktree: &Worktree,

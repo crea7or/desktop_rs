@@ -90,6 +90,10 @@ pub struct Palette {
     pub diff_add_gutter: Hsla,
     pub diff_delete: Hsla,
     pub diff_delete_gutter: Hsla,
+    /// Desktop's `--diff-add-inner-background-color`: the changed characters of an added line.
+    pub diff_add_inner: Hsla,
+    /// Desktop's `--diff-delete-inner-background-color`.
+    pub diff_delete_inner: Hsla,
     pub diff_hunk: Hsla,
     pub diff_hunk_text: Hsla,
     /// `--diff-selected-background-color`: the gutter of a line included in the commit.
@@ -174,6 +178,8 @@ impl Palette {
                 diff_add_gutter: c(0x0b2611),
                 diff_delete: c(0x450c0f),
                 diff_delete_gutter: c(0x2f090a),
+                diff_add_inner: c(0x22863a),
+                diff_delete_inner: c(0xb31d28),
                 diff_hunk: c(0x1d2125),
                 diff_hunk_text: c(GRAY_400),
                 diff_selected: c(0x044289),
@@ -222,6 +228,8 @@ impl Palette {
                 diff_add_gutter: c(0xcdffd8),
                 diff_delete: c(RED_000),
                 diff_delete_gutter: c(RED_100),
+                diff_add_inner: c(0xacf2bd),
+                diff_delete_inner: c(0xfdb8c0),
                 diff_hunk: c(BLUE_000),
                 diff_hunk_text: c(GRAY_600),
                 diff_selected: c(0x2188ff),
@@ -283,6 +291,8 @@ impl Palette {
             diff_add_gutter: c(0x002a0b),
             diff_delete: c(0x4a0008),
             diff_delete_gutter: c(0x330005),
+            diff_add_inner: c(0x00702a),
+            diff_delete_inner: c(0x8a0012),
             diff_hunk: panel,
             diff_hunk_text: soft,
             diff_selected: cyan,

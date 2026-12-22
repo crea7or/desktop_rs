@@ -250,6 +250,9 @@ pub struct Shell {
     /// The commit form and its draft, its own entity.
     commit: Entity<commit_form::CommitForm>,
     inactive_drafts: HashMap<RepositoryId, CommitDraft>,
+    /// The active repository's GitHub repository, from its preferred remote, once read:
+    /// History links `#N` to its pull requests and shows its authors' pictures.
+    github_repository: Option<desktop_core::GitHubRepository>,
     local_task: Option<Task<()>>,
     sync_operation: Option<(desktop_core::SyncKind, CancelToken)>,
     clone_cancel: Option<CancelToken>,
@@ -548,6 +551,7 @@ impl Shell {
             welcome: Default::default(),
             commit,
             inactive_drafts: HashMap::new(),
+            github_repository: None,
             local_task: None,
             sync_operation: None,
             clone_cancel: None,
@@ -890,7 +894,57 @@ impl Shell {
             self.settings.last_repository = Some(repository);
             self.queue_save(window, cx);
         }
+        self.read_github_repository(repository, window, cx);
         self.read_session(repository, false, window, cx);
+    }
+
+    /// Identifies the repository on GitHub from its preferred remote (the current branch's
+    /// upstream remote, else `origin`), as the pull request list does.
+    fn read_github_repository(
+        &mut self,
+        repository: RepositoryId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.github_repository = None;
+        let (Some(github), Some(registration)) = (
+            self.services.github.clone(),
+            self.registration(repository).cloned(),
+        ) else {
+            return;
+        };
+        let git = Arc::clone(&self.services.repositories.service);
+        let worker = cx.background_spawn(async move {
+            let inventory = git
+                .collaboration_remotes(&registration, &CancelToken::default())
+                .ok()?;
+            let preferred = inventory
+                .upstream
+                .as_deref()
+                .and_then(|upstream| upstream.split_once('/'))
+                .map_or("origin", |(name, _)| name);
+            inventory
+                .remotes
+                .iter()
+                .filter_map(|entry| {
+                    let [address] = entry.fetch_urls.as_slice() else {
+                        return None;
+                    };
+                    github.identify_remote(&entry.name, address)
+                })
+                .min_by_key(|remote| (remote.name != preferred, remote.name.clone()))
+                .map(|remote| remote.repository)
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let found = worker.await;
+            let _ = weak.update(cx, |shell, cx| {
+                if shell.active == Some(repository) {
+                    shell.github_repository = found;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn open_folder(

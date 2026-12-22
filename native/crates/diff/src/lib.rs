@@ -96,11 +96,35 @@ pub enum Row {
         left: Option<LineId>,
         right: Option<LineId>,
     },
-    Fold {
+    /// A hunk as Git prints it with Desktop's three lines of context, cut from the wider
+    /// hunk the diff was read with. `hidden` unchanged lines before it are folded away;
+    /// `header` is its `@@ -old +new @@` span, absent for the fold after the last hunk.
+    Section {
         first: LineId,
-        count: usize,
+        hidden: usize,
+        header: Option<SectionHeader>,
     },
 }
+
+/// The line spans of a [`Row::Section`]: start and count on each side, as in `@@ -a,b +c,d @@`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionHeader {
+    pub old: (u32, u32),
+    pub new: (u32, u32),
+}
+
+impl fmt::Display for SectionHeader {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "@@ -{},{} +{},{} @@",
+            self.old.0, self.old.1, self.new.0, self.new.1
+        )
+    }
+}
+
+/// Desktop's context: lines kept around each change when the diff is not expanded.
+const CONTEXT: usize = 3;
 
 impl Document {
     pub fn parse(bytes: Vec<u8>) -> Result<Self, ParseError> {
@@ -282,6 +306,47 @@ impl Document {
         })
     }
 
+    /// Desktop's intra-line highlight: in each run of removed lines followed by added
+    /// lines of the same count, the n-th removed and n-th added line are paired, and the
+    /// bytes between their common prefix and common suffix are the changed part
+    /// (`app/src/ui/diff/side-by-side-diff.tsx`, `changed-range.ts`). Lines of
+    /// `MAX_INNER_LINE` bytes or more are left out, as Desktop does.
+    pub fn inner_changes(&self) -> std::collections::HashMap<LineId, Range<usize>> {
+        let mut changes = std::collections::HashMap::new();
+        for (file, change) in self.files.iter().enumerate() {
+            for (hunk, data) in change.hunks.iter().enumerate() {
+                let mut index = 0;
+                while index < data.lines.len() {
+                    if data.lines[index].kind == Kind::Context {
+                        index += 1;
+                        continue;
+                    }
+                    let start = index;
+                    while index < data.lines.len() && data.lines[index].kind != Kind::Context {
+                        index += 1;
+                    }
+                    let make = |line| LineId { file, hunk, line };
+                    let (removed, added): (Vec<_>, Vec<_>) =
+                        (start..index).partition(|line| data.lines[*line].kind == Kind::Removed);
+                    if removed.len() != added.len() {
+                        continue;
+                    }
+                    for (old, new) in removed.into_iter().zip(added) {
+                        let before = self.content(&data.lines[old]);
+                        let after = self.content(&data.lines[new]);
+                        if before.len() >= MAX_INNER_LINE || after.len() >= MAX_INNER_LINE {
+                            continue;
+                        }
+                        let (left, right) = relative_changes(before, after);
+                        changes.insert(make(old), left);
+                        changes.insert(make(new), right);
+                    }
+                }
+            }
+        }
+        changes
+    }
+
     pub fn rows(&self, split: bool, expand: bool, hide_whitespace: bool) -> Vec<Row> {
         let mut rows = Vec::new();
         for (file, change) in self.files.iter().enumerate() {
@@ -297,9 +362,52 @@ impl Document {
                     rows.push(Row::Metadata { file, entry });
                 }
             }
+            let mut pending: Option<(LineId, usize)> = None;
             for (hunk, data) in change.hunks.iter().enumerate() {
-                rows.push(Row::Hunk { file, hunk });
                 let make = |line| LineId { file, hunk, line };
+                // Collapsed, a line shows when a change is within CONTEXT lines of it, as
+                // Git's `--unified=3` would print it; each run of shown lines is a section.
+                let visible = if expand {
+                    vec![true; data.lines.len()]
+                } else {
+                    let mut visible = vec![false; data.lines.len()];
+                    for (line, entry) in data.lines.iter().enumerate() {
+                        if entry.kind != Kind::Context {
+                            let end = (line + CONTEXT + 1).min(data.lines.len());
+                            visible[line.saturating_sub(CONTEXT)..end].fill(true);
+                        }
+                    }
+                    visible
+                };
+                if expand {
+                    rows.push(Row::Hunk { file, hunk });
+                }
+                let section =
+                    |rows: &mut Vec<Row>, line: usize, pending: &mut Option<(LineId, usize)>| {
+                        let end = (line..data.lines.len())
+                            .find(|index| !visible[*index])
+                            .unwrap_or(data.lines.len());
+                        let lines = &data.lines[line..end];
+                        let count =
+                            |kind| lines.iter().filter(|entry| entry.kind != kind).count() as u32;
+                        let (old, new) = if line == 0 {
+                            (data.old.start, data.new.start)
+                        } else {
+                            (
+                                lines[0].old.unwrap_or_default(),
+                                lines[0].new.unwrap_or_default(),
+                            )
+                        };
+                        let (first, hidden) = pending.take().unwrap_or((make(line), 0));
+                        rows.push(Row::Section {
+                            first,
+                            hidden,
+                            header: Some(SectionHeader {
+                                old: (old, count(Kind::Added)),
+                                new: (new, count(Kind::Removed)),
+                            }),
+                        });
+                    };
                 let mut index = 0;
                 while index < data.lines.len() {
                     let start = index;
@@ -309,20 +417,23 @@ impl Document {
                     {
                         index += 1;
                     }
-                    let context_row = |line| Row::Lines {
-                        left: Some(make(line)),
-                        right: Some(make(line)),
-                    };
+                    if !expand && start == 0 && visible[0] {
+                        section(&mut rows, 0, &mut pending);
+                    }
                     if context {
-                        if !expand && index - start > 8 {
-                            rows.extend((start..start + 3).map(context_row));
-                            rows.push(Row::Fold {
-                                first: make(start + 3),
-                                count: index - start - 6,
-                            });
-                            rows.extend((index - 3..index).map(context_row));
-                        } else {
-                            rows.extend((start..index).map(context_row));
+                        for line in start..index {
+                            if expand || visible[line] {
+                                if !expand && line > 0 && !visible[line - 1] {
+                                    section(&mut rows, line, &mut pending);
+                                }
+                                rows.push(Row::Lines {
+                                    left: Some(make(line)),
+                                    right: Some(make(line)),
+                                });
+                            } else {
+                                let (_, hidden) = pending.get_or_insert((make(line), 0));
+                                *hidden += 1;
+                            }
                         }
                         continue;
                     }
@@ -385,9 +496,49 @@ impl Document {
                     }
                 }
             }
+            if let Some((first, hidden)) = pending.take() {
+                rows.push(Row::Section {
+                    first,
+                    hidden,
+                    header: None,
+                });
+            }
         }
         rows
     }
+}
+
+/// Desktop's `MaxIntraLineDiffStringLength`.
+const MAX_INNER_LINE: usize = 1024;
+
+/// The changed part of two lines: what remains of each after their common prefix and
+/// then their common suffix, as Desktop's `relativeChanges`. Ranges end on UTF-8
+/// character boundaries.
+pub fn relative_changes(before: &[u8], after: &[u8]) -> (Range<usize>, Range<usize>) {
+    let mut prefix = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    while prefix > 0 && (continuation(before, prefix) || continuation(after, prefix)) {
+        prefix -= 1;
+    }
+    let room = (before.len() - prefix).min(after.len() - prefix);
+    let mut suffix = before
+        .iter()
+        .rev()
+        .zip(after.iter().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while suffix > 0
+        && (continuation(before, before.len() - suffix)
+            || continuation(after, after.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    (prefix..before.len() - suffix, prefix..after.len() - suffix)
+}
+
+/// Whether `at` falls inside a UTF-8 character: on a continuation byte.
+fn continuation(bytes: &[u8], at: usize) -> bool {
+    bytes.get(at).is_some_and(|byte| byte & 0xC0 == 0x80)
 }
 
 fn known_metadata(line: &[u8]) -> bool {
@@ -452,6 +603,68 @@ fn parse_span(field: Option<&[u8]>, prefix: u8) -> Result<Span, ParseError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn collapsed_rows_cut_wide_hunks_into_desktops_three_line_sections() {
+        let mut patch = b"diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,21 +1,21 @@\n".to_vec();
+        for line in 1..=21 {
+            match line {
+                11 => patch.extend_from_slice(b"-old\n+new\n"),
+                _ => patch.extend_from_slice(format!(" {line}\n").as_bytes()),
+            }
+        }
+        let document = Document::parse(patch).unwrap();
+        let rows = document.rows(false, false, false);
+        let sections = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Section { hidden, header, .. } => {
+                    Some((*hidden, header.map(|h| h.to_string())))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sections, [(7, Some("@@ -8,7 +8,7 @@".into())), (7, None)]);
+        // Three context lines, the change, three context lines, between the sections.
+        assert_eq!(rows.len(), 1 + 3 + 2 + 3 + 1);
+        // Expanded: Git's own hunk and every line.
+        let rows = document.rows(false, true, false);
+        assert!(matches!(rows[0], Row::Hunk { .. }));
+        assert_eq!(rows.len(), 1 + 20 + 2);
+    }
+
+    #[test]
+    fn relative_changes_trim_the_common_prefix_and_suffix() {
+        let (before, after) =
+            relative_changes(br#""dugite": "^3.3.3","#, br#""dugite": "^3.3.4","#);
+        assert_eq!((before, after), (16..17, 16..17));
+        // Only an insertion: the removed side is empty.
+        assert_eq!(relative_changes(b"abc", b"abXc"), (2..2, 2..3));
+        assert_eq!(relative_changes(b"same", b"same"), (4..4, 4..4));
+        // The suffix does not overlap the prefix.
+        assert_eq!(relative_changes(b"aa", b"aaa"), (2..2, 2..3));
+        // Ranges stay on character boundaries: é and è share their first byte.
+        let (before, after) = relative_changes("café".as_bytes(), "cafè".as_bytes());
+        assert_eq!((before, after), (3..5, 3..5));
+    }
+
+    #[test]
+    fn inner_changes_pair_lines_only_in_runs_of_equal_size() {
+        let document = Document::parse(
+            b"diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,4 +1,3 @@\n-one 1\n+one 2\n context\n-two\n-three\n+four\n".to_vec(),
+        )
+        .unwrap();
+        let changes = document.inner_changes();
+        let id = |line| LineId {
+            file: 0,
+            hunk: 0,
+            line,
+        };
+        assert_eq!(changes.get(&id(0)), Some(&(4..5)));
+        assert_eq!(changes.get(&id(1)), Some(&(4..5)));
+        // Two removed lines against one added line: no pairing.
+        assert!(!changes.contains_key(&id(3)) && !changes.contains_key(&id(5)));
+    }
+
     use super::*;
     use std::collections::BTreeSet;
 

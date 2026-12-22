@@ -244,9 +244,37 @@ pub fn commits<'a>(
     Ok(history)
 }
 
-pub fn commit_paths<'a>(mut fields: impl Iterator<Item = &'a [u8]>) -> Result<Vec<Change>, Error> {
+/// Parses `diff-tree --raw --numstat -z` (or `--name-status`): the changed paths, and the lines added
+/// and deleted in text files (binary files count none, as in Desktop).
+pub fn commit_paths<'a>(
+    mut fields: impl Iterator<Item = &'a [u8]>,
+) -> Result<(Vec<Change>, (u64, u64)), Error> {
     let mut changes = Vec::new();
+    let mut lines = (0, 0);
     while let Some(action) = fields.next() {
+        if action.contains(&b'\t') {
+            let mut counts = action.splitn(3, |byte| *byte == b'\t');
+            let mut count = || {
+                let field = counts
+                    .next()
+                    .ok_or(Error::Malformed("commit line counts"))?;
+                if field == b"-" {
+                    return Ok(0);
+                }
+                std::str::from_utf8(field)
+                    .ok()
+                    .and_then(|field| field.parse::<u64>().ok())
+                    .ok_or(Error::Malformed("commit line counts"))
+            };
+            lines.0 += count()?;
+            lines.1 += count()?;
+            continue;
+        }
+        // A raw record (`:old-mode new-mode old new M`) ends in the status letter.
+        let action = match action {
+            [b':', .., status] => std::slice::from_ref(status),
+            action => action,
+        };
         let [action] = action else {
             return Err(Error::Malformed("commit path action"));
         };
@@ -263,5 +291,5 @@ pub fn commit_paths<'a>(mut fields: impl Iterator<Item = &'a [u8]>) -> Result<Ve
             submodule: None,
         });
     }
-    Ok(changes)
+    Ok((changes, lines))
 }

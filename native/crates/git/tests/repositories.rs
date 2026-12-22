@@ -6862,6 +6862,12 @@ fn history_pages_match_git_log_order_and_reject_stale_boundaries() {
             .collect::<Vec<_>>(),
         [b"merge.txt".as_slice(), b"repeated.txt", b"side.txt"]
     );
+    // Against its first parent the merge adds one line to each of merge.txt and repeated.txt.
+    let (_, lines) = fixture
+        .git
+        .changed_paths_and_lines(&worktree, &[inspection.history.commits[0].clone()], &cancel)
+        .unwrap();
+    assert_eq!(lines, (2, 0));
     let cursor = inspection.history.next.as_ref().unwrap();
     let tail = fixture
         .git

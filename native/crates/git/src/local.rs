@@ -121,7 +121,7 @@ impl Git {
             if base.is_none() && !self.commit_shape(worktree, tip, cancel)?.1.is_empty() {
                 return Err("The untracked stash snapshot has an unexpected parent.".into());
             }
-            let changes = self
+            let (changes, _) = self
                 .changed_paths_for_revisions(worktree, [(tip, base)], cancel)
                 .map_err(|error| error.to_string())?;
             files.extend(changes.into_iter().map(|change| StashFile {

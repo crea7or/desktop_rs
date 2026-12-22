@@ -765,7 +765,7 @@ impl Git {
         let base = parse::one_line(&output, "pull request merge base")?;
         let base = ObjectId::parse(base, worktree.object_format)
             .ok_or(Error::Malformed("pull request merge base"))?;
-        let files =
+        let (files, _) =
             self.changed_paths_for_revisions(worktree, [(&range.head, Some(&base))], cancel)?;
         self.expect_comparison(worktree, range, cancel)?;
         Ok((comparison, files))
@@ -901,6 +901,17 @@ impl Git {
         commits: &[Commit],
         cancel: &CancelToken,
     ) -> Result<Vec<Change>, Error> {
+        self.changed_paths_and_lines(worktree, commits, cancel)
+            .map(|(changes, _)| changes)
+    }
+
+    /// The commits' changed paths and the lines they add and delete, from one `diff-tree`.
+    pub fn changed_paths_and_lines(
+        &self,
+        worktree: &Worktree,
+        commits: &[Commit],
+        cancel: &CancelToken,
+    ) -> Result<(Vec<Change>, (u64, u64)), Error> {
         self.changed_paths_for_revisions(
             worktree,
             commits
@@ -915,7 +926,7 @@ impl Git {
         worktree: &Worktree,
         revisions: impl IntoIterator<Item = (&'a ObjectId, Option<&'a ObjectId>)>,
         cancel: &CancelToken,
-    ) -> Result<Vec<Change>, Error> {
+    ) -> Result<(Vec<Change>, (u64, u64)), Error> {
         let mut input = Vec::new();
         for (commit, parent) in revisions {
             input.extend_from_slice(commit.as_str().as_bytes());
@@ -932,7 +943,9 @@ impl Git {
             "--stdin",
             "--root",
             "--no-commit-id",
-            "--name-status",
+            // `--raw`, not `--name-status`, which would turn `--numstat` off.
+            "--raw",
+            "--numstat",
             "--no-renames",
             "--no-ext-diff",
             "--no-textconv",
@@ -946,14 +959,14 @@ impl Git {
             return Err(Error::Git("commit paths", output.status.code()));
         }
         let mut paths = std::collections::HashSet::new();
-        let mut changes = parse::commit_paths(
+        let (mut changes, lines) = parse::commit_paths(
             output
                 .nul_records()
                 .ok_or(Error::Malformed("commit paths"))?,
         )?;
         changes.retain(|change| paths.insert(change.path.clone()));
         changes.sort_by(|left, right| left.path.bytes().cmp(right.path.bytes()));
-        Ok(changes)
+        Ok((changes, lines))
     }
 
     /// Discovers a working tree with one `rev-parse`, or `None` when the directory is not plainly

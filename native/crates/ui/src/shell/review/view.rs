@@ -519,18 +519,6 @@ impl DiffView {
                 })
                 .when_some(status_change, |header, change| {
                     header.child(crate::controls::change_status_icon(change, colors))
-                })
-                .when(self.context.tab == Tab::History, |header| {
-                    header.child(button(
-                        "close-history-diff",
-                        "Close diff",
-                        active,
-                        colors,
-                        cx.listener(|this, _, _, cx| {
-                            this.clear();
-                            cx.notify();
-                        }),
-                    ))
                 }),
         );
         if let Some([_, commit, modified, untracked]) = submodule {
@@ -747,17 +735,24 @@ impl DiffView {
         let current = found.get(self.state.current_match).copied();
         let data = Arc::clone(review);
         let highlights = Arc::clone(&self.state.highlights);
+        let inner = Arc::clone(&self.state.inner);
         let minimum_width = px((self.state.max_columns * if mode.split { 2 } else { 1 } * 8
             + if mode.split { 260 } else { 170 }) as f32);
         panel
-            .when_some(review.selection_unavailable, |panel, message| {
+            // Desktop gives a commit's diff no notice: it is read-only by nature.
+            .when_some(
+                review
+                    .selection_unavailable
+                    .filter(|_| self.context.tab != Tab::History),
+                |panel, message| {
                 panel.child(
                     div()
                         .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
                         .text_color(colors.muted)
                         .child(text!(message)),
                 )
-            })
+            },
+            )
             .when(
                 mode.hide_whitespace && review.selection_unavailable.is_none(),
                 |panel| {
@@ -918,7 +913,8 @@ impl DiffView {
                                                         ),
                                                     )
                                             }
-                                            Row::Fold { count, .. } => {
+                                            Row::Section { hidden, header, .. } => {
+                                                let (count, header) = (*hidden, *header);
                                                 let fold_weak = weak.clone();
                                                 let label = format!("Expand {count} hidden lines");
                                                 style
@@ -926,7 +922,20 @@ impl DiffView {
                                                     .bg(colors.diff_hunk)
                                                     .text_color(colors.diff_hunk_text)
                                                     .font_family(MONOSPACE)
-                                                    .child(
+                                                    // Desktop's expand handle sits in the gutter
+                                                    // only where lines are folded away.
+                                                    .when(count == 0, |row| {
+                                                        row.child(
+                                                            div()
+                                                                .w(px(gutter_width))
+                                                                .h_full()
+                                                                .flex_none()
+                                                                .mr_2()
+                                                                .border_r_1()
+                                                                .border_color(colors.border),
+                                                        )
+                                                    })
+                                                    .when(count > 0, |row| row.child(
                                                         crate::controls::plain_button_frame(
                                                             ("diff-expand-fold", index),
                                                             label.clone(),
@@ -964,10 +973,14 @@ impl DiffView {
                                                             crate::controls::Octicon::UNFOLD,
                                                             colors.diff_hunk_text,
                                                         )),
+                                                    ))
+                                                    .child(
+                                                        div().flex_1().min_w_0().truncate().child(
+                                                            text!(header
+                                                                .map(|header| header.to_string())
+                                                                .unwrap_or_default()),
+                                                        ),
                                                     )
-                                                    .child(text!(format!(
-                                                        "{count} unchanged lines"
-                                                    )))
                                             }
                                             Row::Lines { left, right } => {
                                                 let pane = |id: Option<LineId>, side| {
@@ -1065,6 +1078,35 @@ impl DiffView {
                                                                     },
                                                                 )
                                                             });
+                                                        // Desktop's intra-line highlight behind the
+                                                        // changed characters of a paired line.
+                                                        let changed = inner
+                                                            .get(&id)
+                                                            .filter(|range| {
+                                                                !range.is_empty()
+                                                                    && line.kind != Kind::Context
+                                                                    && std::str::from_utf8(source).is_ok()
+                                                            })
+                                                            .map(|range| {
+                                                                (
+                                                                    offset(range.start)..offset(range.end),
+                                                                    gpui::HighlightStyle {
+                                                                        background_color: Some(
+                                                                            if line.kind == Kind::Added {
+                                                                                colors.diff_add_inner
+                                                                            } else {
+                                                                                colors.diff_delete_inner
+                                                                            },
+                                                                        ),
+                                                                        ..Default::default()
+                                                                    },
+                                                                )
+                                                            });
+                                                        let spans = gpui::combine_highlights(
+                                                            spans.collect::<Vec<_>>(),
+                                                            changed,
+                                                        )
+                                                        .collect::<Vec<_>>();
                                                         let styled = gpui::StyledText::new(label)
                                                             .with_highlights(spans);
                                                         let gutter_bg = match line.kind {

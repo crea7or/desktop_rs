@@ -5,6 +5,9 @@ use std::{
     sync::Arc,
 };
 
+/// Commits' changed paths, with the lines they add and delete when the service counts them.
+pub type ChangedPaths = (Vec<Change>, Option<(u64, u64)>);
+
 pub trait RepositoryWatch: Send {}
 
 /// Reads of repository state: registrations, status, history, diffs, worktrees and watches.
@@ -130,6 +133,18 @@ pub trait RepositoryReads: Send + Sync {
         commits: &[Commit],
         cancel: &CancelToken,
     ) -> Result<Vec<Change>, crate::ServiceError>;
+
+    /// The commits' changed paths with the lines they add and delete, which Desktop shows
+    /// beside the commit's byline. Services that cannot count report `None`.
+    fn changed_paths_and_lines(
+        &self,
+        registration: &Registration,
+        commits: &[Commit],
+        cancel: &CancelToken,
+    ) -> Result<ChangedPaths, crate::ServiceError> {
+        self.changed_paths(registration, commits, cancel)
+            .map(|changes| (changes, None))
+    }
 
     fn watch(
         &self,

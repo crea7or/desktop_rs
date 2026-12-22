@@ -147,6 +147,8 @@ pub(super) struct HistoryContext {
     pub(super) registration: Option<Registration>,
     pub(super) service: Option<Arc<dyn desktop_core::RepositoryReads>>,
     pub(super) github: Option<Arc<dyn desktop_core::GitHubService>>,
+    /// The repository on GitHub, when its preferred remote is there.
+    pub(super) github_repository: Option<desktop_core::GitHubRepository>,
     pub(super) colors: Palette,
     pub(super) date_style: Option<crate::time::DateStyle>,
     /// The sidebar's width, where keyboard-opened menus appear.
@@ -187,6 +189,8 @@ pub(super) struct HistoryView {
     history: HistoryNavigation,
     pub(super) comparison: Option<Comparison>,
     commit_paths: Option<Result<Vec<Change>, String>>,
+    /// Lines the selected commits add and delete, Desktop's `+N −N` by the byline.
+    commit_lines: Option<(u64, u64)>,
     commit_task: Option<(Task<()>, CancelToken)>,
     /// Width of the changed-file list beside the diff, as in Desktop's resizable split.
     commit_files_width: f32,
@@ -226,6 +230,7 @@ impl HistoryView {
             history: HistoryNavigation::default(),
             comparison: None,
             commit_paths: None,
+            commit_lines: None,
             commit_task: None,
             commit_files_width: 230.,
             commit_files_drag: None,
@@ -251,6 +256,7 @@ impl HistoryView {
                 registration: None,
                 service: None,
                 github: None,
+                github_repository: None,
                 colors: Palette::new(false, false),
                 date_style: None,
                 sidebar: 0.,
@@ -586,6 +592,7 @@ impl HistoryView {
             cancel.cancel();
         }
         self.commit_paths = None;
+        self.commit_lines = None;
         if let Some(token) = self.history.avatar_read.take() {
             token.cancel();
         }
@@ -914,7 +921,7 @@ impl HistoryView {
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();
         let worker = cx.background_spawn(async move {
-            service.changed_paths(&registration, &commits, &worker_cancel)
+            service.changed_paths_and_lines(&registration, &commits, &worker_cancel)
         });
         let completion_cancel = cancel.clone();
         let task = cx.spawn_in(window, async move |weak, cx| {
@@ -923,7 +930,12 @@ impl HistoryView {
                 return;
             }
             let _ = weak.update_in(cx, |shell, window, cx| {
-                shell.commit_paths = Some(result.map_err(String::from));
+                let (paths, lines) = match result {
+                    Ok((paths, lines)) => (Ok(paths), lines),
+                    Err(error) => (Err(String::from(error)), None),
+                };
+                shell.commit_paths = Some(paths);
+                shell.commit_lines = lines;
                 shell.commit_task.take();
                 shell.restore_history_review(window, cx);
                 cx.notify();
@@ -1475,7 +1487,11 @@ impl HistoryView {
                                     .when(commit.summary.trim().is_empty(), |title| {
                                         title.text_color(colors.muted)
                                     })
-                                    .child(text!(summary)),
+                                    .child(summary_text(
+                                        summary,
+                                        self.context.github_repository.clone(),
+                                        colors,
+                                    )),
                             )
                             .child(
                                 crate::controls::icon_button(
@@ -1576,7 +1592,34 @@ impl HistoryView {
                                         ))
                                         .child(text!(tags.join(", "))),
                                 )
-                            }),
+                            })
+                            // Desktop's lines-added and lines-deleted, at the row's end.
+                            .when_some(
+                                self.commit_lines
+                                    .filter(|(added, deleted)| added + deleted > 0),
+                                |row, (added, deleted)| {
+                                    row.child(
+                                        meta("commit-lines")
+                                            .ml_auto()
+                                            .tooltip(move |window, cx| {
+                                                gpui_component::tooltip::Tooltip::new(format!(
+                                                    "{added} lines added\n{deleted} lines deleted"
+                                                ))
+                                                .build(window, cx)
+                                            })
+                                            .child(
+                                                div()
+                                                    .text_color(colors.status_new)
+                                                    .child(text!(format!("+{added}"))),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_color(colors.status_deleted)
+                                                    .child(text!(format!("−{deleted}"))),
+                                            ),
+                                    )
+                                },
+                            ),
                     )
                     .when(expanded, |panel| {
                         let start = commit.id.clone();
@@ -2181,6 +2224,7 @@ impl Shell {
             service: Some(self.services.repositories.service.clone()
                 as Arc<dyn desktop_core::RepositoryReads>),
             github: self.services.github.clone(),
+            github_repository: self.github_repository.clone(),
             colors: colors.unwrap_or_else(|| self.history.read(cx).context.colors),
             date_style: self.date_style(),
             sidebar: self.settings.sidebar as f32,
@@ -2355,5 +2399,101 @@ mod tests {
         assert!(selection.contiguous());
         assert!(!selection.select(3 + MAX_SELECTED_COMMITS, true, false));
         assert_eq!(selection.cursor, Some(1));
+    }
+}
+
+/// `#N` references in a commit summary: the byte range of each and its number. A reference
+/// stands alone: not inside a word or followed by one, as Desktop's issue link filter.
+fn pull_references(text: &str) -> Vec<(std::ops::Range<usize>, u64)> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    for (start, _) in text.match_indices('#') {
+        if start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'&') {
+            continue;
+        }
+        let digits = bytes[start + 1..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        let end = start + 1 + digits;
+        if digits == 0
+            || bytes
+                .get(end)
+                .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        {
+            continue;
+        }
+        if let Ok(number) = text[start + 1..end].parse::<u64>()
+            && number > 0
+        {
+            found.push((start..end, number));
+        }
+    }
+    found
+}
+
+/// A commit summary whose `#N` references open the pull request or issue on GitHub, as in
+/// Desktop; plain text when the repository is not on GitHub.
+fn summary_text(
+    summary: String,
+    repository: Option<desktop_core::GitHubRepository>,
+    colors: Palette,
+) -> gpui::AnyElement {
+    let references = pull_references(&summary);
+    let Some(repository) = repository.filter(|_| !references.is_empty()) else {
+        return text!(id = "commit-summary", summary).into_any_element();
+    };
+    let ranges = references
+        .iter()
+        .map(|(range, _)| range.clone())
+        .collect::<Vec<_>>();
+    let styled =
+        gpui::StyledText::new(summary.clone()).with_highlights(ranges.iter().map(|range| {
+            (
+                range.clone(),
+                gpui::HighlightStyle {
+                    color: Some(colors.accent),
+                    underline: Some(gpui::UnderlineStyle {
+                        thickness: px(1.),
+                        color: Some(colors.accent),
+                        wavy: false,
+                    }),
+                    ..Default::default()
+                },
+            )
+        }));
+    div()
+        .id("commit-summary")
+        .role(Role::Label)
+        .aria_label(summary)
+        .cursor_pointer()
+        .child(
+            gpui::InteractiveText::new("commit-summary-links", styled).on_click(
+                ranges,
+                move |index, _, cx| {
+                    let number = references[index].1;
+                    // GitHub sends an issue number on to its pull request.
+                    cx.open_url(&format!(
+                        "{}/{}/{}/issues/{number}",
+                        repository.origin, repository.owner, repository.name
+                    ));
+                },
+            ),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::pull_references;
+
+    #[test]
+    fn pull_references_find_standalone_numbers() {
+        let found = pull_references("Bump dugite (#23373) and fix #12, not a#3 or #4x or &#5;");
+        assert_eq!(
+            found.iter().map(|(_, number)| *number).collect::<Vec<_>>(),
+            [23373, 12]
+        );
+        assert_eq!(found[0].0, 13..19);
     }
 }

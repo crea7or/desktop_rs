@@ -331,6 +331,34 @@ impl Shell {
         );
     }
 
+    /// Desktop's compare call to action: merge the compared branch into the current one.
+    pub(super) fn merge_compared_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self
+            .comparison
+            .as_ref()
+            .map(|comparison| comparison.range.branch.clone())
+        else {
+            return;
+        };
+        if self.local_task.is_some() || self.overlay.is_some() {
+            return;
+        }
+        let Some(source) = self
+            .inspection()
+            .filter(|inspection| inspection.operation.is_none())
+            .and_then(|inspection| {
+                inspection
+                    .refs
+                    .iter()
+                    .find(|reference| reference.name == name)
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.queue_operation_review(Review::Start(source, false), window, cx);
+    }
+
     /// Desktop's drag-to-merge: a branch dropped on the current branch starts a merge review.
     pub(super) fn merge_dropped_branch(
         &mut self,

@@ -94,8 +94,10 @@ impl Shell {
                 comparison.task.take();
                 match result {
                     Ok(result) => {
-                        if result.ahead.0 == 0 && result.behind.0 > 0 {
-                            comparison.side = ComparisonSide::Behind;
+                        // Desktop opens on Behind, the side its merge call to action uses,
+                        // unless only the Ahead side has commits.
+                        if result.behind.0 == 0 && result.ahead.0 > 0 {
+                            comparison.side = ComparisonSide::Ahead;
                         }
                         comparison.result = Some(result);
                     }
@@ -110,7 +112,7 @@ impl Shell {
         });
         self.comparison = Some(Comparison {
             range,
-            side: ComparisonSide::Ahead,
+            side: ComparisonSide::Behind,
             result: None,
             error: None,
             task: Some((task, cancel)),
@@ -158,15 +160,24 @@ impl Shell {
                     }
                 }),
             ));
+        let current = self.current_branch_label();
+        let branch = comparison.range.branch.as_str();
+        let branch = branch
+            .strip_prefix("refs/heads/")
+            .or_else(|| branch.strip_prefix("refs/remotes/"))
+            .unwrap_or(branch)
+            .to_owned();
         div()
             .flex()
             .flex_col()
             .gap_2()
             .child(row)
-            .child(text!(format!(
-                "HEAD compared with {}",
-                comparison.range.branch
-            )))
+            .child(
+                div()
+                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .text_color(colors.muted)
+                    .child(text!(format!("Compared with {branch}"))),
+            )
             .when(comparison.task.is_some(), |panel| {
                 panel.child(status(
                     "loading-comparison",
@@ -179,40 +190,92 @@ impl Shell {
                 panel.child(status("comparison-error", message.clone(), true, colors))
             })
             .when_some(comparison.result.as_ref(), |panel, result| {
-                let mut row = div().flex().gap_2();
-                for (id, name, side) in [
-                    ("comparison-ahead", "Ahead", ComparisonSide::Ahead),
+                // Desktop's compare TabBar: "Behind (n)" then "Ahead (n)", underlined.
+                let tabs = [
                     ("comparison-behind", "Behind", ComparisonSide::Behind),
-                ] {
-                    let label = format!("{name} {}", result.side(side).0);
+                    ("comparison-ahead", "Ahead", ComparisonSide::Ahead),
+                ]
+                .map(|(id, name, side)| {
+                    let label = format!("{name} ({})", result.side(side).0);
                     let selected = comparison.side == side;
-                    row = row.child(
-                        button(
-                            id,
-                            label,
-                            active,
-                            colors,
-                            cx.listener(move |this, _, _, cx| {
-                                if this.overlay.is_none()
-                                    && this.command_enabled(Command::History)
-                                    && let Some(comparison) = &mut this.comparison
-                                    && comparison.side != side
-                                {
-                                    comparison.side = side;
-                                    this.reset_history();
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .when(selected, |button| button.border_color(colors.accent))
-                        .aria_toggled(if selected {
-                            Toggled::True
-                        } else {
-                            Toggled::False
+                    crate::controls::plain_button_frame(
+                        id,
+                        label.clone(),
+                        active,
+                        colors,
+                        cx.listener(move |this, _, _, cx| {
+                            if this.overlay.is_none()
+                                && this.command_enabled(Command::History)
+                                && let Some(comparison) = &mut this.comparison
+                                && comparison.side != side
+                            {
+                                comparison.side = side;
+                                this.reset_history();
+                                cx.notify();
+                            }
                         }),
-                    );
-                }
-                panel.child(row)
+                    )
+                    .role(Role::Tab)
+                    .aria_selected(selected)
+                    .flex_1()
+                    .justify_center()
+                    .h(px(crate::controls::metrics::TAB_BAR_HEIGHT))
+                    .rounded_none()
+                    .bg(gpui::transparent_black())
+                    .border_0()
+                    .border_b_2()
+                    .border_color(if selected {
+                        colors.tab_active
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .hover(|s| s.bg(colors.hover))
+                    .child(gpui::Text::new_inaccessible(label.into()))
+                });
+                let behind = result.behind.0;
+                panel
+                    .child(
+                        div()
+                            .id("comparison-tabs")
+                            .role(Role::TabList)
+                            .flex()
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .children(tabs),
+                    )
+                    .when(comparison.side == ComparisonSide::Behind && behind > 0, |panel| {
+                        // Desktop's merge call to action under the Behind tab.
+                        let commits = if behind == 1 { "commit" } else { "commits" };
+                        panel.child(
+                            div()
+                                .id("merge-call-to-action")
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .pt_1()
+                                .child(
+                                    div()
+                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .child(text!(format!(
+                                            "This will merge {behind} {commits} from {branch} into {current}"
+                                        ))),
+                                )
+                                .child(
+                                    crate::controls::primary_button(
+                                        "merge-compared-branch",
+                                        format!("Merge into {current}"),
+                                        active && self.overlay.is_none(),
+                                        colors,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.merge_compared_branch(window, cx)
+                                        }),
+                                    )
+                                    .w_full()
+                                    .justify_center(),
+                                ),
+                        )
+                    })
             })
             .into_any_element()
     }

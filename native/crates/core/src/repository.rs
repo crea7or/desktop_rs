@@ -47,6 +47,15 @@ pub trait RepositoryService: Send + Sync {
     ) -> Result<Vec<crate::GitHubPruneCandidate>, String> {
         Err("Branch pruning review is unavailable.".into())
     }
+    /// What the repository list shows for a repository that is not open: its origin and the
+    /// indicators. Reads local state only.
+    fn summary(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<RepositorySummary, String> {
+        Err("Repository summaries are unavailable.".into())
+    }
     fn collaboration_remotes(
         &self,
         _registration: &Registration,
@@ -661,6 +670,48 @@ pub struct RemoteInventory {
     pub divergence: Option<(u64, u64)>,
 }
 
+/// Desktop's repository list row data (`app/src/ui/repositories-list/group-repositories.ts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepositorySummary {
+    /// The display fetch URL of `origin`, or of the only remote.
+    pub origin: Option<String>,
+    /// Commits ahead of and behind the upstream of the checked-out branch.
+    pub divergence: Option<(u64, u64)>,
+    /// Whether the working tree has uncommitted changes.
+    pub changed: bool,
+}
+
+impl RepositorySummary {
+    /// The GitHub.com owner the list groups this repository under.
+    pub fn github_owner(&self) -> Option<String> {
+        github_owner(self.origin.as_deref()?)
+    }
+}
+
+/// The owner of a GitHub.com remote URL in the HTTPS, SSH or scp-like form.
+pub fn github_owner(url: &str) -> Option<String> {
+    let url = url.trim();
+    let (authority, path) = match ["https://", "http://", "ssh://", "git://"]
+        .iter()
+        .find_map(|scheme| url.strip_prefix(scheme))
+    {
+        Some(rest) => rest.split_once('/')?,
+        // scp-like: [user@]host:owner/repository
+        None => url.split_once(':')?,
+    };
+    let host = authority.rsplit('@').next()?;
+    let host = host.split(':').next()?;
+    if !host.eq_ignore_ascii_case("github.com") && !host.eq_ignore_ascii_case("www.github.com") {
+        return None;
+    }
+    let mut segments = path.trim_start_matches('/').split('/');
+    let owner = segments.next().filter(|owner| !owner.is_empty())?;
+    segments
+        .next()
+        .filter(|repository| !repository.is_empty())
+        .map(|_| owner.to_owned())
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ConfiguredRemote {
     pub name: String,
@@ -864,6 +915,22 @@ pub fn valid_clone_folder_name(name: &str) -> bool {
 #[cfg(test)]
 mod clone_path_tests {
     use super::*;
+
+    #[test]
+    fn github_owners_come_from_github_com_remotes_only() {
+        for (url, owner) in [
+            ("https://github.com/desktop/desktop.git", Some("desktop")),
+            ("https://user@github.com/octo/repo", Some("octo")),
+            ("git@github.com:octo/repo.git", Some("octo")),
+            ("ssh://git@github.com:22/octo/repo.git", Some("octo")),
+            ("https://ghe.example.com/team/repo.git", None),
+            ("https://github.com/octo", None),
+            ("/srv/git/repo.git", None),
+            (r"C:\repos\origin.git", None),
+        ] {
+            assert_eq!(github_owner(url).as_deref(), owner, "{url}");
+        }
+    }
 
     #[test]
     fn derived_names_stay_one_component_on_windows() {

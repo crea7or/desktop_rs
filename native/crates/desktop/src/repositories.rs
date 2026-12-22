@@ -334,6 +334,31 @@ impl RepositoryService for GitRepositories {
         })
         .map_err(|error| error.to_string())?
     }
+    fn summary(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::RepositorySummary, String> {
+        // The list never waits behind a repository that another operation holds.
+        self.read_worktree_with_wait(registration, cancel, false, |worktree| {
+            let status = self.git.status(&worktree, cancel)?;
+            let inventory = self.git.remote_inventory(&worktree, cancel)?;
+            let remote = inventory
+                .remotes
+                .iter()
+                .find(|remote| remote.name == "origin")
+                .or(match inventory.remotes.as_slice() {
+                    [only] => Some(only),
+                    _ => None,
+                });
+            Ok::<_, Error>(desktop_core::RepositorySummary {
+                origin: remote.and_then(|remote| remote.fetch_urls.first().cloned()),
+                divergence: status.divergence,
+                changed: !status.changes.is_empty(),
+            })
+        })
+        .map_err(|error| error.to_string())
+    }
     fn collaboration_remotes(
         &self,
         registration: &Registration,

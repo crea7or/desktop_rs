@@ -65,6 +65,7 @@ impl Shell {
                 if let Some(after) = &after {
                     shell.observe_tutorial(after, window, cx);
                     shell.unavailable_repositories.remove(&repository);
+                    shell.remember_recent_repository(repository);
                     if !refreshing
                         && let Some(registration) = shell.registration(repository).cloned()
                     {

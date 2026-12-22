@@ -34,6 +34,7 @@ mod push_recovery;
 mod refresh;
 mod remotes;
 mod repository_actions;
+mod repository_list;
 mod review;
 mod spelling;
 mod suggestions;
@@ -303,6 +304,11 @@ pub struct Shell {
     changes: ChangesState,
     inactive_changes: HashMap<RepositoryId, ChangesState>,
     unavailable_repositories: HashSet<RepositoryId>,
+    /// What the repository list shows for repositories that are not open.
+    repository_summaries: HashMap<RepositoryId, desktop_core::RepositorySummary>,
+    summaries_task: Option<Task<()>>,
+    /// Recently opened repositories, most recent first, for the list's Recent group.
+    recent_repositories: Vec<RepositoryId>,
     commit_paths: Option<Result<Vec<Change>, String>>,
     commit_task: Option<(Task<()>, CancelToken)>,
     review_find: Entity<InputState>,
@@ -622,6 +628,9 @@ impl Shell {
             changes: ChangesState::default(),
             inactive_changes: HashMap::new(),
             unavailable_repositories: HashSet::new(),
+            repository_summaries: HashMap::new(),
+            summaries_task: None,
+            recent_repositories: Vec::new(),
             commit_paths: None,
             commit_task: None,
             review_find,
@@ -1144,6 +1153,9 @@ impl Shell {
         self.overlay = Some(overlay);
         if overlay != Overlay::RowMenu {
             self.row_menu = None;
+        }
+        if overlay == Overlay::Repositories {
+            self.refresh_repository_summaries(cx);
         }
         if overlay == Overlay::Preferences {
             self.load_tool_paths(window, cx);

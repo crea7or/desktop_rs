@@ -15,7 +15,7 @@ SOURCE = ROOT.parent / "app" / "src" / "ui" / "octicons" / "octicons.generated.t
 TARGET = ROOT / "crates" / "ui" / "src" / "octicons_generated.rs"
 
 SYMBOL = re.compile(r"^export const (\w+): OcticonSymbolVariants = \{(.*?)^\}", re.M | re.S)
-VARIANT = re.compile(r"'(\d+)': \{\s*p: \[(.*?)\],\s*h: (\d+),\s*w: (\d+),\s*\}", re.S)
+VARIANT = re.compile(r"'(\d+)': \{\s*p: \[(.*?)\],\s*h: (\d+),\s*w: (\d+),?\s*\}", re.S)
 PATH = re.compile(r"'([^']*)'")
 
 

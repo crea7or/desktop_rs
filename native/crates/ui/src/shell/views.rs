@@ -786,57 +786,24 @@ impl Shell {
         let mut list = div().id("picker-items").role(Role::List).flex().flex_col();
         if repositories {
             if let Some(access) = &self.services.repositories {
-                let mut groups: Vec<Vec<&Registration>> = Vec::new();
-                let mut group_indices = HashMap::new();
-                for registration in access.registrations.iter().rev() {
-                    let label = registration_label(registration);
-                    let path = registration.path.to_string_lossy();
-                    if !label.to_lowercase().contains(&query)
-                        && !path.to_lowercase().contains(&query)
-                    {
-                        continue;
-                    }
-                    if let Some(location) = &registration.location {
-                        let index = *group_indices
-                            .entry(location.common_identity)
-                            .or_insert_with(|| {
-                                groups.push(Vec::new());
-                                groups.len() - 1
-                            });
-                        groups[index].push(registration);
-                    } else {
-                        groups.push(vec![registration]);
-                    }
-                }
-                let mut header_shown = false;
-                for (group_index, group) in groups.iter().enumerate() {
-                    if group.len() > 1 {
-                        let main_name = group.iter().find_map(|registration| {
-                            registration
-                                .location
-                                .as_ref()?
-                                .main_path
-                                .as_ref()?
-                                .file_name()
-                        });
-                        list = list.child(list_header(
-                            ("repository-group", group_index),
-                            main_name.map_or_else(
-                                || "Linked worktrees".to_owned(),
-                                |path| format!("{} worktrees", path.to_string_lossy()),
-                            ),
-                            colors,
-                        ));
-                        header_shown = false;
-                    } else if !header_shown {
-                        list = list.child(list_header(
-                            ("repository-group", group_index),
-                            "Recent repositories",
-                            colors,
-                        ));
-                        header_shown = true;
-                    }
-                    for registration in group {
+                let matching: Vec<&Registration> = access
+                    .registrations
+                    .iter()
+                    .filter(|registration| {
+                        let label = registration_label(registration);
+                        let path = registration.path.to_string_lossy();
+                        label.to_lowercase().contains(&query)
+                            || path.to_lowercase().contains(&query)
+                    })
+                    .collect();
+                let groups = self.group_repositories(&matching, access.registrations.len());
+                for (group_index, (group, rows)) in groups.iter().enumerate() {
+                    list = list.child(list_header(
+                        ("repository-group", group_index),
+                        group.label().to_owned(),
+                        colors,
+                    ));
+                    for registration in rows {
                         let id = registration.id;
                         let path = registration.path.to_string_lossy().into_owned();
                         let missing = self.unavailable_repositories.contains(&id);
@@ -894,20 +861,24 @@ impl Shell {
                                 },
                                 if missing { colors.alert } else { colors.muted },
                             ))
+                            .when(missing, |row| row.text_color(colors.muted))
                             .child(name(label.to_string()))
-                            .child(detail(if missing {
-                                "Unavailable".to_owned()
-                            } else {
-                                registration
-                                    .path
-                                    .parent()
-                                    .map(|parent| {
-                                        let parent = parent.to_string_lossy();
-                                        // Hide Windows' verbatim prefix, as Explorer does.
-                                        parent.strip_prefix(r"\\?\").unwrap_or(&parent).to_owned()
-                                    })
-                                    .unwrap_or_default()
-                            })),
+                            .when(missing, |row| row.child(detail("Unavailable".to_owned())))
+                            .child(repository_indicators(
+                                self.repository_row_indicators(id),
+                                colors,
+                            ))
+                            // Desktop shows the path in the row's tooltip.
+                            .tooltip({
+                                let tip = format!(
+                                    "{label}\n{}",
+                                    path.strip_prefix(r"\\?\").unwrap_or(&path)
+                                );
+                                move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(tip.clone())
+                                        .build(window, cx)
+                                }
+                            }),
                         );
                     }
                 }
@@ -2885,3 +2856,54 @@ struct DialogAction {
 
 /// A deferred action on the shell, such as a branch context-menu item.
 pub(super) type ShellAction = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
+
+/// Desktop's repository list indicators: an up and/or down arrow when the checked-out branch
+/// is ahead of or behind its upstream, and a dot for uncommitted changes.
+fn repository_indicators((ahead, behind, changed): (u64, u64, bool), colors: Palette) -> gpui::Div {
+    let arrows = (ahead > 0 || behind > 0).then(|| {
+        let commits = |count: u64| {
+            if count == 1 {
+                "1 commit".to_owned()
+            } else {
+                format!("{count} commits")
+            }
+        };
+        let mut parts = Vec::new();
+        if behind > 0 {
+            parts.push(format!("{} behind", commits(behind)));
+        }
+        if ahead > 0 {
+            parts.push(format!("{} ahead of", commits(ahead)));
+        }
+        div()
+            .id("ahead-behind")
+            .role(Role::Image)
+            .aria_label(format!(
+                "The currently checked out branch is {} its tracked branch.",
+                parts.join(" and ")
+            ))
+            .flex()
+            .items_center()
+            .when(ahead > 0, |el| {
+                el.child(octicon(Octicon::ARROW_UP, colors.muted).size(px(12.)))
+            })
+            .when(behind > 0, |el| {
+                el.child(octicon(Octicon::ARROW_DOWN, colors.muted).size(px(12.)))
+            })
+    });
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .children(arrows)
+        .when(changed, |el| {
+            el.child(
+                div()
+                    .id("change-indicator")
+                    .role(Role::Image)
+                    .aria_label("There are uncommitted changes in this repository")
+                    .child(octicon(Octicon::DOT_FILL, colors.accent).size(px(12.))),
+            )
+        })
+}

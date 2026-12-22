@@ -467,6 +467,24 @@ impl Shell {
                 }),
             );
         let Some(query) = &self.review.query else {
+            // Desktop's History diff blankslate is plain text, and empty for a commit with
+            // no files, so the two empty messages never show together.
+            if self.tab == Tab::History {
+                let empty_commit =
+                    matches!(&self.commit_paths, Some(Ok(paths)) if paths.is_empty());
+                return panel
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(!empty_commit, |blank| {
+                                blank.child(text!("No file selected"))
+                            }),
+                    )
+                    .into_any_element();
+            }
             return panel
                 .child(
                     div().flex_1().flex().items_center().justify_center().child(

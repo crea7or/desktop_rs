@@ -129,55 +129,97 @@ impl Shell {
         let ready = self
             .inspection()
             .is_some_and(|inspection| inspection.status.head.is_some());
-        let choose = button(
-            "choose-comparison-branch",
-            "Compare branch…",
-            active && ready,
-            colors,
-            cx.listener(|this, _, window, cx| {
-                if this.overlay.is_none() && this.command_enabled(Command::Branches) {
-                    this.open(Overlay::CompareBranches, window, cx);
-                }
-            }),
-        );
-        let Some(comparison) = &self.comparison else {
-            return choose.into_any_element();
-        };
-        let row = div()
+        let compared = self.comparison.as_ref().map(|comparison| {
+            let branch = comparison.range.branch.as_str();
+            branch
+                .strip_prefix("refs/heads/")
+                .or_else(|| branch.strip_prefix("refs/remotes/"))
+                .unwrap_or(branch)
+                .to_owned()
+        });
+        let enabled = active && ready;
+        // Desktop's compare field: a branch icon and "Select branch to compare...", or the
+        // compared branch with a button that clears it.
+        let field = div()
             .flex()
             .items_center()
-            .gap_2()
-            .child(choose)
-            .child(button(
-                "close-comparison",
-                "Back to history",
-                active,
-                colors,
-                cx.listener(|this, _, _, cx| {
-                    if this.overlay.is_none() && this.command_enabled(Command::History) {
-                        this.reset_comparison();
-                        cx.notify();
-                    }
-                }),
-            ));
+            .h(px(crate::controls::metrics::CONTROL_HEIGHT + 2.))
+            .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+            .border_1()
+            .border_color(colors.border_strong)
+            .bg(colors.background)
+            .child(
+                crate::controls::plain_button_frame(
+                    "choose-comparison-branch",
+                    match &compared {
+                        Some(branch) => format!("Compared with {branch}"),
+                        None => "Select branch to compare…".to_owned(),
+                    },
+                    enabled,
+                    colors,
+                    cx.listener(|this, _, window, cx| {
+                        if this.overlay.is_none() && this.command_enabled(Command::Branches) {
+                            this.open(Overlay::CompareBranches, window, cx);
+                        }
+                    }),
+                )
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .px(px(6.))
+                .gap(px(6.))
+                .border_0()
+                .bg(gpui::transparent_black())
+                .child(crate::controls::octicon(
+                    crate::controls::Octicon::GIT_BRANCH,
+                    colors.muted,
+                ))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if compared.is_some() {
+                            colors.text
+                        } else {
+                            colors.muted
+                        })
+                        .child(gpui::Text::new_inaccessible(
+                            compared
+                                .clone()
+                                .unwrap_or_else(|| "Select branch to compare…".to_owned())
+                                .into(),
+                        )),
+                ),
+            )
+            .when(compared.is_some(), |field| {
+                field.child(
+                    crate::controls::icon_button(
+                        "close-comparison",
+                        "Clear comparison",
+                        crate::controls::Octicon::X,
+                        active,
+                        false,
+                        colors,
+                        cx.listener(|this, _, _, cx| {
+                            if this.overlay.is_none() && this.command_enabled(Command::History) {
+                                this.reset_comparison();
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .mr(px(2.)),
+                )
+            });
+        let Some(comparison) = &self.comparison else {
+            return field.into_any_element();
+        };
         let current = self.current_branch_label();
-        let branch = comparison.range.branch.as_str();
-        let branch = branch
-            .strip_prefix("refs/heads/")
-            .or_else(|| branch.strip_prefix("refs/remotes/"))
-            .unwrap_or(branch)
-            .to_owned();
+        let branch = compared.clone().unwrap_or_default();
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(row)
-            .child(
-                div()
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                    .text_color(colors.muted)
-                    .child(text!(format!("Compared with {branch}"))),
-            )
+            .child(field)
             .when(comparison.task.is_some(), |panel| {
                 panel.child(status(
                     "loading-comparison",

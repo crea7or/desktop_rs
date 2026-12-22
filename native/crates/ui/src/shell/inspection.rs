@@ -183,6 +183,43 @@ pub(super) fn avatar_users(commit: &desktop_core::Commit) -> Vec<(String, String
     people
 }
 
+/// Desktop's AvatarStack: up to three 16px avatars, each overlapping the previous by 11px,
+/// with a ring in the background it sits on.
+pub(super) fn avatar_stack(
+    people: &[(String, String)],
+    ring: gpui::Hsla,
+    image: impl Fn(usize, &str) -> Option<Arc<gpui::RenderImage>>,
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .children(
+            people
+                .iter()
+                .take(3)
+                .enumerate()
+                .map(|(position, (name, email))| {
+                    div()
+                        .flex_none()
+                        .rounded_full()
+                        .when(position > 0, |avatar| {
+                            avatar.ml(px(-11.)).border_1().border_color(ring)
+                        })
+                        .child(author_avatar(name, email, 16., image(position, email)))
+                }),
+        )
+}
+
+/// Desktop's CommitAttribution: one name, two names, or how many people.
+pub(super) fn attribution(people: &[(String, String)]) -> String {
+    match people {
+        [(only, _)] => only.clone(),
+        [(first, _), (second, _)] => format!("{first}, {second}"),
+        _ => format!("{} people", people.len()),
+    }
+}
+
 pub(super) fn noreply_user(email: &str) -> Option<u64> {
     let (id, login) = email
         .strip_suffix("@users.noreply.github.com")?
@@ -1445,25 +1482,38 @@ impl Shell {
                     Some(page) => self.history_view(page, active, colors, window, cx),
                     None => (div().into_any_element(), div().into_any_element()),
                 };
+                // Desktop pads the compare form; the commit list runs edge to edge.
                 let sidebar = div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .p_2()
-                    .gap_2()
-                    .child(self.comparison_controls(active, colors, cx))
-                    .when_some(error, |panel, error| {
-                        panel
-                            .child(status("history-unavailable", error.clone(), true, colors))
-                            .child(self.command_button(
-                                "retry-history",
-                                "Retry history",
-                                Command::Refresh,
-                                colors,
-                                cx,
-                            ))
-                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .p(px(5.))
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .child(self.comparison_controls(active, colors, cx))
+                            .when_some(error, |panel, error| {
+                                panel
+                                    .child(status(
+                                        "history-unavailable",
+                                        error.clone(),
+                                        true,
+                                        colors,
+                                    ))
+                                    .child(self.command_button(
+                                        "retry-history",
+                                        "Retry history",
+                                        Command::Refresh,
+                                        colors,
+                                        cx,
+                                    ))
+                            }),
+                    )
                     .child(list)
                     .into_any_element();
                 (sidebar, details)
@@ -2574,32 +2624,11 @@ impl Shell {
                                         .text_color(muted_color)
                                         .child(content)
                                 };
-                                // Desktop's AvatarStack: up to three 16px avatars, each overlapping
-                                // the previous by 11px, with a ring in the row's background.
                                 let people = avatar_users(commit);
-                                let avatar = div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .children(people.iter().take(3).enumerate().map(|(position, (name, email))| {
-                                        div()
-                                            .flex_none()
-                                            .rounded_full()
-                                            .when(position > 0, |ring| {
-                                                ring.ml(px(-11.)).border_1().border_color(colors.background)
-                                            })
-                                            .child(author_avatar(
-                                                name,
-                                                email,
-                                                16.,
-                                                noreply_user(email).and_then(|user| avatars.get(&user).cloned()),
-                                            ))
-                                    }));
-                                let attribution = match people.as_slice() {
-                                    [(only, _)] => only.clone(),
-                                    [(first, _), (second, _)] => format!("{first}, {second}"),
-                                    _ => format!("{} people", people.len()),
-                                };
+                                let avatar = avatar_stack(&people, colors.background, |_, email| {
+                                    noreply_user(email).and_then(|user| avatars.get(&user).cloned())
+                                });
+                                let attribution = attribution(&people);
                                 let when = crate::time::display(&commit.authored_at, absolute_dates);
                                 let commit_tags = tags.get(&commit.id).cloned().unwrap_or_default();
                                 let unpushed = !local.is_empty();
@@ -2832,20 +2861,22 @@ impl Shell {
                     commit.summary.clone()
                 };
                 let sha = commit.id.as_str().to_owned();
-                let avatar = author_avatar(
-                    &commit.author,
-                    &commit.author_email,
-                    16.,
-                    self.history
-                        .author_avatar
-                        .as_ref()
-                        .filter(|(id, _)| id == &commit.id)
-                        .map(|(_, image)| image.clone())
+                let people = avatar_users(commit);
+                let author_image = self
+                    .history
+                    .author_avatar
+                    .as_ref()
+                    .filter(|(id, _)| id == &commit.id)
+                    .map(|(_, image)| image.clone());
+                let people_avatars = avatar_stack(&people, colors.background, |position, email| {
+                    (position == 0)
+                        .then(|| author_image.clone())
+                        .flatten()
                         .or_else(|| {
-                            noreply_user(&commit.author_email)
+                            noreply_user(email)
                                 .and_then(|user| self.history.avatars.get(&user).cloned().flatten())
-                        }),
-                );
+                        })
+                });
                 let meta = |id: &'static str| {
                     div()
                         .id(id)
@@ -2857,15 +2888,14 @@ impl Shell {
                         .text_color(colors.muted)
                 };
                 panel
-                    // Desktop's ecs-title: the summary and the expand toggle.
+                    // Desktop's ecs-title: the summary, then the expand toggle beside it.
                     .child(
                         div()
                             .flex()
                             .items_start()
-                            .gap_2()
+                            .gap(px(10.))
                             .child(
                                 div()
-                                    .flex_1()
                                     .min_w_0()
                                     .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -2900,9 +2930,15 @@ impl Shell {
                     )
                     .when(!commit.body.trim().is_empty(), |panel| {
                         panel.child(
+                            // Desktop's ecs-description: monospace text on the alternate box
+                            // background, at most 80px tall until expanded.
                             div()
                                 .id("commit-description")
-                                .when(!expanded, |body| body.max_h(px(60.)).overflow_hidden())
+                                .when(!expanded, |body| body.max_h(px(80.)))
+                                .overflow_y_scroll()
+                                .p(px(5.))
+                                .bg(colors.surface_alt)
+                                .font_family(crate::controls::MONOSPACE_FAMILY)
                                 .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
                                 .child(text!(commit.body.trim().to_owned())),
                         )
@@ -2915,11 +2951,17 @@ impl Shell {
                             .items_center()
                             .gap_x(px(12.))
                             .gap_y(px(4.))
-                            .child(meta("commit-authors").child(avatar).child(div().truncate().child(
+                            // Desktop's authors: the avatar stack and attribution, or each
+                            // author in full while expanded.
+                            .child(meta("commit-authors").child(people_avatars).child(div().truncate().child(
                                 text!(if expanded {
-                                    format!("{} <{}>", commit.author, commit.author_email)
+                                    people
+                                        .iter()
+                                        .map(|(name, email)| format!("{name} <{email}>"))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
                                 } else {
-                                    commit.author.clone()
+                                    attribution(&people)
                                 }),
                             )))
                             .child(
@@ -3004,21 +3046,27 @@ impl Shell {
             .border_color(colors.border)
             .when(wide, |files| files.w(px(self.commit_files_width)))
             .when(!wide, |files| files.max_h(px(116.)).border_b_1())
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(10.))
-                    .py(px(6.))
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .bg(colors.surface_alt)
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                    .text_color(colors.muted)
-                    .child(text!(match &self.commit_paths {
-                        Some(Ok(paths)) if paths.len() == 1 => "1 changed file".to_owned(),
-                        Some(Ok(paths)) => format!("{} changed files", paths.len()),
-                        _ => "Changed files".to_owned(),
-                    })),
+            // Desktop drops the count header when the commit has no files.
+            .when(
+                !matches!(&self.commit_paths, Some(Ok(paths)) if paths.is_empty()),
+                |files| {
+                    files.child(
+                        div()
+                            .flex_none()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .bg(colors.surface_alt)
+                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .text_color(colors.muted)
+                            .child(text!(match &self.commit_paths {
+                                Some(Ok(paths)) if paths.len() == 1 => "1 changed file".to_owned(),
+                                Some(Ok(paths)) => format!("{} changed files", paths.len()),
+                                _ => "Changed files".to_owned(),
+                            })),
+                    )
+                },
             )
             .when(
                 details.is_some_and(|commit| commit.parents.len() > 1),
@@ -3048,9 +3096,12 @@ impl Shell {
                     .child(status("commit-path-error", error.clone(), true, colors))
                     .into_any_element(),
                 Some(Ok(paths)) if paths.is_empty() => div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .p(px(10.))
-                    .text_color(colors.muted)
-                    .child("No changed files.")
+                    .child(text!("No files in commit"))
                     .into_any_element(),
                 Some(Ok(paths)) => div()
                     .id("commit-file-rows")

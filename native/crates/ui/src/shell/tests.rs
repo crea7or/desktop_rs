@@ -380,14 +380,42 @@ async fn dialogs_offer_desktops_default_and_cancel_buttons(cx: &mut TestAppConte
             .expect("Remove");
         assert_eq!(remove.label, "Remove");
         assert!(!remove.enabled, "nothing to remove without a repository");
-        // Preferences, About and errors close with a single Close button.
-        for overlay in [Overlay::Preferences, Overlay::About, Overlay::Error] {
+        // Desktop's Options dialog has Save and Cancel.
+        let save = shell.dialog_action(Overlay::Preferences, cx).expect("Save");
+        assert_eq!(save.label, "Save");
+        assert!(save.enabled);
+        assert!(!views::primary_free(Overlay::Preferences));
+        // About and errors close with a single Close button.
+        for overlay in [Overlay::About, Overlay::Error] {
             assert!(
                 shell.dialog_action(overlay, cx).is_none() || views::primary_free(overlay),
                 "only Close for {overlay:?}"
             );
         }
-        assert!(views::primary_free(Overlay::Preferences));
         assert!(views::primary_free(Overlay::Error));
+    });
+}
+
+#[gpui::test]
+async fn options_keep_changes_only_on_save(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        let original = shell.settings.value(Key::ChangesWhitespace);
+        let flipped = match original {
+            Value::Toggle(on) => Value::Toggle(!on),
+            ref other => panic!("unexpected {other:?}"),
+        };
+        // Cancel, Escape and the close button all dismiss: the change is put back.
+        shell.open(Overlay::Preferences, window, cx);
+        shell.set_preference(Key::ChangesWhitespace, flipped.clone(), window, cx);
+        assert_eq!(shell.settings.value(Key::ChangesWhitespace), flipped);
+        shell.dismiss(window, cx);
+        assert_eq!(shell.settings.value(Key::ChangesWhitespace), original);
+        // Save keeps it.
+        shell.open(Overlay::Preferences, window, cx);
+        shell.set_preference(Key::ChangesWhitespace, flipped.clone(), window, cx);
+        shell.confirm_dialog(window, cx);
+        assert_eq!(shell.overlay, None);
+        assert_eq!(shell.settings.value(Key::ChangesWhitespace), flipped);
     });
 }

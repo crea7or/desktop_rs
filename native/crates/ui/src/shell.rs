@@ -237,6 +237,9 @@ pub struct Shell {
     previous_focus: Option<FocusHandle>,
     /// The element focused while no overlay was open: where the Edit menu's commands go.
     edit_focus: Option<FocusHandle>,
+    /// Every setting as Options found it when it opened. Cancel puts these back; Save drops
+    /// them, as Desktop's Options dialog does.
+    preferences_snapshot: Option<Vec<(Key, Value)>>,
     root_focus: FocusHandle,
     overlay_focus: FocusHandle,
     splitter_focus: FocusHandle,
@@ -576,6 +579,7 @@ impl Shell {
             worktree_choice: None,
             previous_focus: None,
             edit_focus: None,
+            preferences_snapshot: None,
             root_focus,
             overlay_focus: cx.focus_handle(),
             splitter_focus: cx.focus_handle(),
@@ -1165,6 +1169,7 @@ impl Shell {
     }
 
     fn open(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        let reopened = self.overlay == Some(overlay);
         if self.overlay.is_none() {
             self.previous_focus = window.focused(cx);
         }
@@ -1180,6 +1185,14 @@ impl Shell {
             self.refresh_repository_summaries(cx);
         }
         if overlay == Overlay::Preferences {
+            if !reopened {
+                self.preferences_snapshot = Some(
+                    Key::ALL
+                        .into_iter()
+                        .map(|key| (key, self.settings.value(key)))
+                        .collect(),
+                );
+            }
             self.load_tool_paths(window, cx);
             self.load_active_copilot_settings(window, cx);
         }
@@ -1243,6 +1256,14 @@ impl Shell {
         }
         let restore_review = self.overlay == Some(Overlay::RowMenu);
         let closed_preferences = self.overlay == Some(Overlay::Preferences);
+        // Closing Options without Save puts back what changed while it was open.
+        if closed_preferences && let Some(snapshot) = self.preferences_snapshot.take() {
+            for (key, value) in snapshot {
+                if self.settings.value(key) != value {
+                    self.set_preference(key, value, window, cx);
+                }
+            }
+        }
         if closed_preferences {
             self.copilot_settings.clear_credential(window, cx);
         }

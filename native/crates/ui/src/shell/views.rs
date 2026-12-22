@@ -537,6 +537,11 @@ impl Shell {
         };
         let filled = |input: &Entity<InputState>| !input.read(cx).value().trim().is_empty();
         match overlay {
+            // Desktop's Options keep what changed only on Save.
+            Overlay::Preferences => action("save-preferences", "Save", true, |this, window, cx| {
+                this.preferences_snapshot = None;
+                this.dismiss(window, cx);
+            }),
             Overlay::MergeBranches | Overlay::SquashBranches | Overlay::RebaseBranches => action(
                 "confirm-merge-branch",
                 match overlay {
@@ -1699,7 +1704,7 @@ impl Shell {
     }
 
     /// Stores a preference and applies its side effects, as every Preferences control does.
-    fn set_preference(
+    pub(super) fn set_preference(
         &mut self,
         key: Key,
         value: Value,
@@ -3039,7 +3044,7 @@ impl Render for DraggedBranch {
 
 /// Dialogs that always label their dismiss button Close, even beside another action.
 pub(super) fn primary_free(overlay: Overlay) -> bool {
-    matches!(overlay, Overlay::Error | Overlay::Preferences)
+    matches!(overlay, Overlay::Error)
 }
 
 fn local_action_label(action: &desktop_core::LocalAction) -> Option<&'static str> {

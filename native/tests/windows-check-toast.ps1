@@ -252,7 +252,7 @@ try {
     })
     $null = Control 'Options'
     if (Find-Control '' 'github-pull-title') { throw 'The notification replaced an open modal.' }
-    Invoke-Control 'Close' 'dialog-close'
+    Invoke-Control 'Cancel' 'dialog-close'
     $deadline = (Get-Date).AddSeconds(24)
     do {
         $pull = Find-Control '' 'github-pull-title'

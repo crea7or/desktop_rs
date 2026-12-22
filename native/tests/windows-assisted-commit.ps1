@@ -353,7 +353,7 @@ try {
             throw 'Conflict assistance should require consent on a new profile.'
         }
         $preference.Toggle()
-        Invoke-Control 'Close' 'dialog-close'
+        Invoke-Control 'Save' 'save-preferences'
         $null = Wait-For 'an automatic request for the active conflict step' { Test-Path -LiteralPath $pending }
         if (Find-Control '' 'request-copilot-suggestion') { throw 'The opted-in request asked for consent again.' }
         Invoke-Control 'Cancel' 'dialog-close'
@@ -377,7 +377,7 @@ try {
             throw 'The profile lost its conflict assistance preference.'
         }
         $preference.Toggle()
-        Invoke-Control 'Close' 'dialog-close'
+        Invoke-Control 'Save' 'save-preferences'
         Invoke-Control 'Suggest conflict resolutions' 'suggest-all-conflicts'
         $null = Control 'Request suggestion'
         if (Test-Path -LiteralPath $pending) { throw 'Revoked consent still sent conflict content.' }

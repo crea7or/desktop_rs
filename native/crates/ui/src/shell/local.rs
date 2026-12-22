@@ -132,7 +132,7 @@ impl Shell {
                             input.set_value(person.email.clone(), window, cx)
                         });
                     }
-                    shell.identity_settings = Some(mode);
+                    shell.identity_settings = Some(mode.map_err(String::from));
                     let focus = shell.search.focus_handle(cx);
                     window.focus(&focus, cx);
                     cx.notify();
@@ -248,7 +248,7 @@ impl Shell {
             let review = read.await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if shell.active == Some(id) && shell.overlay == Some(Overlay::Recovery) {
-                    shell.recovery_review = Some(review);
+                    shell.recovery_review = Some(review.map_err(String::from));
                     cx.notify();
                 }
             });
@@ -322,7 +322,7 @@ impl Shell {
             let result = worker.await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if let Err(error) = result {
-                    shell.notice = Some(error.into());
+                    shell.notify_error(error);
                 }
                 cx.notify();
             });
@@ -353,7 +353,7 @@ impl Shell {
                 match result {
                     Ok(path) if reveal => cx.reveal_path(&path),
                     Ok(path) => cx.open_with_system(&path),
-                    Err(message) => shell.notice = Some(message.into()),
+                    Err(message) => shell.notify_error(message),
                 }
                 cx.notify();
             });
@@ -506,7 +506,7 @@ impl Shell {
                         shell.load(id, window, cx);
                         shell.notice = Some("Created local repository.".into());
                     }
-                    Err(message) => shell.notice = Some(message.into()),
+                    Err(message) => shell.notify_error(message),
                 }
                 cx.notify();
             });
@@ -1329,7 +1329,7 @@ impl Shell {
                             }
                         }
                         Err(message) => {
-                            shell.notice = Some(message.into());
+                            shell.notify_error(message);
                             shell.refresh(window, cx);
                         }
                     }
@@ -2144,7 +2144,7 @@ impl Shell {
                         .as_mut()
                         .filter(|listing| listing.id == stash)
                 {
-                    listing.files = Some(files);
+                    listing.files = Some(files.map_err(String::from));
                     cx.notify();
                 }
             });

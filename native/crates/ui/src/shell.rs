@@ -701,6 +701,14 @@ impl Shell {
         shell
     }
 
+    /// Shows a service failure as the notice. A cancelled request shows nothing: whoever
+    /// cancelled it already moved on.
+    fn notify_error(&mut self, error: desktop_core::ServiceError) {
+        if !error.is_cancelled() {
+            self.notice = Some(error.message.into());
+        }
+    }
+
     pub fn report_open_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.error = Some(error.into());
         cx.notify();
@@ -1069,7 +1077,7 @@ impl Shell {
                     Ok(None) => {}
                     Err(error) => {
                         shell.notice = None;
-                        shell.report_open_error(error, cx);
+                        shell.report_open_error(error.into(), cx);
                     }
                 }
                 cx.notify();
@@ -1132,7 +1140,7 @@ impl Shell {
                 shell.registration_edit = false;
                 match result {
                     Ok(registration) => shell.remember_registration(registration),
-                    Err(message) => shell.report_open_error(message, cx),
+                    Err(message) => shell.report_open_error(message.into(), cx),
                 }
                 cx.notify();
             });
@@ -1175,7 +1183,7 @@ impl Shell {
                         shell.notice = Some("Repository forgotten.".into());
                         window.focus(&shell.root_focus, cx);
                     }
-                    Err(message) => shell.report_open_error(message, cx),
+                    Err(message) => shell.report_open_error(message.into(), cx),
                 }
                 cx.notify();
             });

@@ -652,7 +652,7 @@ fn run() -> Result<()> {
                     shell.update(cx, |shell, _| shell.exercise_quit());
                 }
                 if let Some(error) = startup_error {
-                    shell.update(cx, |shell, cx| shell.report_open_error(error, cx));
+                    shell.update(cx, |shell, cx| shell.report_open_error(error.into(), cx));
                 }
                 window_diagnostics.event(&format!("window_opened scale={:.2}", window.scale_factor()));
                 desktop_ui::component_root(shell, window, cx)

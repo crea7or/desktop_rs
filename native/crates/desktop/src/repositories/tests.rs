@@ -599,7 +599,7 @@ fn assisted_batch_applies_reviewed_paths_and_rolls_back_only_owned_history() {
     }];
     assert!(
         matches!(service.capture_assisted_content(&linked_registration, &detached, &deletion, &token),
-        Err(error) if error.contains("existing commit"))
+        Err(error) if error.message.contains("existing commit"))
     );
 
     let unborn = root.join("unborn");
@@ -616,7 +616,7 @@ fn assisted_batch_applies_reviewed_paths_and_rolls_back_only_owned_history() {
     }];
     assert!(
         matches!(service.capture_assisted_content(&unborn_registration, &expected, &first, &token),
-        Err(error) if error.contains("existing commit"))
+        Err(error) if error.message.contains("existing commit"))
     );
 }
 

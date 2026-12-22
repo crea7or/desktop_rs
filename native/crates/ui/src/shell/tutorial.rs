@@ -127,7 +127,7 @@ impl Shell {
                             "Practice repository created. Open GitHub tutorial to continue.".into(),
                         );
                     }
-                    Err(message) => shell.notice = Some(message.into()),
+                    Err(message) => shell.notify_error(message),
                 }
                 cx.notify();
             });

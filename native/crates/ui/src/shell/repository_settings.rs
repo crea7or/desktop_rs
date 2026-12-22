@@ -90,7 +90,7 @@ impl Shell {
                         .editor
                         .update(cx, |editor, cx| editor.set_value(text, window, cx));
                 }
-                shell.ignore.original = Some(result);
+                shell.ignore.original = Some(result.map_err(String::from));
                 shell.ignore.task.take();
                 cx.notify();
             });
@@ -136,7 +136,7 @@ impl Shell {
                         shell.ignore.original = Some(Ok(Some(saved)));
                         shell.refresh(window, cx);
                     }
-                    Err(message) => shell.notice = Some(message.into()),
+                    Err(message) => shell.notify_error(message),
                 }
                 cx.notify();
             });

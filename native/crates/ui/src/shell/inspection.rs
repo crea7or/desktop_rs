@@ -1394,7 +1394,7 @@ impl Shell {
                 return;
             }
             let _ = weak.update_in(cx, |shell, window, cx| {
-                shell.commit_paths = Some(result);
+                shell.commit_paths = Some(result.map_err(String::from));
                 shell.commit_task.take();
                 shell.restore_history_review(window, cx);
                 cx.notify();

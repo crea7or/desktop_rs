@@ -261,7 +261,7 @@ impl Shell {
                     let _ = weak.update_in(cx, |shell, _, cx| {
                         // A later focus or manual refresh can attempt a fresh subscription.
                         shell.monitoring.take();
-                        shell.notice = Some(message.into());
+                        shell.notify_error(message);
                         cx.notify();
                     });
                     return;

@@ -207,11 +207,13 @@ impl Shell {
                                 .into(),
                         );
                     }
-                    fresh.assign_github_account(
-                        &row.registration,
-                        &account.origin,
-                        current.is_none().then_some(&account),
-                    )
+                    fresh
+                        .assign_github_account(
+                            &row.registration,
+                            &account.origin,
+                            current.is_none().then_some(&account),
+                        )
+                        .map_err(String::from)
                 })();
                 if let Err(error) = result {
                     shell.notice = Some(error.into());

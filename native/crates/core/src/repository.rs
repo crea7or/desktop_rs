@@ -16,8 +16,10 @@ pub trait RepositoryService: Send + Sync {
         _path: &GitPath,
         _snapshot_id: String,
         _cancel: &CancelToken,
-    ) -> Result<crate::CapturedConflict, String> {
-        Err("Conflict assistance is unavailable.".into())
+    ) -> Result<crate::CapturedConflict, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Conflict assistance is unavailable.",
+        ))
     }
 
     fn capture_assisted_content(
@@ -26,8 +28,10 @@ pub trait RepositoryService: Send + Sync {
         _expected: &Status,
         _selection: &[crate::AssistedSelectedPath],
         _cancel: &CancelToken,
-    ) -> Result<crate::AssistedCapture, String> {
-        Err("Assisted content capture is unavailable.".into())
+    ) -> Result<crate::AssistedCapture, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Assisted content capture is unavailable.",
+        ))
     }
 
     fn capture_assisted_index(
@@ -35,8 +39,10 @@ pub trait RepositoryService: Send + Sync {
         _registration: &Registration,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::StagedBasis, String> {
-        Err("Assisted commit capture is unavailable.".into())
+    ) -> Result<crate::StagedBasis, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Assisted commit capture is unavailable.",
+        ))
     }
 
     fn github_prune_candidates(
@@ -44,8 +50,10 @@ pub trait RepositoryService: Send + Sync {
         _registration: &Registration,
         _remote: &crate::GitHubRemote,
         _cancel: &CancelToken,
-    ) -> Result<Vec<crate::GitHubPruneCandidate>, String> {
-        Err("Branch pruning review is unavailable.".into())
+    ) -> Result<Vec<crate::GitHubPruneCandidate>, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Branch pruning review is unavailable.",
+        ))
     }
     /// What the repository list shows for a repository that is not open: its origin and the
     /// indicators. Reads local state only.
@@ -53,29 +61,35 @@ pub trait RepositoryService: Send + Sync {
         &self,
         _registration: &Registration,
         _cancel: &CancelToken,
-    ) -> Result<RepositorySummary, String> {
-        Err("Repository summaries are unavailable.".into())
+    ) -> Result<RepositorySummary, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Repository summaries are unavailable.",
+        ))
     }
     fn collaboration_remotes(
         &self,
         _registration: &Registration,
         _cancel: &CancelToken,
-    ) -> Result<RemoteInventory, String> {
-        Err("GitHub remote association is unavailable.".into())
+    ) -> Result<RemoteInventory, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "GitHub remote association is unavailable.",
+        ))
     }
     fn compare_pull_paths(
         &self,
         _registration: &Registration,
         _range: &ComparisonRange,
         _cancel: &CancelToken,
-    ) -> Result<(BranchComparison, Vec<Change>), String> {
-        Err("Local pull request preview is unavailable.".into())
+    ) -> Result<(BranchComparison, Vec<Change>), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Local pull request preview is unavailable.",
+        ))
     }
     fn github_assignment(
         &self,
         _registration: &Registration,
         _origin: &str,
-    ) -> Result<Option<crate::GitHubAccount>, String> {
+    ) -> Result<Option<crate::GitHubAccount>, crate::ServiceError> {
         Ok(None)
     }
 
@@ -84,8 +98,10 @@ pub trait RepositoryService: Send + Sync {
         _registration: &Registration,
         _origin: &str,
         _account: Option<&crate::GitHubAccount>,
-    ) -> Result<(), String> {
-        Err("Repository account assignment is unavailable.".into())
+    ) -> Result<(), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Repository account assignment is unavailable.",
+        ))
     }
     fn review_history_edit(
         &self,
@@ -93,8 +109,10 @@ pub trait RepositoryService: Send + Sync {
         _edit: &crate::HistoryEdit,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::ReplayReview, String> {
-        Err("History editing is unavailable.".into())
+    ) -> Result<crate::ReplayReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "History editing is unavailable.",
+        ))
     }
 
     fn review_cherry_pick_destination(
@@ -104,8 +122,10 @@ pub trait RepositoryService: Send + Sync {
         _commits: &[ObjectId],
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::ReplayReview, String> {
-        Err("Cherry-pick destinations are unavailable.".into())
+    ) -> Result<crate::ReplayReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Cherry-pick destinations are unavailable.",
+        ))
     }
 
     fn review_reset(
@@ -114,8 +134,10 @@ pub trait RepositoryService: Send + Sync {
         _target: &ObjectId,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::ResetReview, String> {
-        Err("Reset review is unavailable.".into())
+    ) -> Result<crate::ResetReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Reset review is unavailable.",
+        ))
     }
 
     fn review_squash_merge(
@@ -124,8 +146,10 @@ pub trait RepositoryService: Send + Sync {
         _source: &Reference,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::MergeReview, String> {
-        Err("Squash merge is unavailable.".into())
+    ) -> Result<crate::MergeReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Squash merge is unavailable.",
+        ))
     }
 
     fn review_rebase(
@@ -134,16 +158,18 @@ pub trait RepositoryService: Send + Sync {
         _source: &Reference,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::ReplayReview, String> {
-        Err("Rebase is unavailable.".into())
+    ) -> Result<crate::ReplayReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable("Rebase is unavailable."))
     }
 
     fn worktrees(
         &self,
         _registration: &Registration,
         _cancel: &CancelToken,
-    ) -> Result<Vec<WorktreeEntry>, String> {
-        Err("Linked worktree inspection is unavailable.".into())
+    ) -> Result<Vec<WorktreeEntry>, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Linked worktree inspection is unavailable.",
+        ))
     }
 
     fn create_worktree(
@@ -151,8 +177,10 @@ pub trait RepositoryService: Send + Sync {
         _registration: &Registration,
         _request: CreateWorktree,
         _cancel: &CancelToken,
-    ) -> Result<PathBuf, String> {
-        Err("Linked worktree creation is unavailable.".into())
+    ) -> Result<PathBuf, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Linked worktree creation is unavailable.",
+        ))
     }
 
     fn edit_worktree(
@@ -161,8 +189,10 @@ pub trait RepositoryService: Send + Sync {
         _entry: &WorktreeEntry,
         _edit: WorktreeEdit,
         _cancel: &CancelToken,
-    ) -> Result<WorktreeEditResult, String> {
-        Err("Linked worktree editing is unavailable.".into())
+    ) -> Result<WorktreeEditResult, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Linked worktree editing is unavailable.",
+        ))
     }
 
     fn review_replay(
@@ -172,8 +202,10 @@ pub trait RepositoryService: Send + Sync {
         _commits: &[ObjectId],
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::ReplayReview, String> {
-        Err("History operations are unavailable.".into())
+    ) -> Result<crate::ReplayReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "History operations are unavailable.",
+        ))
     }
     fn review_merge(
         &self,
@@ -181,8 +213,8 @@ pub trait RepositoryService: Send + Sync {
         _source: &Reference,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::MergeReview, String> {
-        Err("Merge is unavailable.".into())
+    ) -> Result<crate::MergeReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable("Merge is unavailable."))
     }
 
     fn review_operation_step(
@@ -192,16 +224,20 @@ pub trait RepositoryService: Send + Sync {
         _operation: &OperationDetails,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::OperationStepReview, String> {
-        Err("Merge recovery is unavailable.".into())
+    ) -> Result<crate::OperationStepReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Merge recovery is unavailable.",
+        ))
     }
 
     fn clone_local(
         &self,
         _request: CloneRepository,
         _cancel: &CancelToken,
-    ) -> Result<Registration, String> {
-        Err("Local clone is unavailable.".into())
+    ) -> Result<Registration, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Local clone is unavailable.",
+        ))
     }
 
     fn reclone_missing(
@@ -209,8 +245,10 @@ pub trait RepositoryService: Send + Sync {
         _registration: &Registration,
         _request: CloneRepository,
         _cancel: &CancelToken,
-    ) -> Result<Registration, String> {
-        Err("Re-cloning missing repositories is unavailable.".into())
+    ) -> Result<Registration, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Re-cloning missing repositories is unavailable.",
+        ))
     }
 
     fn review_sync(
@@ -220,8 +258,10 @@ pub trait RepositoryService: Send + Sync {
         _remote: Option<&str>,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<SyncReview, String> {
-        Err("Synchronization is unavailable.".into())
+    ) -> Result<SyncReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Synchronization is unavailable.",
+        ))
     }
 
     fn review_remote_edit(
@@ -230,8 +270,10 @@ pub trait RepositoryService: Send + Sync {
         _edit: RemoteEdit,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<RemoteEditReview, String> {
-        Err("Remote editing is unavailable.".into())
+    ) -> Result<RemoteEditReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Remote editing is unavailable.",
+        ))
     }
 
     fn review_remote_ref(
@@ -240,16 +282,20 @@ pub trait RepositoryService: Send + Sync {
         _edit: RemoteRefEdit,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<RemoteRefReview, String> {
-        Err("Remote branch and tag changes are unavailable.".into())
+    ) -> Result<RemoteRefReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Remote branch and tag changes are unavailable.",
+        ))
     }
 
     fn remote_inventory(
         &self,
         _registration: &Registration,
         _cancel: &CancelToken,
-    ) -> Result<RemoteInventory, String> {
-        Err("Remote configuration is unavailable.".into())
+    ) -> Result<RemoteInventory, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Remote configuration is unavailable.",
+        ))
     }
 
     fn pending_tags(
@@ -257,8 +303,10 @@ pub trait RepositoryService: Send + Sync {
         _registration: &Registration,
         _remote: &str,
         _cancel: &CancelToken,
-    ) -> Result<Vec<PendingTag>, String> {
-        Err("Remote tag inspection is unavailable.".into())
+    ) -> Result<Vec<PendingTag>, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Remote tag inspection is unavailable.",
+        ))
     }
 
     fn review_ssh_host(
@@ -269,12 +317,19 @@ pub trait RepositoryService: Send + Sync {
         _key: &str,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<SshHostReview, String> {
-        Err("SSH host approval is unavailable.".into())
+    ) -> Result<SshHostReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "SSH host approval is unavailable.",
+        ))
     }
 
-    fn sync_preferences(&self, _registration: &Registration) -> Result<SyncPreferences, String> {
-        Err("Repository synchronization preferences are unavailable.".into())
+    fn sync_preferences(
+        &self,
+        _registration: &Registration,
+    ) -> Result<SyncPreferences, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Repository synchronization preferences are unavailable.",
+        ))
     }
 
     fn background_fetch(
@@ -290,37 +345,47 @@ pub trait RepositoryService: Send + Sync {
         _registration: &Registration,
         _expected: &Status,
         _cancel: &CancelToken,
-    ) -> Result<crate::StagedBasis, String> {
-        Err("Staged commit review is unavailable.".into())
+    ) -> Result<crate::StagedBasis, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Staged commit review is unavailable.",
+        ))
     }
     fn commit_identity(
         &self,
         _registration: &Registration,
-    ) -> Result<crate::CommitIdentity, String> {
-        Err("Commit identity settings are unavailable.".into())
+    ) -> Result<crate::CommitIdentity, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Commit identity settings are unavailable.",
+        ))
     }
     fn recovery_review(
         &self,
         _registration: &Registration,
         _cancel: &CancelToken,
-    ) -> Result<crate::RecoveryReview, String> {
-        Err("Native recovery inspection is unavailable.".into())
+    ) -> Result<crate::RecoveryReview, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Native recovery inspection is unavailable.",
+        ))
     }
     fn stash_files(
         &self,
         _registration: &Registration,
         _stash: &ObjectId,
         _cancel: &CancelToken,
-    ) -> Result<Vec<crate::StashFile>, String> {
-        Err("Stash inspection is unavailable.".into())
+    ) -> Result<Vec<crate::StashFile>, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Stash inspection is unavailable.",
+        ))
     }
     /// The root `.gitignore`, or `None` when the repository has none.
     fn ignore_file(
         &self,
         _registration: &Registration,
         _cancel: &CancelToken,
-    ) -> Result<Option<String>, String> {
-        Err("Ignored files are unavailable.".into())
+    ) -> Result<Option<String>, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Ignored files are unavailable.",
+        ))
     }
     /// Replaces the root `.gitignore` with `text`, refusing when it no longer matches `original`.
     fn save_ignore_file(
@@ -329,8 +394,10 @@ pub trait RepositoryService: Send + Sync {
         _original: Option<&str>,
         _text: &str,
         _cancel: &CancelToken,
-    ) -> Result<(), String> {
-        Err("Ignored files are unavailable.".into())
+    ) -> Result<(), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Ignored files are unavailable.",
+        ))
     }
     fn commit_attribution(
         &self,
@@ -338,24 +405,30 @@ pub trait RepositoryService: Send + Sync {
         _expected: &Status,
         _amend: bool,
         _cancel: &CancelToken,
-    ) -> Result<crate::CommitAttribution, String> {
-        Err("Commit identity is unavailable.".into())
+    ) -> Result<crate::CommitAttribution, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Commit identity is unavailable.",
+        ))
     }
     fn launch_tool(
         &self,
         _registration: &Registration,
         _tool: crate::ToolLaunch,
         _cancel: &CancelToken,
-    ) -> Result<(), String> {
-        Err("The external tool is unavailable.".into())
+    ) -> Result<(), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "The external tool is unavailable.",
+        ))
     }
     fn local_path(
         &self,
         _registration: &Registration,
         _path: Option<&GitPath>,
         _cancel: &CancelToken,
-    ) -> Result<PathBuf, String> {
-        Err("The local path is unavailable.".into())
+    ) -> Result<PathBuf, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "The local path is unavailable.",
+        ))
     }
     fn capture_commit(
         &self,
@@ -363,15 +436,17 @@ pub trait RepositoryService: Send + Sync {
         _status: &Status,
         _paths: &[Change],
         _cancel: &CancelToken,
-    ) -> Result<crate::CommitBasis, String> {
+    ) -> Result<crate::CommitBasis, crate::ServiceError> {
         Err("The commit selection could not be captured.".into())
     }
     fn create_local(
         &self,
         _request: crate::CreateRepository,
         _cancel: &CancelToken,
-    ) -> Result<Registration, String> {
-        Err("Repository creation is unavailable.".into())
+    ) -> Result<Registration, crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "Repository creation is unavailable.",
+        ))
     }
     fn mutate_local(
         &self,
@@ -381,14 +456,14 @@ pub trait RepositoryService: Send + Sync {
     ) -> crate::LocalOutcome {
         crate::LocalOutcome::Refused("Local writes are unavailable.".into())
     }
-    fn open(&self, path: &Path, cancel: &CancelToken) -> Result<Registration, String>;
+    fn open(&self, path: &Path, cancel: &CancelToken) -> Result<Registration, crate::ServiceError>;
     fn locate(
         &self,
         registration: &Registration,
         path: &Path,
         cancel: &CancelToken,
-    ) -> Result<Registration, String>;
-    fn forget(&self, registration: &Registration) -> Result<(), String>;
+    ) -> Result<Registration, crate::ServiceError>;
+    fn forget(&self, registration: &Registration) -> Result<(), crate::ServiceError>;
     fn diff(
         &self,
         registration: &Registration,
@@ -400,23 +475,23 @@ pub trait RepositoryService: Send + Sync {
         &self,
         registration: &Registration,
         alias: Option<String>,
-    ) -> Result<Registration, String>;
+    ) -> Result<Registration, crate::ServiceError>;
     fn open_main(
         &self,
         registration: &Registration,
         cancel: &CancelToken,
-    ) -> Result<Registration, String>;
+    ) -> Result<Registration, crate::ServiceError>;
     fn changed_paths(
         &self,
         registration: &Registration,
         commits: &[Commit],
         cancel: &CancelToken,
-    ) -> Result<Vec<Change>, String>;
+    ) -> Result<Vec<Change>, crate::ServiceError>;
     fn watch(
         &self,
         worktree: &Worktree,
         invalidate: Box<dyn Fn() + Send>,
-    ) -> Result<Box<dyn RepositoryWatch>, String>;
+    ) -> Result<Box<dyn RepositoryWatch>, crate::ServiceError>;
     fn history_page(
         &self,
         registration: &Registration,

@@ -91,7 +91,7 @@ impl Shell {
                 .await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if shell.overlay == Some(Overlay::PendingTags) && shell.active == Some(id) {
-                    shell.pending_tags = Some((remote, result));
+                    shell.pending_tags = Some((remote, result.map_err(String::from)));
                     shell.remote_task.take();
                     cx.notify();
                 }
@@ -200,7 +200,7 @@ impl Shell {
                             LocalRequest { expected, action: LocalAction::ChangeRemoteRef(review) },
                             detail, window, cx);
                     }
-                    Err(error) => shell.notice = Some(error.into()),
+                    Err(error) => shell.notify_error(error),
                 }
                 cx.notify();
             });
@@ -355,7 +355,7 @@ impl Shell {
                             expected, action: LocalAction::TrustSshHost(review),
                         }, detail, window, cx);
                     }
-                    Err(error) => shell.notice = Some(error.into()),
+                    Err(error) => shell.notify_error(error),
                 }
                 cx.notify();
             });
@@ -434,7 +434,7 @@ impl Shell {
                             cx,
                         );
                     }
-                    Err(error) => shell.notice = Some(error.into()),
+                    Err(error) => shell.notify_error(error),
                 }
                 cx.notify();
             });
@@ -698,7 +698,7 @@ impl Shell {
                         shell
                             .clone_branch
                             .update(cx, |input, cx| input.set_value(branch, window, cx));
-                        shell.notice = Some(error.into());
+                        shell.notify_error(error);
                     }
                     Err(_) => {}
                 }
@@ -1182,7 +1182,7 @@ impl Shell {
                             cx,
                         );
                     }
-                    Err(error) => shell.notice = Some(error.into()),
+                    Err(error) => shell.notify_error(error),
                 }
                 cx.notify();
             });
@@ -1223,7 +1223,7 @@ impl Shell {
                 .await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if shell.active == Some(repository) && shell.overlay == Some(Overlay::Remotes) {
-                    shell.remote_inventory = Some(result.0);
+                    shell.remote_inventory = Some(result.0.map_err(String::from));
                     shell.remote_preferences = result.1;
                     shell.remote_task.take();
                     cx.notify();

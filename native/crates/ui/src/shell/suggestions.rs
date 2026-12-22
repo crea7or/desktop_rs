@@ -653,7 +653,7 @@ fn generate_suggestion(
                     Ok(_) => Err(
                         "Request this conflict separately to stay within the content limit.".into(),
                     ),
-                    Err(error) => Err(error),
+                    Err(error) => Err(error.into()),
                 };
                 entries.push(ConflictEntry {
                     path,

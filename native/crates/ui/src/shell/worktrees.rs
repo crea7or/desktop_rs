@@ -24,7 +24,7 @@ impl Shell {
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if shell.overlay == Some(Overlay::Worktrees) && shell.active == Some(id) {
                     shell.worktree_task.take();
-                    shell.worktree_list = Some(result);
+                    shell.worktree_list = Some(result.map_err(String::from));
                     cx.notify();
                 }
             });
@@ -259,7 +259,7 @@ impl Shell {
                         }
                         "Linked worktree removed. Its branch remains in Git.".into()
                     }
-                    Err(error) => error.into(),
+                    Err(error) => error.message.into(),
                 };
                 shell.notice = Some(message);
                 shell.open_worktrees(window, cx);
@@ -331,7 +331,7 @@ impl Shell {
                         shell.notice = None;
                         shell.open_folder(RepositoryFolder::Dropped(path), window, cx);
                     }
-                    Err(error) => shell.notice = Some(error.into()),
+                    Err(error) => shell.notify_error(error),
                 }
                 cx.notify();
             });

@@ -265,7 +265,7 @@ impl Shell {
                 }
                 if let Some(state) = &mut shell.github {
                     state.task.take();
-                    state.prune_review = Some(result);
+                    state.prune_review = Some(result.map_err(String::from));
                 }
                 cx.notify();
             });
@@ -428,7 +428,7 @@ impl Shell {
             return;
         };
         if let Err(message) = result {
-            state.error = Some(message);
+            state.error = Some(message.into());
             cx.notify();
             return;
         }

@@ -102,6 +102,25 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Keeps the kind when an error crosses the service boundary; the text is the same.
+impl From<Error> for desktop_core::ServiceError {
+    fn from(error: Error) -> Self {
+        use desktop_core::ServiceErrorKind as Kind;
+        let kind = match error {
+            Error::Busy => Kind::Busy,
+            Error::Cancelled => Kind::Cancelled,
+            Error::ChangedWhileReading
+            | Error::StaleHistoryCursor
+            | Error::ComparisonChanged
+            | Error::RegistrationChanged => Kind::Changed,
+            Error::Missing | Error::NotRepository => Kind::Missing,
+            Error::Unavailable | Error::Spawn(_) | Error::Incompatible => Kind::Unavailable,
+            _ => Kind::Failed,
+        };
+        Self::new(kind, error.to_string())
+    }
+}
+
 type SystemProxy = fn(&str) -> Result<Option<String>, String>;
 
 pub struct Git {

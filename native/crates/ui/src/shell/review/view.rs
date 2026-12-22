@@ -3,14 +3,7 @@ use desktop_core::diff::Syntax;
 
 /// The diff options button's width; the popover's right edge lines up with its own.
 const OPTIONS_BUTTON_WIDTH: f32 = 42.;
-/// Desktop's monospace stack resolves to Consolas on Windows.
-const MONOSPACE: &str = if cfg!(target_os = "macos") {
-    "Menlo"
-} else if cfg!(windows) {
-    "Consolas"
-} else {
-    "Liberation Mono"
-};
+const MONOSPACE: &str = crate::controls::MONOSPACE_FAMILY;
 
 impl Shell {
     /// Desktop's diff context menu: Copy, Select all, expanding the whole file and, where

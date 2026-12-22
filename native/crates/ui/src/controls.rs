@@ -96,6 +96,8 @@ pub struct Palette {
     pub diff_selected: Hsla,
     /// `--diff-selected-text-color`.
     pub diff_selected_text: Hsla,
+    /// `--path-segment-background`: the fill of Desktop's `Ref` chip.
+    pub ref_background: Hsla,
     pub syntax_keyword: Hsla,
     pub syntax_string: Hsla,
     pub syntax_number: Hsla,
@@ -176,6 +178,7 @@ impl Palette {
                 diff_hunk_text: c(GRAY_400),
                 diff_selected: c(0x044289),
                 diff_selected_text: c(GRAY_100),
+                ref_background: c(GRAY_700),
                 syntax_keyword: c(0xf97583),
                 syntax_string: c(0x9ecbff),
                 syntax_number: c(0x79b8ff),
@@ -223,6 +226,7 @@ impl Palette {
                 diff_hunk_text: c(GRAY_600),
                 diff_selected: c(0x2188ff),
                 diff_selected_text: c(WHITE),
+                ref_background: c(BLUE_000),
                 syntax_keyword: c(RED),
                 syntax_string: c(0x032f62),
                 syntax_number: c(0x005cc5),
@@ -283,6 +287,7 @@ impl Palette {
             diff_hunk_text: soft,
             diff_selected: cyan,
             diff_selected_text: black,
+            ref_background: black,
             syntax_keyword: c(0xff9ac1),
             syntax_string: c(0xa5d6ff),
             syntax_number: c(0x79c0ff),
@@ -615,6 +620,37 @@ pub(crate) fn checkbox(
                 .size(px(12.)),
             )
         })
+}
+
+/// The first installed face of Desktop's monospace stack (`get-monospace-font-family.ts`:
+/// SFMono-Regular, Consolas, Liberation Mono, Menlo) on each platform.
+pub(crate) const MONOSPACE_FAMILY: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(windows) {
+    "Consolas"
+} else {
+    "Liberation Mono"
+};
+
+/// Desktop's `Ref` (`app/src/ui/lib/ref.tsx`): a branch name or path set in monospace on a
+/// tinted chip inside running text. The id keeps the text's accessibility node unique.
+pub(crate) fn ref_chip(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    colors: Palette,
+) -> Div {
+    div()
+        .px(px(3.))
+        .rounded(px(metrics::BUTTON_RADIUS))
+        .bg(colors.ref_background)
+        .border_1()
+        .border_color(if colors.ref_background == colors.background {
+            colors.border_strong
+        } else {
+            colors.ref_background
+        })
+        .font_family(MONOSPACE_FAMILY)
+        .child(gpui::Text::new(id.into(), text.into()))
 }
 
 /// Desktop's danger button: a default button whose label turns red, for destructive

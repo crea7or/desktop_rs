@@ -159,14 +159,35 @@ impl Shell {
                 .into_any_element(),
             Overlay::GitHubTutorial => self.tutorial_view(colors, cx),
             Overlay::HistoryDestination => self.history_destination_view(colors, cx),
-            Overlay::ForgetMissing | Overlay::ForgetLocal => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(text!(
-                    "Remove this repository from Recent Repositories. Its files stay on disk."
-                ))
-                .into_any_element(),
+            Overlay::ForgetMissing | Overlay::ForgetLocal => {
+                // Desktop's confirm-remove-repository: the path in a Ref chip.
+                let registration = match overlay {
+                    Overlay::ForgetMissing => self.missing_registration(),
+                    _ => self.active.and_then(|id| self.registration(id)),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .child(text!("The repository will be removed from Desktop Native:"))
+                    .when_some(registration, |body, registration| {
+                        body.child(crate::controls::ref_chip(
+                            "remove-repository-path",
+                            {
+                                let path = registration.path.to_string_lossy();
+                                path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+                            },
+                            colors,
+                        ))
+                    })
+                    .child(
+                        div()
+                            .text_color(colors.muted)
+                            .child(text!("Its files stay on disk.")),
+                    )
+                    .into_any_element()
+            }
             Overlay::RepositoryAlias => div()
                 .flex()
                 .flex_col()

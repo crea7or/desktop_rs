@@ -59,7 +59,7 @@ impl Shell {
             _ => None,
         };
         let is_popup = popup.is_some();
-        let title = match overlay {
+        let base_title = match overlay {
             Overlay::Menu => "Application menu",
             Overlay::Repositories => "Choose repository",
             Overlay::Branches if self.services.repositories.is_some() => "Repository references",
@@ -117,6 +117,20 @@ impl Shell {
             Overlay::Credentials => "Sign in to Git",
             Overlay::Error => "Action could not be completed",
             Overlay::Quit => "Quit Desktop Native?",
+        };
+        // Desktop names the current branch in the choose-branch dialog titles.
+        let title: SharedString = match overlay {
+            Overlay::MergeBranches if self.inspection().is_some() => {
+                format!("Merge into {}", self.current_branch_label()).into()
+            }
+            Overlay::SquashBranches if self.inspection().is_some() => {
+                format!("Squash and merge into {}", self.current_branch_label()).into()
+            }
+            Overlay::RebaseBranches if self.inspection().is_some() => {
+                format!("Rebase {}", self.current_branch_label()).into()
+            }
+            Overlay::ForgetMissing | Overlay::ForgetLocal => "Remove repository".into(),
+            _ => SharedString::from(base_title.to_owned()),
         };
         let content = match overlay {
             Overlay::Menu => self.app_menu(colors, cx),
@@ -233,7 +247,7 @@ impl Shell {
             } else {
                 Role::Dialog
             })
-            .aria_label(title)
+            .aria_label(title.clone())
             .aria_description(description)
             .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
             .track_focus(&self.overlay_focus)

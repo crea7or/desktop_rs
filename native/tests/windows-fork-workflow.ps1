@@ -61,7 +61,7 @@ function Click-Control([string]$Id) {
     $point = [FixtureWindowClick+Point]::new()
     $point.X = [int]($bounds.X + $bounds.Width / 2)
     $point.Y = [int]($bounds.Y + $bounds.Height / 2)
-    $handle = $process.MainWindowHandle
+    $handle = [IntPtr]$window.Current.NativeWindowHandle
     if ($bounds.Width -le 0 -or ![FixtureWindowClick]::ScreenToClient($handle, [ref]$point)) {
         throw "The clickable point for $Id was unavailable."
     }

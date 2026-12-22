@@ -126,12 +126,15 @@ function Assert-Chosen {
 
 function Window-Of {
     param([Diagnostics.Process]$Process)
-    $handle = Wait-For 'native HWND' {
-        $Process.Refresh()
+    # The process also owns a visible ConPTY console window, which MainWindowHandle can
+    # return instead of the app window: look for GPUI's window class.
+    $owned = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, $Process.Id),
+        [Windows.Automation.PropertyCondition]::new($element::ClassNameProperty, 'Zed::Window'))
+    Wait-For 'native window' {
         if ($Process.HasExited) { throw "Native process exited early: $($Process.ExitCode)." }
-        if ($Process.MainWindowHandle -ne [IntPtr]::Zero) { $Process.MainWindowHandle }
+        $element::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $owned)
     }
-    $element::FromHandle($handle)
 }
 
 function Has-Exited {

@@ -210,7 +210,15 @@ try {
         Require ($diagnostics -match '(?m)^git_origin=application resources lfs_available=true$') 'The installed app did not select bundled Git with LFS.'
         Add-Type -AssemblyName UIAutomationClient
         Add-Type -AssemblyName UIAutomationTypes
-        $automation = [Windows.Automation.AutomationElement]::FromHandle($window.MainWindowHandle)
+        # MainWindowHandle can name the process's ConPTY console window: find GPUI's window.
+        $automation = [Windows.Automation.AutomationElement]::RootElement.FindFirst(
+            [Windows.Automation.TreeScope]::Children,
+            [Windows.Automation.AndCondition]::new(
+                [Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ProcessIdProperty, $window.Id),
+                [Windows.Automation.PropertyCondition]::new(
+                    [Windows.Automation.AutomationElement]::ClassNameProperty, 'Zed::Window')))
+        Require ($null -ne $automation) 'The installed app window was not found.'
         function Installed-Control([string]$Name) {
             $property = [Windows.Automation.PropertyCondition]::new(
                 [Windows.Automation.AutomationElement]::NameProperty, $Name)

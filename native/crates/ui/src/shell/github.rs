@@ -2322,21 +2322,55 @@ impl Shell {
                         }),
                     )),
             )
+            // Desktop's pull request quick view: the title with its muted number, then who wants
+            // to merge which branch into which.
             .child(
                 div()
                     .id("github-pull-title")
-                    .font_semibold()
-                    .child(text!(format!("#{number} {}", pull.title))),
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
+                    .aria_label(format!("{} #{number}", pull.title))
+                    .child(
+                        div()
+                            .font_semibold()
+                            .child(gpui::Text::new_inaccessible(pull.title.clone().into())),
+                    )
+                    .child(
+                        div()
+                            .text_color(colors.muted)
+                            .child(gpui::Text::new_inaccessible(format!("#{number}").into())),
+                    ),
             )
             .child(
                 div()
                     .id("github-pull-head")
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
+                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
                     .text_color(colors.muted)
+                    .aria_label(format!(
+                        "{} wants to merge into {} from {head}",
+                        pull.author, pull.base
+                    ))
                     .child(self.github_avatar(&pull.author, pull.author_avatar.as_deref(), colors))
-                    .child(text!(format!("{head} → {} · {}", pull.base, pull.author))),
+                    .child(gpui::Text::new_inaccessible(
+                        format!("{} wants to merge into", pull.author).into(),
+                    ))
+                    .child(crate::controls::ref_chip(
+                        "github-pull-base",
+                        pull.base.clone(),
+                        colors,
+                    ))
+                    .child(gpui::Text::new_inaccessible("from".into()))
+                    .child(crate::controls::ref_chip(
+                        "github-pull-source",
+                        head.clone(),
+                        colors,
+                    )),
             )
             .when(!pull.open, |panel| {
                 panel.child(text!("This pull request is closed."))

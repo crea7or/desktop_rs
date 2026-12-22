@@ -158,6 +158,28 @@ pub(super) fn author_avatar(
         .into_any_element()
 }
 
+/// Desktop's `getAvatarUsersForCommit`: the author, each `Co-authored-by` trailer, then the
+/// committer when it is someone else and not GitHub's web-flow identity. One entry per email.
+pub(super) fn avatar_users(commit: &desktop_core::Commit) -> Vec<(String, String)> {
+    let mut people = vec![(commit.author.clone(), commit.author_email.clone())];
+    for (key, value) in &commit.trailers {
+        if !key.eq_ignore_ascii_case("Co-authored-by") {
+            continue;
+        }
+        if let Some((name, rest)) = value.split_once('<')
+            && let Some(email) = rest.strip_suffix('>')
+        {
+            people.push((name.trim().to_owned(), email.trim().to_owned()));
+        }
+    }
+    if commit.committer_email != "noreply@github.com" {
+        people.push((commit.committer.clone(), commit.committer_email.clone()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    people.retain(|(_, email)| seen.insert(email.to_lowercase()));
+    people
+}
+
 pub(super) fn noreply_user(email: &str) -> Option<u64> {
     let (id, login) = email
         .strip_suffix("@users.noreply.github.com")?
@@ -2349,12 +2371,32 @@ impl Shell {
                                         .text_color(muted_color)
                                         .child(content)
                                 };
-                                let avatar = author_avatar(
-                                    &commit.author,
-                                    &commit.author_email,
-                                    16.,
-                                    noreply_user(&commit.author_email).and_then(|user| avatars.get(&user).cloned()),
-                                );
+                                // Desktop's AvatarStack: up to three 16px avatars, each overlapping
+                                // the previous by 11px, with a ring in the row's background.
+                                let people = avatar_users(commit);
+                                let avatar = div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .children(people.iter().take(3).enumerate().map(|(position, (name, email))| {
+                                        div()
+                                            .flex_none()
+                                            .rounded_full()
+                                            .when(position > 0, |ring| {
+                                                ring.ml(px(-11.)).border_1().border_color(colors.background)
+                                            })
+                                            .child(author_avatar(
+                                                name,
+                                                email,
+                                                16.,
+                                                noreply_user(email).and_then(|user| avatars.get(&user).cloned()),
+                                            ))
+                                    }));
+                                let attribution = match people.as_slice() {
+                                    [(only, _)] => only.clone(),
+                                    [(first, _), (second, _)] => format!("{first}, {second}"),
+                                    _ => format!("{} people", people.len()),
+                                };
                                 let when = crate::time::display(&commit.authored_at, absolute_dates);
                                 let commit_tags = tags.get(&commit.id).cloned().unwrap_or_default();
                                 let unpushed = !local.is_empty();
@@ -2462,7 +2504,7 @@ impl Shell {
                                                 .child(avatar)
                                                 .child(
                                                     div().min_w_0().truncate().child(gpui::Text::new_inaccessible(
-                                                        format!("{} • {when}", commit.author).into(),
+                                                        format!("{attribution} • {when}").into(),
                                                     )),
                                                 ),
                                         ),
@@ -3027,5 +3069,41 @@ mod tests {
         assert!(selection.contiguous());
         assert!(!selection.select(3 + MAX_SELECTED_COMMITS, true, false));
         assert_eq!(selection.cursor, Some(1));
+    }
+
+    #[test]
+    fn avatar_users_follow_desktop_attribution() {
+        let id =
+            desktop_core::ObjectId::parse(&[b'a'; 40], desktop_core::ObjectFormat::Sha1).unwrap();
+        let mut commit = desktop_core::Commit {
+            id,
+            parents: Vec::new(),
+            author: "Ann".into(),
+            author_email: "ann@example.com".into(),
+            authored_at: String::new(),
+            committer: "GitHub".into(),
+            committer_email: "noreply@github.com".into(),
+            committed_at: String::new(),
+            summary: String::new(),
+            body: String::new(),
+            trailers: vec![
+                ("Co-authored-by".into(), "Bo <bo@example.com>".into()),
+                (
+                    "co-authored-by".into(),
+                    "Ann again <ANN@example.com>".into(),
+                ),
+                ("Signed-off-by".into(), "Cy <cy@example.com>".into()),
+            ],
+        };
+        let names = |commit: &desktop_core::Commit| {
+            super::avatar_users(commit)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&commit), ["Ann", "Bo"]);
+        commit.committer = "Dee".into();
+        commit.committer_email = "dee@example.com".into();
+        assert_eq!(names(&commit), ["Ann", "Bo", "Dee"]);
     }
 }

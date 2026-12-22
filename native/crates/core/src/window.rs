@@ -60,8 +60,18 @@ impl Rect {
     }
 }
 
+/// Desktop's smallest sidebar: the history tab's branch filter placeholder still fits.
+pub const SIDEBAR_MIN: i32 = 220;
+/// Desktop's default branch and push/pull button widths, which the sidebar leaves room for.
+const TOOLBAR_BUTTONS_MIN: i32 = 230 + 230;
+
+/// Desktop's sidebar constraint: at least 220px, and no wider than the window less the
+/// branch and push/pull buttons' default widths.
 pub fn sidebar_width(requested: i32, window: i32) -> i32 {
-    requested.clamp(180, 480.min(window.saturating_sub(340)).max(180))
+    requested.clamp(
+        SIDEBAR_MIN,
+        window.saturating_sub(TOOLBAR_BUTTONS_MIN).max(SIDEBAR_MIN),
+    )
 }
 
 #[cfg(test)]
@@ -93,7 +103,9 @@ mod tests {
             }
         );
         assert_eq!(old.restore(&[primary, old]), old);
-        assert_eq!(sidebar_width(500, 720), 380);
-        assert_eq!(sidebar_width(-10, 1000), 180);
+        assert_eq!(sidebar_width(500, 720), 260);
+        assert_eq!(sidebar_width(-10, 1000), 220);
+        assert_eq!(sidebar_width(900, 1920), 900);
+        assert_eq!(sidebar_width(400, 600), 220);
     }
 }

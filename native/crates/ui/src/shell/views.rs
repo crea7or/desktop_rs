@@ -8,6 +8,8 @@ const TOOLBAR_GAP: f32 = 0.;
 /// The toolbar's Menu button, where the title bar has no menu bar (macOS).
 const MENU_WIDTH: f32 = if super::title_bar::TITLE_BAR { 0. } else { 50. };
 const BRANCH_WIDTH: f32 = 230.;
+/// A toolbar button clipped to its icon: 10px padding, the 16px icon, 10px padding.
+const TOOLBAR_ICON_ONLY: f32 = 36.;
 
 impl Shell {
     fn overlay(
@@ -2463,8 +2465,8 @@ impl Shell {
             .aria_description("Use Left and Right to resize the sidebar.")
             .aria_orientation(gpui::Orientation::Horizontal)
             .aria_numeric_value(self.settings.sidebar as f64)
-            .aria_min_numeric_value(180.)
-            .aria_max_numeric_value(sidebar_width(480, rect(window.bounds()).width) as f64)
+            .aria_min_numeric_value(f64::from(desktop_core::SIDEBAR_MIN))
+            .aria_max_numeric_value(sidebar_width(i32::MAX, rect(window.bounds()).width) as f64)
             .key_context("DesktopSidebarSplitter")
             // Desktop's 5px resize handle lies over the sidebar's 1px right border.
             .w(px(5.))
@@ -2696,6 +2698,8 @@ impl Render for Shell {
                     .flex()
                     .items_center()
                     .flex_none()
+                    .min_w_0()
+                    .overflow_hidden()
                     .h(px(TOOLBAR_HEIGHT))
                     .gap(px(TOOLBAR_GAP))
                     .px(px(TOOLBAR_PADDING))
@@ -2787,7 +2791,15 @@ impl Render for Shell {
                                 .aria_label(label.to_owned())
                                 .aria_description(title)
                                 .w(px(width))
-                                .flex_shrink(1.)
+                                // Desktop keeps the sidebar section's width; the branch
+                                // button gives way, clipping its text and arrow down to
+                                // its icon in narrow windows.
+                                .when(overlay == Overlay::Repositories, |button| {
+                                    button.flex_none()
+                                })
+                                .when(overlay != Overlay::Repositories, |button| {
+                                    button.flex_shrink(1.).min_w(px(TOOLBAR_ICON_ONLY))
+                                })
                                 .child(octicon(
                                     if expanded {
                                         Octicon::TRIANGLE_UP

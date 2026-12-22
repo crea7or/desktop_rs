@@ -539,6 +539,7 @@ fn toolbar_frame(
         .gap(px(10.))
         .h_full()
         .min_w_0()
+        .overflow_hidden()
         .px(px(10.))
         .border_r_1()
         .border_color(colors.toolbar_border)

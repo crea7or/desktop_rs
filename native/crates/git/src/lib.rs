@@ -254,6 +254,59 @@ impl Git {
         })
     }
 
+    /// The global author identity, `user.name` and `user.email` in the user's global Git
+    /// configuration, as Desktop's Configure Git step shows it. Unset values are empty.
+    pub fn global_identity(&self, cancel: &CancelToken) -> Result<(String, String), Error> {
+        let directory = self.executable.parent().ok_or(Error::Unavailable)?;
+        let read = |key: &str| -> Result<String, Error> {
+            let output = self.output(
+                directory,
+                "global identity",
+                &["config", "--global", "--get", "--", key],
+                cancel,
+            )?;
+            match output.status.code() {
+                Some(0) => Ok(parse::text(output.stdout.trim_ascii())),
+                // Git exits with 1 when the key is not set.
+                Some(1) => Ok(String::new()),
+                code => Err(Error::Git("global identity", code)),
+            }
+        };
+        Ok((read("user.name")?, read("user.email")?))
+    }
+
+    /// Saves the global author identity, as Desktop's Configure Git step does.
+    pub fn set_global_identity(
+        &self,
+        name: &str,
+        email: &str,
+        cancel: &CancelToken,
+    ) -> Result<(), String> {
+        local::validate_identity(name, email)?;
+        let directory = self
+            .executable
+            .parent()
+            .ok_or("Git is unavailable.")?
+            .to_owned();
+        for (key, value) in [("user.name", name), ("user.email", email)] {
+            let output = self
+                .output(
+                    &directory,
+                    "global identity",
+                    &["config", "--global", "--", key, value],
+                    cancel,
+                )
+                .map_err(|error| error.to_string())?;
+            if !output.status.success() {
+                return Err(format!(
+                    "Git could not save {key} in the global configuration. {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn discover(&self, directory: &Path, cancel: &CancelToken) -> Result<Worktree, Error> {
         let directory = physical_path(directory)?;
         if !directory.is_dir() {
@@ -1144,6 +1197,68 @@ fn decode_path(bytes: &[u8]) -> Result<PathBuf, Error> {
     std::str::from_utf8(bytes)
         .map(PathBuf::from)
         .map_err(|_| Error::Malformed("repository path"))
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use desktop_platform::{NativeProcess, resolve_git};
+
+    /// Runs Git with a scratch home, so the global configuration is a scratch file.
+    struct ScratchHome(PathBuf);
+
+    impl ProcessExecutor for ScratchHome {
+        fn run(
+            &self,
+            spec: &CommandSpec,
+            cancel: &CancelToken,
+        ) -> Result<CommandOutput, ProcessError> {
+            let mut environment = spec.environment.clone();
+            for key in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"] {
+                environment.push((key.into(), self.0.clone().into_os_string()));
+            }
+            let spec = CommandSpec {
+                program: spec.program.clone(),
+                directory: spec.directory.clone(),
+                arguments: spec.arguments.clone(),
+                stdin: spec.stdin.clone(),
+                environment,
+                strip_environment_prefix: spec.strip_environment_prefix,
+                timeout: spec.timeout,
+                output_limit: spec.output_limit,
+                diagnostic_limit: spec.diagnostic_limit,
+                nul_output: spec.nul_output,
+            };
+            NativeProcess.run(&spec, cancel)
+        }
+    }
+
+    #[test]
+    fn global_identity_reads_back_what_was_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let executable = resolve_git(None, home.path()).unwrap();
+        let git = Git::new(
+            executable.path,
+            Arc::new(ScratchHome(home.path().to_owned())),
+        )
+        .with_search_path(executable.search_path);
+        let cancel = CancelToken::default();
+        assert_eq!(
+            git.global_identity(&cancel).unwrap(),
+            (String::new(), String::new())
+        );
+        assert!(
+            git.set_global_identity("Mona", "not an email", &cancel)
+                .is_err()
+        );
+        git.set_global_identity("Mona Lisa", "mona@example.com", &cancel)
+            .unwrap();
+        assert_eq!(
+            git.global_identity(&cancel).unwrap(),
+            ("Mona Lisa".to_owned(), "mona@example.com".to_owned())
+        );
+        assert!(home.path().join(".gitconfig").is_file());
+    }
 }
 
 #[cfg(test)]

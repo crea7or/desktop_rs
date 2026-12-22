@@ -364,6 +364,13 @@ impl RepositoryReads for GitRepositories {
         .map_err(desktop_core::ServiceError::from)
     }
 
+    fn global_identity(
+        &self,
+        cancel: &CancelToken,
+    ) -> Result<(String, String), desktop_core::ServiceError> {
+        Ok(self.git.global_identity(cancel)?)
+    }
+
     fn commit_identity(
         &self,
         registration: &Registration,
@@ -603,6 +610,17 @@ impl RepositoryReads for GitRepositories {
 }
 
 impl LocalWrites for GitRepositories {
+    fn set_global_identity(
+        &self,
+        name: &str,
+        email: &str,
+        cancel: &CancelToken,
+    ) -> Result<(), desktop_core::ServiceError> {
+        self.git
+            .set_global_identity(name, email, cancel)
+            .map_err(failed)
+    }
+
     fn review_reset(
         &self,
         registration: &Registration,

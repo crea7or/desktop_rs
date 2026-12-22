@@ -1266,7 +1266,7 @@ impl Git {
     }
 }
 
-fn validate_identity(name: &str, email: &str) -> Result<()> {
+pub(crate) fn validate_identity(name: &str, email: &str) -> Result<()> {
     let invalid = |value: &str| {
         value.trim().is_empty()
             || value

@@ -141,9 +141,20 @@ pub fn inspection(id: RepositoryId) -> Inspection {
 }
 
 /// The demo's session and repository services. When paced, loading takes a moment, as Git
-/// does, so cancellation and activation during a load can be exercised.
+/// does, so cancellation and activation during a load can be exercised. The global Git
+/// identity is kept in memory, so the welcome flow can save one without touching Git.
 pub struct DemoRepositories {
-    pub paced: bool,
+    paced: bool,
+    identity: std::sync::Mutex<(String, String)>,
+}
+
+impl DemoRepositories {
+    pub fn new(paced: bool) -> Self {
+        Self {
+            paced,
+            identity: Default::default(),
+        }
+    }
 }
 
 impl SessionService for DemoRepositories {
@@ -184,13 +195,37 @@ fn unavailable(action: &str) -> ServiceError {
 }
 
 // The demo refuses writes, remote work and assisted captures through the services' defaults.
-impl desktop_core::LocalWrites for DemoRepositories {}
+impl desktop_core::LocalWrites for DemoRepositories {
+    fn set_global_identity(
+        &self,
+        name: &str,
+        email: &str,
+        _: &CancelToken,
+    ) -> Result<(), ServiceError> {
+        if name.trim().is_empty() || !email.contains('@') {
+            return Err("Enter a name and a valid email address.".into());
+        }
+        *self
+            .identity
+            .lock()
+            .map_err(|_| unavailable("The identity"))? = (name.to_owned(), email.to_owned());
+        Ok(())
+    }
+}
 
 impl desktop_core::RemoteOperations for DemoRepositories {}
 
 impl desktop_core::AssistedSources for DemoRepositories {}
 
 impl RepositoryReads for DemoRepositories {
+    fn global_identity(&self, _: &CancelToken) -> Result<(String, String), ServiceError> {
+        Ok(self
+            .identity
+            .lock()
+            .map_err(|_| unavailable("The identity"))?
+            .clone())
+    }
+
     fn open(&self, _: &Path, _: &CancelToken) -> Result<Registration, ServiceError> {
         Err(unavailable("Adding a repository"))
     }

@@ -57,14 +57,21 @@ async fn component_dropdown_and_dialog_use_the_same_form_and_restore_selection(
 }
 
 async fn open(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
+    open_at(cx, Onboarding::Ready).await
+}
+
+async fn open_at(
+    cx: &mut TestAppContext,
+    onboarding: Onboarding,
+) -> (Entity<Shell>, VisualTestContext) {
     let window = cx
         .update(|cx| {
             crate::init_components(cx);
             bindings(cx);
-            cx.open_window(Default::default(), |window, cx| {
-                let demo = Arc::new(crate::demo::DemoRepositories { paced: false });
+            cx.open_window(Default::default(), move |window, cx| {
+                let demo = Arc::new(crate::demo::DemoRepositories::new(false));
                 let mut settings = Preferences::default();
-                settings.onboarding = Onboarding::Ready;
+                settings.onboarding = onboarding;
                 let services = ShellServices {
                     sessions: demo.clone(),
                     repositories: RepositoryAccess {
@@ -419,5 +426,49 @@ async fn options_keep_changes_only_on_save(cx: &mut TestAppContext) {
         shell.confirm_dialog(window, cx);
         assert_eq!(shell.overlay, None);
         assert_eq!(shell.settings.value(Key::ChangesWhitespace), flipped);
+    });
+}
+
+#[gpui::test]
+async fn welcome_skips_to_configure_git_and_saves_the_global_identity(cx: &mut TestAppContext) {
+    let (shell, mut window) = open_at(cx, Onboarding::Welcome).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.welcome_step(Onboarding::Identity, window, cx);
+    });
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert_eq!(shell.settings.onboarding, Onboarding::Identity);
+        // Cancel returns to the start; an unchanged, empty identity finishes without saving.
+        shell.welcome_step(Onboarding::Welcome, window, cx);
+        shell.welcome_step(Onboarding::Identity, window, cx);
+        for (field, value) in shell.onboarding_identity.iter().zip(["Mona Lisa", "nope"]) {
+            field.update(cx, |field, cx| field.set_value(value, window, cx));
+        }
+        shell.finish_welcome(window, cx);
+    });
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, window, cx| {
+        // An invalid email stays on the step with the service's message.
+        assert_eq!(shell.settings.onboarding, Onboarding::Identity);
+        assert!(shell.welcome.error.is_some());
+        shell.onboarding_identity[1].update(cx, |field, cx| {
+            field.set_value("mona@example.com", window, cx)
+        });
+        shell.finish_welcome(window, cx);
+    });
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, _, cx| {
+        assert_eq!(shell.settings.onboarding, Onboarding::Ready);
+        assert!(shell.onboarding_identity[0].read(cx).value().is_empty());
+        let saved = shell
+            .services
+            .repositories
+            .service
+            .global_identity(&CancelToken::default())
+            .unwrap();
+        assert_eq!(
+            saved,
+            ("Mona Lisa".to_owned(), "mona@example.com".to_owned())
+        );
     });
 }

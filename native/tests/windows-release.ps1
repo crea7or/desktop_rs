@@ -224,7 +224,7 @@ try {
                 [Windows.Automation.AutomationElement]::NameProperty, $Name)
             $automation.FindFirst([Windows.Automation.TreeScope]::Descendants, $property)
         }
-        foreach ($label in @('Continue locally', 'Continue', 'Keep reporting off', 'Finish local setup')) {
+        foreach ($label in @('Skip this step', 'Finish')) {
             Wait-Condition { Installed-Control $label } "The installed app did not expose '$label'."
             (Installed-Control $label).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         }

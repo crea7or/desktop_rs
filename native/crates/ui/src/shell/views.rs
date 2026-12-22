@@ -2783,16 +2783,17 @@ impl Render for Shell {
                     .id("toolbar")
                     .role(Role::Toolbar)
                     .aria_label("Repository toolbar")
-                    // Desktop's welcome flow fills the window without the toolbar.
-                    .when(self.settings.onboarding != Onboarding::Ready, |bar| {
-                        bar.hidden()
-                    })
                     .flex()
                     .items_center()
                     .flex_none()
                     .min_w_0()
                     .overflow_hidden()
                     .h(px(TOOLBAR_HEIGHT))
+                    // Desktop's welcome flow fills the window without the toolbar. After
+                    // `flex()`, which would show it again.
+                    .when(self.settings.onboarding != Onboarding::Ready, |bar| {
+                        bar.hidden()
+                    })
                     .gap(px(TOOLBAR_GAP))
                     .px(px(TOOLBAR_PADDING))
                     .bg(colors.toolbar)

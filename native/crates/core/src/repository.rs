@@ -31,6 +31,16 @@ pub trait RepositoryReads: Send + Sync {
         ))
     }
 
+    /// The global author identity (`user.name`, `user.email`); unset values are empty.
+    fn global_identity(
+        &self,
+        _cancel: &CancelToken,
+    ) -> Result<(String, String), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "The global Git identity is unavailable.",
+        ))
+    }
+
     fn commit_identity(
         &self,
         _registration: &Registration,
@@ -153,6 +163,18 @@ pub trait RepositoryReads: Send + Sync {
 
 /// Local writes, the reviews that precede them, and local tools.
 pub trait LocalWrites: Send + Sync {
+    /// Saves the global author identity, as Desktop's Configure Git step does.
+    fn set_global_identity(
+        &self,
+        _name: &str,
+        _email: &str,
+        _cancel: &CancelToken,
+    ) -> Result<(), crate::ServiceError> {
+        Err(crate::ServiceError::unavailable(
+            "The global Git identity can't be saved here.",
+        ))
+    }
+
     fn review_history_edit(
         &self,
         _registration: &Registration,

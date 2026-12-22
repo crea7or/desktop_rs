@@ -164,10 +164,8 @@ try {
     }
     Write-Output 'PASS startup activation and installed resource lookup'
 
-    Invoke-Control 'Continue locally'
-    Invoke-Control 'Continue'
-    Invoke-Control 'Keep reporting off'
-    Invoke-Control 'Finish local setup'
+    Invoke-Control 'Skip this step' 'welcome-skip'
+    Invoke-Control 'Finish' 'identity-next'
     # The foundation demo serves in-memory repositories through the real services.
     Invoke-Control 'Choose a recent repository.' 'choose-demo'
     Select-Control 'Second project'

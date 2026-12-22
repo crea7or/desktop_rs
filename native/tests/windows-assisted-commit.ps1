@@ -89,10 +89,8 @@ $process = Start-Process -FilePath $exe -ArgumentList $options -WorkingDirectory
     -RedirectStandardError (Join-Path $root 'app.err') -RedirectStandardOutput (Join-Path $root 'app.out')
 try {
     $window = Window-Of $process
-    Invoke-Control 'Continue locally'
-    Invoke-Control 'Continue'
-    Invoke-Control 'Keep reporting off'
-    Invoke-Control 'Finish local setup'
+    Invoke-Control 'Skip this step' 'welcome-skip'
+    Invoke-Control 'Finish' 'identity-next'
     Invoke-Control 'Propose commits' 'assisted-commit'
     $null = Control 'Review proposal request'
     if ($CopilotTransport) {

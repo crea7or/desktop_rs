@@ -404,7 +404,7 @@ fn run() -> Result<()> {
         .exercise_simulated
     {
         // The foundation demo: in-memory repositories behind the real services.
-        let demo = Arc::new(desktop_ui::demo::DemoRepositories { paced: true });
+        let demo = Arc::new(desktop_ui::demo::DemoRepositories::new(true));
         (
             demo.clone(),
             RepositoryAccess {

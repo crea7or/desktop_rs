@@ -34,6 +34,8 @@ pub(super) struct CommitFormContext {
     /// Whether "Suggest commit message" is offered, and if so whether it is available.
     pub(super) suggestions: Option<bool>,
     pub(super) label: String,
+    /// How many of the label's last bytes are bold.
+    pub(super) label_strong: usize,
     /// A local write is running.
     pub(super) busy: bool,
     pub(super) author: Option<desktop_core::IdentityPerson>,
@@ -298,13 +300,16 @@ impl CommitForm {
                     cx.listener(|_, _, _, cx| cx.emit(CommitEvent::SuggestMessage)),
                 ))
             })
-            .child(crate::controls::primary_button(
+            .child(crate::controls::primary_button_frame(
                 "commit-local",
                 context.label.clone(),
                 enabled && !self.draft.summary.read(cx).value().trim().is_empty(),
                 colors,
                 cx.listener(|_, _, _, cx| cx.emit(CommitEvent::Commit)),
-            ).justify_center().truncate())
+            )
+            .child(crate::controls::strong_tail(context.label.clone(), context.label_strong))
+            .justify_center()
+            .truncate())
             .children(self.commit_options_menu(context, cx))
             .into_any_element()
     }
@@ -495,6 +500,7 @@ impl Shell {
             .as_ref()
             .and_then(|person| super::inspection::noreply_user(&person.email))
             .and_then(|user| self.history.read(cx).avatar(user));
+        let label = self.commit_button_label(cx);
         CommitFormContext {
             active,
             available: self.local_commit_available(),
@@ -512,7 +518,8 @@ impl Shell {
             suggestions: self
                 .copilot_suggestions_available()
                 .then(|| self.assisted_selection_available()),
-            label: self.commit_button_label(cx),
+            label: label.0,
+            label_strong: label.1,
             busy: self.activity().busy(),
             author,
             author_image,

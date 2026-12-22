@@ -447,9 +447,9 @@ impl Shell {
                         .flex()
                         .justify_end()
                         .items_center()
-                        .gap_2()
-                        .px_4()
-                        .py(px(10.))
+                        // Desktop's footer: --spacing-double around, --spacing-half between.
+                        .gap(px(5.))
+                        .p(px(20.))
                         .border_t_1()
                         .border_color(colors.border)
                         .when_some(
@@ -492,13 +492,22 @@ impl Shell {
                                     this.dismiss(window, cx);
                                 }),
                             )
-                            .flex_none(),
+                            .flex_none()
+                            .min_w(px(DIALOG_BUTTON_MIN_WIDTH))
+                            .justify_center(),
                         ),
                 ),
         };
         // A menu of the menu bar leaves the bar uncovered, so the pointer can move across the
         // other menus and the window can still be dragged by its caption.
         let below_title_bar = overlay == Overlay::Menu && super::title_bar::TITLE_BAR;
+        // Desktop's --overlay-background-color, behind dialogs and toolbar foldouts.
+        let dim = gpui::black().opacity(if self.is_dark(window) { 0.5 } else { 0.4 });
+        // Desktop dims everything under the toolbar while a toolbar foldout is open.
+        let foldout = matches!(
+            overlay,
+            Overlay::Repositories | Overlay::Worktrees | Overlay::Branches | Overlay::PullRequests
+        );
         div()
             .id("overlay")
             .absolute()
@@ -513,10 +522,7 @@ impl Shell {
             .flex()
             .occlude()
             .when(!is_popup, |layer| {
-                layer
-                    .items_center()
-                    .justify_center()
-                    .bg(gpui::black().opacity(0.4))
+                layer.items_center().justify_center().bg(dim)
             })
             .when(is_popup, |layer| {
                 layer.child(
@@ -532,6 +538,17 @@ impl Shell {
                             layer.on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                            )
+                        })
+                        .when(foldout, |layer| {
+                            layer.child(
+                                div()
+                                    .absolute()
+                                    .top(toolbar_top)
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .bg(dim),
                             )
                         }),
                 )
@@ -688,6 +705,8 @@ impl Shell {
                 cx.listener(move |this, _, window, cx| run(this, window, cx)),
             )
             .flex_none()
+            .min_w(px(DIALOG_BUTTON_MIN_WIDTH))
+            .justify_center()
             .into_any_element(),
         )
     }
@@ -1560,8 +1579,9 @@ impl Shell {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .child(gpui::Text::new_inaccessible(
-                                        format!("Choose a branch to merge into {branch}").into(),
+                                    .child(crate::controls::strong_tail(
+                                        format!("Choose a branch to merge into {branch}"),
+                                        branch.len(),
                                     )),
                             ),
                         ),
@@ -1608,7 +1628,7 @@ impl Shell {
                     Section::Accessibility => Octicon::ACCESSIBILITY,
                 };
                 let selected = self.section == section;
-                crate::controls::plain_button_frame(
+                let tab = crate::controls::plain_button_frame(
                     ("section", index),
                     label,
                     true,
@@ -1617,25 +1637,8 @@ impl Shell {
                         this.section = section;
                         cx.notify();
                     }),
-                )
-                .role(Role::Tab)
-                .aria_selected(selected)
-                .w_full()
-                .min_h(px(32.))
-                .gap_2()
-                .border_0()
-                .bg(if selected {
-                    colors.selected
-                } else {
-                    gpui::transparent_black()
-                })
-                .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
-                .when(!selected, |tab| tab.hover(|s| s.bg(colors.hover)))
-                .child(octicon(
-                    icon,
-                    if selected { colors.text } else { colors.muted },
-                ))
-                .child(gpui::Text::new_inaccessible(label.into()))
+                );
+                crate::controls::vertical_tab(tab, selected, icon, label, colors)
             });
         let muted = |message: &'static str| {
             div()
@@ -3144,6 +3147,9 @@ fn local_action_label(action: &desktop_core::LocalAction) -> Option<&'static str
     })
 }
 
+/// Desktop's `.dialog-footer button { min-width: 120px }`.
+const DIALOG_BUTTON_MIN_WIDTH: f32 = 120.;
+
 /// A dialog's default action; see [`Shell::dialog_action`].
 pub(super) struct DialogAction {
     id: &'static str,
@@ -3180,13 +3186,18 @@ fn repository_indicators((ahead, behind, changed): (u64, u64, bool), colors: Pal
                 "The currently checked out branch is {} its tracked branch.",
                 parts.join(" and ")
             ))
+            // Desktop's pill: 13px high on Windows, round ends, 12px arrows.
             .flex()
             .items_center()
+            .h(px(13.))
+            .px(px(3.))
+            .rounded(px(7.))
+            .bg(colors.badge)
             .when(ahead > 0, |el| {
-                el.child(octicon(Octicon::ARROW_UP, colors.muted).size(px(12.)))
+                el.child(octicon(Octicon::ARROW_UP, colors.badge_text).size(px(12.)))
             })
             .when(behind > 0, |el| {
-                el.child(octicon(Octicon::ARROW_DOWN, colors.muted).size(px(12.)))
+                el.child(octicon(Octicon::ARROW_DOWN, colors.badge_text).size(px(12.)))
             })
     });
     div()

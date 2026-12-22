@@ -2,7 +2,7 @@
 //! with Remote, Ignored files and Git config.
 
 use super::*;
-use crate::controls::{Octicon, octicon};
+use crate::controls::Octicon;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettingsTab {
@@ -151,7 +151,7 @@ impl Shell {
             .enumerate()
             .map(|(index, tab)| {
                 let selected = self.settings_tab == tab;
-                crate::controls::plain_button_frame(
+                let frame = crate::controls::plain_button_frame(
                     ("settings-tab", index),
                     tab.label(),
                     true,
@@ -159,25 +159,8 @@ impl Shell {
                     cx.listener(move |this, _, window, cx| {
                         this.select_settings_tab(tab, window, cx)
                     }),
-                )
-                .role(Role::Tab)
-                .aria_selected(selected)
-                .w_full()
-                .min_h(px(32.))
-                .gap_2()
-                .border_0()
-                .bg(if selected {
-                    colors.selected
-                } else {
-                    gpui::transparent_black()
-                })
-                .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
-                .when(!selected, |tab| tab.hover(|s| s.bg(colors.hover)))
-                .child(octicon(
-                    tab.icon(),
-                    if selected { colors.text } else { colors.muted },
-                ))
-                .child(gpui::Text::new_inaccessible(tab.label().into()))
+                );
+                crate::controls::vertical_tab(frame, selected, tab.icon(), tab.label(), colors)
             });
         let content = match self.settings_tab {
             SettingsTab::Remote => self.remotes_view(colors, cx),

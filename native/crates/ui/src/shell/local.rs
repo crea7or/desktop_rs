@@ -526,7 +526,21 @@ impl Shell {
     }
 
     /// The commit button's label, worded as Desktop words it unless commits are reviewed.
-    pub(super) fn commit_button_label(&self, cx: &App) -> String {
+    /// The commit button's label, and how many of its last bytes Desktop shows in bold (the
+    /// branch in "Commit 2 files to **main**").
+    pub(super) fn commit_button_label(&self, cx: &App) -> (String, usize) {
+        let label = self.commit_button_text(cx);
+        let strong = self
+            .inspection()
+            .and_then(|inspection| inspection.status.branch.as_deref())
+            .filter(|branch| {
+                label.starts_with("Commit ") && label.ends_with(&format!(" to {branch}"))
+            })
+            .map_or(0, str::len);
+        (label, strong)
+    }
+
+    fn commit_button_text(&self, cx: &App) -> String {
         let branch = self
             .inspection()
             .and_then(|inspection| inspection.status.branch.as_deref());

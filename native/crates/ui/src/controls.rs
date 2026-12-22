@@ -102,6 +102,16 @@ pub struct Palette {
     pub diff_selected_text: Hsla,
     /// `--path-segment-background`: the fill of Desktop's `Ref` chip.
     pub ref_background: Hsla,
+    /// `--list-item-badge-background-color` and `--list-item-badge-color`: the unpushed
+    /// arrow, tags and the repository list's ahead/behind pill.
+    pub badge: Hsla,
+    pub badge_text: Hsla,
+    /// `--list-item-selected-badge-*`: on a selected row of an unfocused list.
+    pub badge_selected: Hsla,
+    pub badge_selected_text: Hsla,
+    /// `--list-item-selected-active-badge-*`: on the selected row of the focused list.
+    pub badge_active: Hsla,
+    pub badge_active_text: Hsla,
     pub syntax_keyword: Hsla,
     pub syntax_string: Hsla,
     pub syntax_number: Hsla,
@@ -185,6 +195,12 @@ impl Palette {
                 diff_selected: c(0x044289),
                 diff_selected_text: c(GRAY_100),
                 ref_background: c(GRAY_700),
+                badge: c(GRAY_600),
+                badge_text: c(GRAY_100),
+                badge_selected: c(GRAY_500),
+                badge_selected_text: c(WHITE),
+                badge_active: c(WHITE),
+                badge_active_text: c(GRAY_900),
                 syntax_keyword: c(0xf97583),
                 syntax_string: c(0x9ecbff),
                 syntax_number: c(0x79b8ff),
@@ -235,6 +251,12 @@ impl Palette {
                 diff_selected: c(0x2188ff),
                 diff_selected_text: c(WHITE),
                 ref_background: c(BLUE_000),
+                badge: c(GRAY_200),
+                badge_text: c(GRAY_800),
+                badge_selected: c(GRAY_300),
+                badge_selected_text: c(GRAY_900),
+                badge_active: c(WHITE),
+                badge_active_text: c(GRAY_900),
                 syntax_keyword: c(RED),
                 syntax_string: c(0x032f62),
                 syntax_number: c(0x005cc5),
@@ -298,6 +320,12 @@ impl Palette {
             diff_selected: cyan,
             diff_selected_text: black,
             ref_background: black,
+            badge: c(0x333333),
+            badge_text: white,
+            badge_selected: soft,
+            badge_selected_text: black,
+            badge_active: white,
+            badge_active_text: black,
             syntax_keyword: c(0xff9ac1),
             syntax_string: c(0xa5d6ff),
             syntax_number: c(0x79c0ff),
@@ -415,6 +443,61 @@ pub fn button(
         .child(gpui::Text::new_inaccessible(label))
 }
 
+/// Desktop's vertical tab bar item (Options, Repository settings): 10px padding, and the
+/// selected tab filled with `--tab-bar-active-color` and white text.
+pub fn vertical_tab(
+    tab: Stateful<Div>,
+    selected: bool,
+    icon: Octicon,
+    label: impl Into<SharedString>,
+    colors: Palette,
+) -> Stateful<Div> {
+    let (text, icon_color) = if selected {
+        (colors.button_text, colors.button_text)
+    } else {
+        (colors.text, colors.muted)
+    };
+    let fill = if selected {
+        colors.tab_active
+    } else {
+        gpui::transparent_black()
+    };
+    // Replaces the button frame's focus fill, which would hide the selection; the tab has no
+    // border, so focus shows as the hover fill on an unselected tab.
+    let focus_fill = if selected {
+        colors.tab_active
+    } else {
+        colors.hover
+    };
+    tab.role(Role::Tab)
+        .aria_selected(selected)
+        .w_full()
+        .p(px(10.))
+        .gap_2()
+        .border_0()
+        .text_color(text)
+        .bg(fill)
+        .focus(move |s| s.bg(focus_fill))
+        .when(!selected, |tab| tab.hover(|s| s.bg(colors.hover)))
+        .child(octicon(icon, icon_color))
+        .child(gpui::Text::new_inaccessible(label.into()))
+}
+
+/// A label whose last `strong` bytes are bold, as Desktop's `<strong>` in "Commit 2 files to
+/// **main**". It adds no accessible text: the control around it carries the whole label.
+pub fn strong_tail(text: impl Into<SharedString>, strong: usize) -> gpui::StyledText {
+    let text = text.into();
+    let start = text.len().saturating_sub(strong);
+    let end = text.len();
+    gpui::StyledText::new(text).with_highlights([(
+        start..end,
+        gpui::HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            ..Default::default()
+        },
+    )])
+}
+
 /// Desktop's primary (blue) button, used for a dialog's default action and Commit.
 pub fn primary_button(
     id: impl Into<ElementId>,
@@ -424,8 +507,20 @@ pub fn primary_button(
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
-    plain_button_frame(id, label.clone(), enabled, colors, click)
+    primary_button_frame(id, label.clone(), enabled, colors, click)
         .child(gpui::Text::new_inaccessible(label))
+}
+
+/// [`primary_button`] without its text, for a label drawn another way, such as
+/// [`strong_tail`].
+pub fn primary_button_frame(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    plain_button_frame(id, label, enabled, colors, click)
         .bg(if enabled {
             colors.button
         } else {
@@ -433,7 +528,6 @@ pub fn primary_button(
         })
         .border_color(colors.button)
         .text_color(colors.button_text)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
         .when(enabled, |el| {
             el.hover(|s| s.bg(colors.button_hover))
                 .focus(|s| s.border_color(colors.accent).bg(colors.button_hover))
@@ -1403,6 +1497,8 @@ mod tests {
         assert_eq!(dark.background, c(primer::GRAY_900));
         assert_eq!(dark.text, c(primer::GRAY_100));
         assert_eq!(dark.ref_background, c(primer::GRAY_700));
+        assert_eq!(dark.badge, c(primer::GRAY_600));
+        assert_eq!(light.badge, c(primer::GRAY_200));
         // High contrast ignores the dark flag and keeps its own colours.
         let contrast = Palette::new(false, true);
         assert_eq!(contrast.background, Palette::new(true, true).background);

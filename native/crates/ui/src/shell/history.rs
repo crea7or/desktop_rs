@@ -1161,6 +1161,13 @@ impl HistoryView {
                                 } else {
                                     (colors.text, colors.muted)
                                 };
+                                let (badge_fill, badge_text) = if active_row {
+                                    (colors.badge_active, colors.badge_active_text)
+                                } else if selected {
+                                    (colors.badge_selected, colors.badge_selected_text)
+                                } else {
+                                    (colors.badge, colors.badge_text)
+                                };
                                 let badge = |content: gpui::AnyElement| {
                                     div()
                                         .flex_none()
@@ -1170,12 +1177,8 @@ impl HistoryView {
                                         .px(px(5.))
                                         .rounded(px(8.))
                                         .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                                        .bg(if active_row {
-                                            colors.button_text.opacity(0.25)
-                                        } else {
-                                            colors.surface_alt
-                                        })
-                                        .text_color(muted_color)
+                                        .bg(badge_fill)
+                                        .text_color(badge_text)
                                         .child(content)
                                 };
                                 let people = avatar_users(commit);
@@ -1322,7 +1325,7 @@ impl HistoryView {
                                             })
                                             .when(unpushed, |indicators| {
                                                 indicators.child(badge(
-                                                    crate::controls::octicon(crate::controls::Octicon::ARROW_UP, muted_color)
+                                                    crate::controls::octicon(crate::controls::Octicon::ARROW_UP, badge_text)
                                                         .size(px(12.))
                                                         .into_any_element(),
                                                 ))
@@ -1719,7 +1722,9 @@ impl HistoryView {
             .flex()
             .flex_col()
             .border_color(colors.border)
-            .when(wide, |files| files.w(px(self.commit_files_width)))
+            .when(wide, |files| {
+                files.w(px(self.commit_files_width)).border_r_1()
+            })
             .when(!wide, |files| files.max_h(px(116.)).border_b_1())
             // Desktop drops the count header when the commit has no files.
             .when(
@@ -1902,11 +1907,12 @@ impl HistoryView {
                                     .aria_numeric_value(width as f64)
                                     .aria_min_numeric_value(COMMIT_FILES_MIN as f64)
                                     .aria_max_numeric_value(COMMIT_FILES_MAX as f64)
-                                    .w(px(4.))
+                                    // Desktop's 5px resize handle lies over the list's
+                                    // 1px right border.
+                                    .w(px(5.))
+                                    .ml(px(-5.))
                                     .flex_none()
-                                    .bg(colors.border)
                                     .cursor_col_resize()
-                                    .hover(|splitter| splitter.bg(colors.accent))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(

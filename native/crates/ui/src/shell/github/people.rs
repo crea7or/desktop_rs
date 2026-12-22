@@ -8,7 +8,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.open_pull_requests(window, cx);
-        if let Some(state) = &mut self.github {
+        if let Some(state) = &mut self.dialog.github {
             state.pick_coauthors = true;
         }
     }
@@ -21,7 +21,7 @@ impl Shell {
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         let Some((remote, _)) = state.remotes.get(state.selected) else {
@@ -94,7 +94,7 @@ impl Shell {
                 };
                 let _ = weak.update_in(cx, |shell, _, cx| {
                     if !token.is_cancelled()
-                        && let Some(state) = &mut shell.github
+                        && let Some(state) = &mut shell.dialog.github
                         && let Some(slot) = state.avatars.get_mut(&source)
                     {
                         *slot = Some(image);
@@ -113,6 +113,7 @@ impl Shell {
         colors: Palette,
     ) -> gpui::AnyElement {
         let image = self
+            .dialog
             .github
             .as_ref()
             .and_then(|state| state.avatars.get(source?))
@@ -145,7 +146,7 @@ impl Shell {
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         let Some((remote, _)) = state.remotes.get(state.selected) else {
@@ -171,7 +172,7 @@ impl Shell {
             let result = worker.await;
             let _ = weak.update_in(cx, |shell, window, cx| {
                 if !token.is_cancelled()
-                    && let Some(state) = &mut shell.github
+                    && let Some(state) = &mut shell.dialog.github
                 {
                     state.task.take();
                     match result {
@@ -215,7 +216,7 @@ impl Shell {
                 true,
                 colors,
                 cx.listener(|shell, _, _, cx| {
-                    if let Some(state) = &mut shell.github {
+                    if let Some(state) = &mut shell.dialog.github {
                         state.contributors = None;
                     }
                     cx.notify();

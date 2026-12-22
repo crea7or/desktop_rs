@@ -14,7 +14,7 @@ impl Shell {
         let branch = self
             .inspection()
             .and_then(|inspection| inspection.status.branch.clone());
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         let Some((remote, _)) = state.remotes.get(state.selected) else {
@@ -38,7 +38,7 @@ impl Shell {
             let review = worker.await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if !token.is_cancelled()
-                    && let Some(state) = &mut shell.github
+                    && let Some(state) = &mut shell.dialog.github
                 {
                     state.task.take();
                     state.repository_info = Some(review);
@@ -62,7 +62,7 @@ impl Shell {
             true,
             colors,
             cx.listener(|shell, _, _, cx| {
-                if let Some(state) = &mut shell.github {
+                if let Some(state) = &mut shell.dialog.github {
                     state.repository_info = None;
                 }
                 cx.notify();

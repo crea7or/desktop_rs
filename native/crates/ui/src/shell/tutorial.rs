@@ -239,7 +239,7 @@ impl Shell {
                         if tutorial && shell.overlay == Some(Overlay::ConfirmLocal)
                             && let Some(id) = shell.active
                         {
-                            shell.tutorial_identity_review = Some((id, reviewed));
+                            shell.dialog.tutorial_identity_review = Some((id, reviewed));
                         }
                     }
                     Err(message) => shell.notice = Some(message.into()),

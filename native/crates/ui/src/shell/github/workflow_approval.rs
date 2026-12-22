@@ -15,7 +15,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let watch = self.visible_check_watch()?;
-        let state = self.github.as_ref()?;
+        let state = self.dialog.github.as_ref()?;
         let pull = &state.detail.as_ref()?.pull;
         if !pull
             .head
@@ -53,6 +53,7 @@ impl Shell {
                             colors,
                             cx.listener(move |shell, _, _, cx| {
                                 if let Some(review) = shell
+                                    .dialog
                                     .github
                                     .as_mut()
                                     .and_then(|state| state.workflow.as_mut())
@@ -88,6 +89,7 @@ impl Shell {
         let git = access.service.clone();
         let busy = self.activity().busy();
         let Some(state) = self
+            .dialog
             .github
             .as_mut()
             .filter(|state| state.task.is_none() && state.error.is_none())
@@ -137,7 +139,7 @@ impl Shell {
                 if token.is_cancelled() || shell.visible_check_watch().as_ref() != Some(&watch) {
                     return;
                 }
-                let Some(state) = &mut shell.github else {
+                let Some(state) = &mut shell.dialog.github else {
                     return;
                 };
                 state.task.take();

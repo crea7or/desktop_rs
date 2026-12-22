@@ -185,7 +185,7 @@ impl Shell {
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(state) = &self.github else {
+        let Some(state) = &self.dialog.github else {
             return;
         };
         let Some((remote, _)) = state.remotes.get(state.selected) else {
@@ -193,7 +193,7 @@ impl Shell {
         };
         let repository = remote.repository.clone();
         let account = self.github_account(&repository.origin).cloned();
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         if let Some(task) = state.task.take() {
@@ -217,7 +217,7 @@ impl Shell {
                 if cancel.is_cancelled() || shell.overlay != Some(Overlay::PullRequests) {
                     return;
                 }
-                if let Some(state) = &mut shell.github {
+                if let Some(state) = &mut shell.dialog.github {
                     state.task.take();
                     match result {
                         Ok(issues) => state.issues = Some(issues),
@@ -240,7 +240,7 @@ impl Shell {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
         };
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         let Some((remote, _)) = state.remotes.get(state.selected) else {
@@ -263,7 +263,7 @@ impl Shell {
                 if cancel.is_cancelled() || shell.overlay != Some(Overlay::PullRequests) {
                     return;
                 }
-                if let Some(state) = &mut shell.github {
+                if let Some(state) = &mut shell.dialog.github {
                     state.task.take();
                     state.prune_review = Some(result.map_err(String::from));
                 }
@@ -355,7 +355,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.github.as_ref().filter(|state| {
+        let Some(state) = self.dialog.github.as_ref().filter(|state| {
             !state.authoring
                 && !state.browse_repositories
                 && state.issues.is_none()
@@ -384,7 +384,7 @@ impl Shell {
     }
 
     fn github_account(&self, origin: &str) -> Option<&GitHubAccount> {
-        self.github.as_ref()?.assignments.get(origin)
+        self.dialog.github.as_ref()?.assignments.get(origin)
     }
 
     fn set_github_account(
@@ -407,7 +407,7 @@ impl Shell {
         if tutorial_worktree.is_some_and(|state| {
             state.account.is_some() && !account.as_ref().is_some_and(|account| state.owns(account))
         }) {
-            if let Some(state) = &mut self.github {
+            if let Some(state) = &mut self.dialog.github {
                 state.error =
                     Some("Resume the tutorial with its original assigned GitHub account.".into());
             }
@@ -424,7 +424,7 @@ impl Shell {
         {
             self.suppress_check_notifications(&previous, Some(id), cx);
         }
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         if let Err(message) = result {
@@ -440,7 +440,7 @@ impl Shell {
             tutorial.account = account.clone();
             self.queue_save(window, cx);
         }
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         if let Some(task) = state.task.take() {
@@ -483,6 +483,7 @@ impl Shell {
     pub(super) fn github_link_is_open(&self, link: &GitHubLink) -> bool {
         self.overlay == Some(Overlay::PullRequests)
             && self
+                .dialog
                 .github
                 .as_ref()
                 .is_some_and(|state| state.link.as_ref() == Some(link))
@@ -525,7 +526,7 @@ impl Shell {
                     .as_ref()
                     .map(|account| account.origin.clone())
             });
-        self.github = Some(state);
+        self.dialog.github = Some(state);
         let read = cancel.clone();
         let id = registration.id;
         let work = cx.background_spawn(async move {
@@ -575,7 +576,7 @@ impl Shell {
                 {
                     return;
                 }
-                if let Some(state) = shell.github.as_mut() {
+                if let Some(state) = shell.dialog.github.as_mut() {
                     state.task.take();
                     match result {
                         Ok((remotes, assignments)) => {
@@ -612,12 +613,13 @@ impl Shell {
             return;
         };
         let account = self
+            .dialog
             .github
             .as_ref()
             .and_then(|state| state.remotes.get(state.selected))
             .and_then(|(remote, _)| self.github_account(&remote.repository.origin))
             .cloned();
-        let Some(state) = self.github.as_mut() else {
+        let Some(state) = self.dialog.github.as_mut() else {
             return;
         };
         state.last_refresh = Some(std::time::Instant::now());
@@ -658,7 +660,7 @@ impl Shell {
                     return;
                 }
                 let mut read_ci = false;
-                if let Some(state) = shell.github.as_mut() {
+                if let Some(state) = shell.dialog.github.as_mut() {
                     state.task.take();
                     match result {
                         Ok((list, detail)) => {
@@ -706,12 +708,13 @@ impl Shell {
             return;
         };
         let account = self
+            .dialog
             .github
             .as_ref()
             .and_then(|state| state.remotes.get(state.selected))
             .and_then(|(remote, _)| self.github_account(&remote.repository.origin))
             .cloned();
-        let Some(state) = self.github.as_mut() else {
+        let Some(state) = self.dialog.github.as_mut() else {
             return;
         };
         let Some((remote, _)) = state.remotes.get(state.selected) else {
@@ -749,7 +752,7 @@ impl Shell {
                 if cancel.is_cancelled() {
                     return;
                 }
-                if let Some(state) = shell.github.as_mut() {
+                if let Some(state) = shell.dialog.github.as_mut() {
                     state.ci.extend(summaries);
                     cx.notify();
                 }
@@ -762,7 +765,7 @@ impl Shell {
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(state) = self.github.as_mut() else {
+        let Some(state) = self.dialog.github.as_mut() else {
             return;
         };
         let origin = state.account_origin().to_owned();
@@ -785,7 +788,7 @@ impl Shell {
                 if cancel.is_cancelled() || shell.overlay != Some(Overlay::PullRequests) {
                     return;
                 }
-                if let Some(state) = shell.github.as_mut() {
+                if let Some(state) = shell.dialog.github.as_mut() {
                     state.task.take();
                     match result.take().expect("Device sign-in result") {
                         Ok(sign_in) => state.sign_in = Some((service.clone(), sign_in)),
@@ -806,13 +809,13 @@ impl Shell {
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(state) = self.github.as_ref() else {
+        let Some(state) = self.dialog.github.as_ref() else {
             return;
         };
         let Some(account) = self.github_account(state.account_origin()).cloned() else {
             return;
         };
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         if let Some(task) = state.task.take() {
@@ -840,7 +843,7 @@ impl Shell {
                 if cancel.is_cancelled() || shell.overlay != Some(Overlay::PullRequests) {
                     return;
                 }
-                if let Some(state) = &mut shell.github {
+                if let Some(state) = &mut shell.dialog.github {
                     state.task.take();
                     match result {
                         Ok(list) => state.cloneable = list,
@@ -907,7 +910,7 @@ impl Shell {
     }
 
     fn continue_github_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         let Some((service, sign_in)) = &state.sign_in else {
@@ -929,7 +932,7 @@ impl Shell {
                 if cancel.is_cancelled() || shell.overlay != Some(Overlay::PullRequests) {
                     return;
                 }
-                let Some(state) = shell.github.as_mut() else {
+                let Some(state) = shell.dialog.github.as_mut() else {
                     return;
                 };
                 state.task.take();
@@ -950,7 +953,7 @@ impl Shell {
 
     pub(super) fn open_github_page(&self, page: GitHubPage<'_>, cx: &Context<Self>) {
         if let Some(service) = &self.services.github
-            && let Some(state) = &self.github
+            && let Some(state) = &self.dialog.github
             && let Some((remote, _)) = state.remotes.get(state.selected)
             && let Some(url) = service.page(&remote.repository, page)
         {
@@ -981,7 +984,7 @@ impl Shell {
         let Some(service) = &self.services.github else {
             return;
         };
-        let Some(state) = &self.github else {
+        let Some(state) = &self.dialog.github else {
             return;
         };
         let Some((remote, _)) = state.remotes.get(state.selected) else {
@@ -1005,7 +1008,7 @@ impl Shell {
         let Some(service) = self.services.github.clone() else {
             return;
         };
-        let Some(state) = &self.github else {
+        let Some(state) = &self.dialog.github else {
             return;
         };
         let Some((remote, default_branch)) = state.remotes.get(state.selected) else {
@@ -1083,7 +1086,7 @@ impl Shell {
                 .status
                 .divergence
                 .is_some_and(|(ahead, _)| ahead > 0);
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         if let Some(task) = state.task.take() {
@@ -1161,7 +1164,7 @@ impl Shell {
             let _ = shell.update_in(cx, |shell, _, cx| {
                 if cancel.is_cancelled() || shell.overlay != Some(Overlay::PullRequests) { return; }
                 let current = shell.inspection().map(|inspection| (inspection.status.head.clone(), inspection.status.branch.clone()));
-                let Some(state) = &mut shell.github else { return; };
+                let Some(state) = &mut shell.dialog.github else { return; };
                 state.task.take();
                 match result {
                     Ok((comparison, url, local_tip, local_preview)) => {
@@ -1231,7 +1234,7 @@ impl Shell {
                         colors,
                         cx.listener(|shell, _, window, cx| {
                             let Some((remote, _)) = shell
-                                .github
+                                .dialog.github
                                 .as_ref()
                                 .and_then(|state| state.remotes.get(state.selected))
                             else {
@@ -1321,7 +1324,7 @@ impl Shell {
                         true,
                         colors,
                         cx.listener(move |shell, _, _, cx| {
-                            if let Some(state) = &mut shell.github {
+                            if let Some(state) = &mut shell.dialog.github {
                                 state.preview_commits = commits_tab;
                                 cx.notify();
                             }
@@ -1430,6 +1433,7 @@ impl Shell {
 
     fn checkout_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = self
+            .dialog
             .github
             .as_ref()
             .filter(|state| state.error.is_none() && state.task.is_none())
@@ -1471,7 +1475,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let Some(state) = &self.github else {
+        let Some(state) = &self.dialog.github else {
             return div().into_any_element();
         };
         let loading = state.task.is_some();
@@ -1601,7 +1605,7 @@ impl Shell {
                                     index != state.selected,
                                     colors,
                                     cx.listener(move |shell, _, window, cx| {
-                                        if let Some(state) = &mut shell.github {
+                                        if let Some(state) = &mut shell.dialog.github {
                                             state.selected = index;
                                             state.link = None;
                                             state.prune_review = None;
@@ -1638,11 +1642,17 @@ impl Shell {
                         !loading && state.sign_in.is_none(),
                         colors,
                         cx.listener(|shell, _, window, cx| {
-                            if shell.github.as_ref().is_some_and(|state| state.authoring) {
+                            if shell
+                                .dialog
+                                .github
+                                .as_ref()
+                                .is_some_and(|state| state.authoring)
+                            {
                                 shell.preview_github_pull(false, window, cx);
                                 return;
                             }
                             if shell
+                                .dialog
                                 .github
                                 .as_ref()
                                 .is_some_and(|state| state.browse_repositories)
@@ -1650,9 +1660,13 @@ impl Shell {
                                 shell.browse_github_repositories(window, cx);
                                 return;
                             }
-                            let number =
-                                shell.github.as_ref().and_then(|state| state.requested_pull);
+                            let number = shell
+                                .dialog
+                                .github
+                                .as_ref()
+                                .and_then(|state| state.requested_pull);
                             if shell
+                                .dialog
                                 .github
                                 .as_ref()
                                 .is_some_and(|state| state.issues.is_some())
@@ -1714,7 +1728,7 @@ impl Shell {
                         !loading,
                         colors,
                         cx.listener(|shell, _, window, cx| {
-                            if let Some(state) = &mut shell.github
+                            if let Some(state) = &mut shell.dialog.github
                                 && state.issues.take().is_some()
                             {
                                 state.error = None;
@@ -1744,7 +1758,7 @@ impl Shell {
                                 .is_some_and(|inspection| inspection.status.branch.is_some()),
                         colors,
                         cx.listener(|shell, _, window, cx| {
-                            let Some(state) = &mut shell.github else {
+                            let Some(state) = &mut shell.dialog.github else {
                                 return;
                             };
                             if state.authoring {
@@ -1799,7 +1813,7 @@ impl Shell {
                                 host != state.account_origin(),
                                 colors,
                                 cx.listener(move |shell, _, _, cx| {
-                                    if let Some(state) = &mut shell.github {
+                                    if let Some(state) = &mut shell.dialog.github {
                                         state.account_host = Some(host.clone());
                                         state.error = None;
                                         state.publication = None;
@@ -1879,7 +1893,7 @@ impl Shell {
                     true,
                     colors,
                     cx.listener(|shell, _, _, cx| {
-                        if let Some(state) = &mut shell.github {
+                        if let Some(state) = &mut shell.dialog.github {
                             state.prune_review = None;
                         }
                         cx.notify();
@@ -2168,7 +2182,7 @@ impl Shell {
                     true,
                     colors,
                     cx.listener(|shell, _, window, cx| {
-                        if let Some(state) = &mut shell.github
+                        if let Some(state) = &mut shell.dialog.github
                             && let Some((service, sign_in)) = state.sign_in.take()
                         {
                             service.cancel_sign_in(sign_in.id);
@@ -2220,7 +2234,7 @@ impl Shell {
                         .as_ref()
                         .and_then(|service| service.sign_out(&account).err());
                     // Keep the assignment explicit until the user chooses Public access or signs in again.
-                    if let Some(state) = &mut shell.github {
+                    if let Some(state) = &mut shell.dialog.github {
                         state.list.clear();
                         state.detail = None;
                         state.comparison = None;
@@ -2238,7 +2252,7 @@ impl Shell {
                         }
                     }
                     if let Some(error) = error {
-                        if let Some(state) = &mut shell.github {
+                        if let Some(state) = &mut shell.dialog.github {
                             state.error = Some(error);
                         }
                         cx.notify();
@@ -2257,7 +2271,7 @@ impl Shell {
                 state.task.is_none(),
                 colors,
                 cx.listener(|shell, _, window, cx| {
-                    if let Some(state) = &mut shell.github
+                    if let Some(state) = &mut shell.dialog.github
                         && state.browse_repositories
                     {
                         state.browse_repositories = false;
@@ -2337,6 +2351,7 @@ impl Shell {
             && pull.open
             && pull.head.repository_id.is_some()
             && self
+                .dialog
                 .github
                 .as_ref()
                 .is_some_and(|state| state.error.is_none() && state.task.is_none())
@@ -2378,7 +2393,7 @@ impl Shell {
                         true,
                         colors,
                         cx.listener(|shell, _, _, cx| {
-                            if let Some(state) = &mut shell.github {
+                            if let Some(state) = &mut shell.dialog.github {
                                 if let Some(task) = state.task.take() {
                                     task.cancel();
                                 }

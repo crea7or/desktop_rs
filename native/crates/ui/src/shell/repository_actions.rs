@@ -76,6 +76,7 @@ impl Shell {
     pub(super) fn github_page_available(&self) -> bool {
         self.services.github.is_some()
             && self
+                .dialog
                 .github
                 .as_ref()
                 .is_some_and(|state| state.has_selected_remote())

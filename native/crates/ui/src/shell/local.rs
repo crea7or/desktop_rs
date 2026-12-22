@@ -110,7 +110,7 @@ impl Shell {
         };
         let service = access.service.clone();
         let id = registration.id;
-        self.identity_settings = None;
+        self.dialog.identity_settings = None;
         self.notice = None;
         self.local_optional
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -132,7 +132,7 @@ impl Shell {
                             input.set_value(person.email.clone(), window, cx)
                         });
                     }
-                    shell.identity_settings = Some(mode.map_err(String::from));
+                    shell.dialog.identity_settings = Some(mode.map_err(String::from));
                     let focus = shell.search.focus_handle(cx);
                     window.focus(&focus, cx);
                     cx.notify();
@@ -149,7 +149,7 @@ impl Shell {
     ) -> gpui::AnyElement {
         use desktop_core::CommitIdentity;
         let panel = div().flex().flex_col().gap_2();
-        match &self.identity_settings {
+        match &self.dialog.identity_settings {
             None => panel.child(status(
                 "identity-loading",
                 "Loading commit identity…",
@@ -239,7 +239,7 @@ impl Shell {
         };
         let service = access.service.clone();
         let id = registration.id;
-        self.recovery_review = None;
+        self.dialog.recovery_review = None;
         self.open(Overlay::Recovery, window, cx);
         let read = cx.background_spawn(async move {
             service.recovery_review(&registration, &CancelToken::default())
@@ -248,7 +248,7 @@ impl Shell {
             let review = read.await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if shell.active == Some(id) && shell.overlay == Some(Overlay::Recovery) {
-                    shell.recovery_review = Some(review.map_err(String::from));
+                    shell.dialog.recovery_review = Some(review.map_err(String::from));
                     cx.notify();
                 }
             });
@@ -258,7 +258,7 @@ impl Shell {
 
     pub(super) fn recovery_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         let panel = div().flex().flex_col().gap_2();
-        match &self.recovery_review {
+        match &self.dialog.recovery_review {
             None => panel.child(status("recovery-loading", "Checking Git state…", false, colors)),
             Some(Err(error)) => panel.child(status("recovery-error", error.clone(), true, colors)),
             Some(Ok(review)) => {
@@ -1053,20 +1053,21 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.open(Overlay::ConfirmLocal, window, cx);
-        self.local_confirmation = Some((registration, request, detail));
+        self.dialog.local_confirmation = Some((registration, request, detail));
         cx.notify();
     }
 
     pub(super) fn local_confirmation_view(&self) -> gpui::AnyElement {
         div()
-            .when_some(self.local_confirmation.as_ref(), |panel, (_, _, detail)| {
-                panel.child(text!(detail.clone()))
-            })
+            .when_some(
+                self.dialog.local_confirmation.as_ref(),
+                |panel, (_, _, detail)| panel.child(text!(detail.clone())),
+            )
             .into_any_element()
     }
 
     pub(super) fn execute_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((registration, request, _)) = self.local_confirmation.take() else {
+        let Some((registration, request, _)) = self.dialog.local_confirmation.take() else {
             return;
         };
         self.execute_local_request(registration, request, window, cx);
@@ -1090,7 +1091,7 @@ impl Shell {
             .as_ref()
             .filter(|state| state.worktree == registration.id && state.completed_pull.is_none())
             .cloned();
-        let tutorial_identity = self.tutorial_identity_review.take().filter(|(id, email)| {
+        let tutorial_identity = self.dialog.tutorial_identity_review.take().filter(|(id, email)| {
             *id == registration.id && matches!(&request.action, LocalAction::SetCommitIdentity(desktop_core::CommitIdentity::AssignedGitHub { person, .. }) if &person.email == email)
         });
         let commit = matches!(request.action, LocalAction::Commit(_));
@@ -1765,7 +1766,7 @@ impl Shell {
         };
         let service = access.service.clone();
         let repository = registration.id;
-        self.stash_listing = Some(StashListing {
+        self.dialog.stash_listing = Some(StashListing {
             id: stash.clone(),
             files: None,
         });
@@ -1780,6 +1781,7 @@ impl Shell {
                 if shell.active == Some(repository)
                     && shell.overlay == Some(Overlay::StashFiles)
                     && let Some(listing) = shell
+                        .dialog
                         .stash_listing
                         .as_mut()
                         .filter(|listing| listing.id == stash)
@@ -1794,7 +1796,7 @@ impl Shell {
 
     pub(super) fn stash_files_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         use desktop_core::StashPart;
-        let Some(listing) = &self.stash_listing else {
+        let Some(listing) = &self.dialog.stash_listing else {
             return div().into_any_element();
         };
         let stash = listing.id.clone();

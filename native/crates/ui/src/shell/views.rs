@@ -56,7 +56,7 @@ impl Shell {
                 toolbar_top + px(metrics::TAB_BAR_HEIGHT + 8. + metrics::CONTROL_HEIGHT + 4.),
                 px(260.),
             )),
-            Overlay::RowMenu => self.row_menu.as_ref().map(|menu| {
+            Overlay::RowMenu => self.dialog.row_menu.as_ref().map(|menu| {
                 let position = menu.position;
                 let max_top = (viewport.height - px(350.)).max(px(0.));
                 (
@@ -79,7 +79,7 @@ impl Shell {
             Overlay::MergeBranches => "Merge into current branch",
             Overlay::SquashBranches => "Squash and merge into current branch",
             Overlay::RebaseBranches => "Rebase current branch",
-            Overlay::HistoryDestination => match self.history_destination.as_ref() {
+            Overlay::HistoryDestination => match self.dialog.history_destination.as_ref() {
                 Some(super::operations::HistoryDestination::Reorder { .. }) => "Reorder commits",
                 Some(super::operations::HistoryDestination::PullRebase { .. }) => {
                     "Review interactive rebase"
@@ -92,6 +92,7 @@ impl Shell {
             Overlay::RemoveWorktree => "Remove linked worktree?",
             Overlay::ChangeListOptions => "Change list options",
             Overlay::RowMenu => self
+                .dialog
                 .row_menu
                 .as_ref()
                 .map_or("Row actions", |menu| menu.title()),
@@ -103,6 +104,7 @@ impl Shell {
             Overlay::ConfirmDraft => "Submit simulated draft?",
             Overlay::ConfirmLocal
                 if self
+                    .dialog
                     .local_confirmation
                     .as_ref()
                     .is_some_and(|(_, request, _)| {
@@ -578,11 +580,12 @@ impl Shell {
             }
             Overlay::ConfirmLocal => action(
                 "confirm-local-action",
-                self.local_confirmation
+                self.dialog
+                    .local_confirmation
                     .as_ref()
                     .and_then(|(_, request, _)| local_action_label(&request.action))
                     .unwrap_or("Run local action"),
-                self.local_confirmation.is_some(),
+                self.dialog.local_confirmation.is_some(),
                 |this, window, cx| this.execute_local(window, cx),
             ),
             Overlay::ForgetMissing | Overlay::ForgetLocal => action(
@@ -636,7 +639,7 @@ impl Shell {
             Overlay::AssistedConsent => action(
                 "request-assisted-plan",
                 "Request proposal",
-                self.assisted_cancel.is_none(),
+                self.dialog.assisted_cancel.is_none(),
                 |this, window, cx| this.request_assisted_proposal(window, cx),
             ),
             Overlay::Credentials => action(
@@ -645,6 +648,7 @@ impl Shell {
                 self.credentials_ready(cx),
                 |this, window, cx| {
                     let remember = this
+                        .dialog
                         .credential_dialog
                         .as_ref()
                         .is_some_and(|dialog| dialog.remember);
@@ -654,7 +658,7 @@ impl Shell {
             Overlay::CommitIdentity => action(
                 "assign-managed-identity",
                 "Use managed identity…",
-                matches!(self.identity_settings, Some(Ok(_))),
+                matches!(self.dialog.identity_settings, Some(Ok(_))),
                 |this, window, cx| this.assign_managed_identity(window, cx),
             ),
             Overlay::Quit => action(
@@ -918,6 +922,7 @@ impl Shell {
                         let label = registration_label(registration);
                         let selected = self.active == Some(id);
                         let menu_open = self
+                            .dialog
                             .repository_menu
                             .filter(|(open, _)| *open == id)
                             .map(|(_, at)| at);
@@ -949,7 +954,7 @@ impl Shell {
                                 MouseButton::Right,
                                 cx.listener(
                                     move |this, event: &gpui::MouseDownEvent, window, cx| {
-                                        this.repository_menu = Some((id, event.position));
+                                        this.dialog.repository_menu = Some((id, event.position));
                                         window.focus(&this.pointer_menu_focus, cx);
                                         cx.stop_propagation();
                                         cx.notify();
@@ -1105,7 +1110,8 @@ impl Shell {
                         .unwrap_or(&name_ref)
                         .to_owned();
                     let selected = if merging {
-                        self.merge_choice
+                        self.dialog
+                            .merge_choice
                             .as_ref()
                             .is_some_and(|choice| choice.name == name_ref)
                     } else {
@@ -1167,7 +1173,8 @@ impl Shell {
                     && reference.symbolic_target.is_none();
                 let publishable =
                     inspection.operation.is_none() && reference.name.starts_with("refs/tags/");
-                let expanded = self.expanded_reference.as_deref() == Some(reference.name.as_str());
+                let expanded =
+                    self.dialog.expanded_reference.as_deref() == Some(reference.name.as_str());
                 let target = reference.clone();
                 let description = [
                     Some(format!("{} · {}", reference.name, reference.object.short())),
@@ -1244,7 +1251,7 @@ impl Shell {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.expanded_reference = Some(menu_name.clone());
+                            this.dialog.expanded_reference = Some(menu_name.clone());
                             this.reference_menu_at = Some(event.position);
                             cx.stop_propagation();
                             cx.notify();
@@ -1255,13 +1262,14 @@ impl Shell {
                     .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
                         let keys = &event.keystroke;
                         if keys.key == "menu" || (keys.key == "f10" && keys.modifiers.shift) {
-                            this.expanded_reference = Some(toggle_name.clone());
+                            this.dialog.expanded_reference = Some(toggle_name.clone());
                             this.reference_menu_at = None;
                             cx.stop_propagation();
                             cx.notify();
                         }
                     }));
                 let renaming = self
+                    .dialog
                     .branch_rename
                     .as_ref()
                     .filter(|(renamed, _, _)| renamed.name == reference.name);
@@ -1282,7 +1290,7 @@ impl Shell {
                             ))
                             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                                 if event.keystroke.key == "escape" {
-                                    this.branch_rename = None;
+                                    this.dialog.branch_rename = None;
                                     cx.stop_propagation();
                                     cx.notify();
                                 }
@@ -1293,7 +1301,7 @@ impl Shell {
                 }
                 if expanded {
                     let close = cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-                        this.expanded_reference = None;
+                        this.dialog.expanded_reference = None;
                         cx.notify();
                     });
                     // Each item closes the menu, then runs its action.
@@ -1308,7 +1316,7 @@ impl Shell {
                             enabled,
                             colors,
                             cx.listener(move |this, _, window, cx| {
-                                this.expanded_reference = None;
+                                this.dialog.expanded_reference = None;
                                 action(this, window, cx);
                                 cx.notify();
                             }),
@@ -1342,7 +1350,7 @@ impl Shell {
                         .on_mouse_down_out(close)
                         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                             if event.keystroke.key == "escape" {
-                                this.expanded_reference = None;
+                                this.dialog.expanded_reference = None;
                                 cx.stop_propagation();
                                 cx.notify();
                             }
@@ -2144,7 +2152,7 @@ impl Shell {
                 enabled,
                 colors,
                 cx.listener(move |this, _, window, cx| {
-                    this.repository_menu = None;
+                    this.dialog.repository_menu = None;
                     action(this, window, cx);
                     cx.notify();
                 }),
@@ -2175,12 +2183,12 @@ impl Shell {
             .bg(colors.background)
             .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-                this.repository_menu = None;
+                this.dialog.repository_menu = None;
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    this.repository_menu = None;
+                    this.dialog.repository_menu = None;
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -2293,7 +2301,7 @@ impl Shell {
                 if let InputEvent::PressEnter { .. } = event {
                     let name = field.read(cx).value().trim().to_owned();
                     let previous = target.name.trim_start_matches("refs/heads/").to_owned();
-                    this.branch_rename = None;
+                    this.dialog.branch_rename = None;
                     if !name.is_empty() && name != previous {
                         this.confirm_local(
                             LocalAction::RenameBranch {
@@ -2309,7 +2317,7 @@ impl Shell {
                 }
             },
         );
-        self.branch_rename = Some((reference, field, subscription));
+        self.dialog.branch_rename = Some((reference, field, subscription));
         cx.notify();
     }
 
@@ -2426,11 +2434,11 @@ impl Shell {
     /// creates or adds a repository.
     fn add_repository_button(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         let enabled = self.activity().interactive();
-        let open = self.add_repository_menu;
+        let open = self.dialog.add_repository_menu;
         let toggle = |open: bool| {
             move |this: &mut Self, cx: &mut Context<Self>| {
-                if this.add_repository_menu != open {
-                    this.add_repository_menu = open;
+                if this.dialog.add_repository_menu != open {
+                    this.dialog.add_repository_menu = open;
                     cx.notify();
                 }
             }
@@ -2442,7 +2450,7 @@ impl Shell {
                 enabled,
                 colors,
                 cx.listener(move |this, _, window, cx| {
-                    this.add_repository_menu = false;
+                    this.dialog.add_repository_menu = false;
                     action(this, window, cx);
                     cx.notify();
                 }),
@@ -2471,12 +2479,12 @@ impl Shell {
             .bg(colors.background)
             .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-                this.add_repository_menu = false;
+                this.dialog.add_repository_menu = false;
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    this.add_repository_menu = false;
+                    this.dialog.add_repository_menu = false;
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -2509,7 +2517,7 @@ impl Shell {
                     enabled,
                     colors,
                     cx.listener(|this, _, _, cx| {
-                        this.add_repository_menu = !this.add_repository_menu;
+                        this.dialog.add_repository_menu = !this.dialog.add_repository_menu;
                         cx.notify();
                     }),
                 )
@@ -2715,12 +2723,12 @@ impl Render for Shell {
             .on_action(cx.listener(|_, _: &NextFocus, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &PreviousFocus, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|this, _: &CancelOverlay, window, cx| {
-                if this.expanded_reference.is_some() {
+                if this.dialog.expanded_reference.is_some() {
                     // Escape closes an open branch context menu before its picker.
-                    this.expanded_reference = None;
+                    this.dialog.expanded_reference = None;
                     cx.notify();
-                } else if this.repository_menu.is_some() {
-                    this.repository_menu = None;
+                } else if this.dialog.repository_menu.is_some() {
+                    this.dialog.repository_menu = None;
                     cx.notify();
                 } else if this.diff.update(cx, |diff, cx| diff.dismiss_popup(cx)) {
                 } else if this.open_select.is_some() {

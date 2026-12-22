@@ -49,7 +49,7 @@ impl Shell {
         let git = access.service.clone();
         let mut registrations = access.registrations.clone();
         registrations.sort_by(|left, right| left.path.cmp(&right.path));
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         if state.task.is_some() {
@@ -103,7 +103,7 @@ impl Shell {
             let review = worker.await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if !token.is_cancelled()
-                    && let Some(state) = &mut shell.github
+                    && let Some(state) = &mut shell.dialog.github
                 {
                     state.task.take();
                     state.managed_repositories = Some(review);
@@ -148,7 +148,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         if state.task.is_some() {
@@ -174,7 +174,7 @@ impl Shell {
                 if token.is_cancelled() {
                     return;
                 }
-                let Some(state) = &mut shell.github else {
+                let Some(state) = &mut shell.dialog.github else {
                     return;
                 };
                 state.task.take();
@@ -249,7 +249,7 @@ impl Shell {
                 !loading,
                 colors,
                 cx.listener(|shell, _, _, cx| {
-                    if let Some(state) = &mut shell.github {
+                    if let Some(state) = &mut shell.dialog.github {
                         state.managed_repositories = None;
                     }
                     cx.notify();

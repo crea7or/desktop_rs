@@ -26,6 +26,7 @@ mod check_notifications;
 mod commit_form;
 mod copilot_settings;
 mod credentials;
+mod dialog;
 mod github;
 mod history;
 mod image_review;
@@ -228,12 +229,11 @@ pub struct Shell {
     /// The resolved commit author for the active repository, shown as the commit avatar.
     commit_author: Option<(RepositoryId, Option<desktop_core::IdentityPerson>)>,
     commit_author_pending: bool,
+    /// State that lives only while a dialog, menu or picker is open.
+    dialog: dialog::DialogState,
     tab: Tab,
     branch: &'static str,
     overlay: Option<Overlay>,
-    worktree_list: Option<Result<Vec<desktop_core::WorktreeEntry>, String>>,
-    worktree_task: Option<Task<()>>,
-    worktree_choice: Option<desktop_core::WorktreeEntry>,
     previous_focus: Option<FocusHandle>,
     /// The element focused while no overlay was open: where the Edit menu's commands go.
     edit_focus: Option<FocusHandle>,
@@ -244,17 +244,8 @@ pub struct Shell {
     overlay_focus: FocusHandle,
     splitter_focus: FocusHandle,
     inspection_lists: inspection::InspectionLists,
-    row_menu: Option<inspection::RowMenu>,
-    /// The branch-foldout row whose extra actions are shown.
-    expanded_reference: Option<String>,
-    /// Desktop's Add menu beside the repository filter is open.
-    add_repository_menu: bool,
-    /// The repository row whose Desktop context menu is open, and where it opened.
-    repository_menu: Option<(RepositoryId, gpui::Point<gpui::Pixels>)>,
     /// Focus for the context menus that open at the pointer, so Escape reaches them.
     pointer_menu_focus: FocusHandle,
-    /// The local branch being renamed in place in the branch foldout, with its name field.
-    branch_rename: Option<(desktop_core::Reference, Entity<InputState>, Subscription)>,
     /// Where the open branch context menu is anchored, in window coordinates.
     /// Where a right click opened a branch row's menu; `None` when the keyboard opened it.
     reference_menu_at: Option<gpui::Point<Pixels>>,
@@ -271,33 +262,19 @@ pub struct Shell {
     local_task: Option<Task<()>>,
     sync_operation: Option<(desktop_core::SyncKind, CancelToken)>,
     clone_cancel: Option<CancelToken>,
-    credential_dialog: Option<credentials::CredentialDialog>,
     commit_publication: Option<CancelToken>,
     transfer_watch: Option<Task<()>>,
-    local_confirmation: Option<(Registration, LocalRequest, String)>,
-    assisted_consent: Option<assisted::AssistedConsent>,
     copilot_settings: copilot_settings::CopilotSettings,
     recent_pull_context: Option<github::PullContext>,
-    copilot_suggestion: Option<suggestions::SuggestionPanel>,
     auto_conflict_attempts: HashMap<RepositoryId, suggestions::ConflictStep>,
-    assisted_cancel: Option<CancelToken>,
     assisted_apply_cancel: Option<CancelToken>,
-    stash_listing: Option<local::StashListing>,
-    remote_inventory: Option<Result<desktop_core::RemoteInventory, String>>,
     remote_preferences: Option<desktop_core::SyncPreferences>,
-    pending_tags: Option<(String, Result<Vec<desktop_core::PendingTag>, String>)>,
     background_fetch: Option<(Task<()>, CancelToken)>,
-    remote_editor: Option<remotes::RemoteEditor>,
-    remote_task: Option<(Task<()>, CancelToken)>,
-    recovery_review: Option<Result<desktop_core::RecoveryReview, String>>,
-    github: Option<github::PullRequests>,
     github_notifications: check_notifications::Notifications,
     push_recovery: Option<push_recovery::Recovery>,
-    tutorial_identity_review: Option<(RepositoryId, String)>,
     github_link_search: Option<desktop_core::GitHubLink>,
     pending_github_link: Option<(RepositoryId, desktop_core::GitHubLink)>,
     next_github_prune: Option<(RepositoryId, std::time::Instant)>,
-    identity_settings: Option<Result<desktop_core::CommitIdentity, String>>,
     local_partials: HashMap<RepositoryId, Vec<desktop_core::PartialSelection>>,
     local_optional: Entity<InputState>,
     clone_branch: Entity<InputState>,
@@ -309,8 +286,6 @@ pub struct Shell {
     clone_github_tab: bool,
     /// The Preferences select whose option list is open.
     open_select: Option<Key>,
-    /// The branch chosen in the merge, squash or rebase dialog, with its comparison.
-    merge_choice: Option<operations::MergeChoice>,
     settings_tab: repository_settings::SettingsTab,
     ignore: repository_settings::IgnoreEditor,
     create_readme: bool,
@@ -323,7 +298,6 @@ pub struct Shell {
     refresh_pending: bool,
     /// History's commit list, comparison and commit details, its own entity.
     history: Entity<history::HistoryView>,
-    history_destination: Option<operations::HistoryDestination>,
     changes_filter: Entity<InputState>,
     changes: ChangesState,
     inactive_changes: HashMap<RepositoryId, ChangesState>,
@@ -567,12 +541,10 @@ impl Shell {
             active: None,
             commit_author: None,
             commit_author_pending: false,
+            dialog: dialog::DialogState::default(),
             tab: Tab::Changes,
             branch: "main",
             overlay: None,
-            worktree_list: None,
-            worktree_task: None,
-            worktree_choice: None,
             previous_focus: None,
             edit_focus: None,
             preferences_snapshot: None,
@@ -580,12 +552,7 @@ impl Shell {
             overlay_focus: cx.focus_handle(),
             splitter_focus: cx.focus_handle(),
             inspection_lists: inspection::InspectionLists::new(cx),
-            row_menu: None,
-            expanded_reference: None,
-            add_repository_menu: false,
-            repository_menu: None,
             pointer_menu_focus: cx.focus_handle(),
-            branch_rename: None,
             reference_menu_at: None,
             remote_facts: HashMap::new(),
             menu_section: app_menu::MenuSection::File,
@@ -597,33 +564,19 @@ impl Shell {
             local_task: None,
             sync_operation: None,
             clone_cancel: None,
-            credential_dialog: None,
             commit_publication: None,
             transfer_watch: None,
-            local_confirmation: None,
-            assisted_consent: None,
             copilot_settings: copilot_settings::CopilotSettings::new(window, cx),
             recent_pull_context: None,
-            copilot_suggestion: None,
             auto_conflict_attempts: HashMap::new(),
-            assisted_cancel: None,
             assisted_apply_cancel: None,
-            stash_listing: None,
-            remote_inventory: None,
             remote_preferences: None,
-            pending_tags: None,
             background_fetch: None,
-            remote_editor: None,
-            remote_task: None,
-            recovery_review: None,
-            github: None,
             github_notifications: check_notifications::Notifications::default(),
             push_recovery: None,
-            tutorial_identity_review: None,
             github_link_search: None,
             pending_github_link: None,
             next_github_prune: None,
-            identity_settings: None,
             local_partials: HashMap::new(),
             local_optional,
             clone_branch: cx.new(|cx| InputState::new(window, cx)),
@@ -633,7 +586,6 @@ impl Shell {
             clone_credentials: false,
             clone_github_tab: false,
             open_select: None,
-            merge_choice: None,
             settings_tab: repository_settings::SettingsTab::Remote,
             ignore: repository_settings::IgnoreEditor::new(window, cx),
             create_readme: false,
@@ -645,7 +597,6 @@ impl Shell {
             monitoring: None,
             refresh_pending: false,
             history,
-            history_destination: None,
             changes_filter,
             changes: ChangesState::default(),
             inactive_changes: HashMap::new(),
@@ -1170,12 +1121,12 @@ impl Shell {
             self.previous_focus = window.focused(cx);
         }
         if overlay != Overlay::PullRequests {
-            self.github.take();
+            self.dialog.github.take();
         }
         self.overlay = Some(overlay);
-        self.merge_choice = None;
+        self.dialog.merge_choice = None;
         if overlay != Overlay::RowMenu {
-            self.row_menu = None;
+            self.dialog.row_menu = None;
         }
         if overlay == Overlay::Repositories {
             self.refresh_repository_summaries(cx);
@@ -1245,11 +1196,6 @@ impl Shell {
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.branch_rename = None;
-        self.repository_menu = None;
-        if let Some(dialog) = self.credential_dialog.take() {
-            dialog.cancel.cancel();
-        }
         let restore_review = self.overlay == Some(Overlay::RowMenu);
         let closed_preferences = self.overlay == Some(Overlay::Preferences);
         // Closing Options without Save puts back what changed while it was open.
@@ -1264,30 +1210,8 @@ impl Shell {
             self.copilot_settings.clear_credential(window, cx);
         }
         self.overlay = None;
-        self.expanded_reference = None;
-        self.add_repository_menu = false;
-        self.tutorial_identity_review = None;
-        self.github.take();
-        self.worktree_list = None;
-        self.worktree_task.take();
-        self.worktree_choice = None;
-        self.history_destination = None;
-        self.row_menu = None;
-        self.local_confirmation = None;
-        self.assisted_consent = None;
-        self.copilot_suggestion = None;
-        if let Some(cancel) = self.assisted_cancel.take() {
-            cancel.cancel();
-        }
-        self.stash_listing = None;
-        self.remote_inventory = None;
-        self.pending_tags = None;
-        self.remote_editor = None;
-        if let Some((_, cancel)) = self.remote_task.take() {
-            cancel.cancel();
-        }
-        self.recovery_review = None;
-        self.identity_settings = None;
+        // Everything a dialog, menu or picker kept; dropping it cancels their work.
+        self.dialog = dialog::DialogState::default();
         window.focus(
             &self
                 .previous_focus

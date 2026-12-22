@@ -13,7 +13,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.github.as_ref().filter(|state| state.task.is_none()) else {
+        let Some(state) = self
+            .dialog
+            .github
+            .as_ref()
+            .filter(|state| state.task.is_none())
+        else {
             return;
         };
         let Some(account) = self.github_account(state.account_origin()).cloned() else {
@@ -36,7 +41,7 @@ impl Shell {
                     .unwrap_or_default()
                     .to_owned()
             });
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         state.error = None;
@@ -67,6 +72,7 @@ impl Shell {
             return;
         };
         let Some(state) = self
+            .dialog
             .github
             .as_ref()
             .filter(|state| state.task.is_none() && state.sign_in.is_none())
@@ -95,7 +101,7 @@ impl Shell {
             });
         if let Some(tutorial) = tutorial {
             if tutorial.paused || !tutorial.owns(&account) || !draft.private || draft.organization {
-                if let Some(state) = &mut self.github {
+                if let Some(state) = &mut self.dialog.github {
                     state.error = Some("Publish the practice repository privately under its assigned account while the tutorial is active.".into());
                 }
                 cx.notify();
@@ -106,7 +112,7 @@ impl Shell {
                 .as_ref()
                 .is_some_and(|repo| !repo.name.eq_ignore_ascii_case(&draft.name))
             {
-                if let Some(state) = &mut self.github {
+                if let Some(state) = &mut self.dialog.github {
                     state.error = Some(
                         "Reconnect the existing practice repository under its saved name.".into(),
                     );
@@ -119,7 +125,7 @@ impl Shell {
             }
             self.queue_save(window, cx);
         }
-        let Some(state) = &mut self.github else {
+        let Some(state) = &mut self.dialog.github else {
             return;
         };
         state.error = None;
@@ -148,7 +154,7 @@ impl Shell {
                     tutorial.address = Some(target.address.clone());
                     shell.queue_save(window, cx);
                 }
-                if let Some(state) = &mut shell.github
+                if let Some(state) = &mut shell.dialog.github
                     && let Some(form) = &mut state.publication
                 {
                     state.task.take();
@@ -256,6 +262,7 @@ impl Shell {
                 colors,
                 cx.listener(|shell, _, _, cx| {
                     if let Some(form) = shell
+                        .dialog
                         .github
                         .as_mut()
                         .and_then(|state| state.publication.as_mut())
@@ -283,6 +290,7 @@ impl Shell {
                 colors,
                 cx.listener(|shell, _, _, cx| {
                     if let Some(form) = shell
+                        .dialog
                         .github
                         .as_mut()
                         .and_then(|state| state.publication.as_mut())

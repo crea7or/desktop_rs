@@ -151,7 +151,7 @@ impl Shell {
         };
         let selection = self.selected_assisted_paths(registration.id, &expected);
         let draft = self.draft_text(cx);
-        self.copilot_suggestion = Some(SuggestionPanel::Consent(SuggestionRequest {
+        self.dialog.copilot_suggestion = Some(SuggestionPanel::Consent(SuggestionRequest {
             registration,
             expected,
             kind: SuggestionKind::Message { selection, draft },
@@ -201,7 +201,7 @@ impl Shell {
             self.auto_conflict_attempts
                 .insert(registration.id, ConflictStep::new(&expected, &operation));
         }
-        self.copilot_suggestion = Some(SuggestionPanel::Consent(SuggestionRequest {
+        self.dialog.copilot_suggestion = Some(SuggestionPanel::Consent(SuggestionRequest {
             registration,
             expected,
             kind: SuggestionKind::Conflict {
@@ -228,7 +228,7 @@ impl Shell {
     }
 
     pub(super) fn suggestion_title(&self) -> &'static str {
-        match &self.copilot_suggestion {
+        match &self.dialog.copilot_suggestion {
             Some(SuggestionPanel::Message(_)) => "Review commit message",
             Some(SuggestionPanel::Conflicts(review)) if review.entries.len() == 1 => {
                 "Review conflict suggestion"
@@ -240,7 +240,7 @@ impl Shell {
 
     pub(super) fn suggestion_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         let panel = div().flex().flex_col().gap_2();
-        match &self.copilot_suggestion {
+        match &self.dialog.copilot_suggestion {
             Some(SuggestionPanel::Consent(request)) => {
                 let Some(source) = &self.services.assisted else {
                     return panel.into_any_element();
@@ -313,7 +313,7 @@ impl Shell {
     }
 
     fn use_suggested_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(SuggestionPanel::Message(review)) = &self.copilot_suggestion else {
+        let Some(SuggestionPanel::Message(review)) = &self.dialog.copilot_suggestion else {
             return;
         };
         if self.active != Some(review.repository) || self.draft_text(cx) != review.draft {
@@ -322,7 +322,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let Some(SuggestionPanel::Message(review)) = self.copilot_suggestion.take() else {
+        let Some(SuggestionPanel::Message(review)) = self.dialog.copilot_suggestion.take() else {
             return;
         };
         self.dismiss(window, cx);
@@ -350,13 +350,13 @@ impl Shell {
         ) else {
             return;
         };
-        let Some(SuggestionPanel::Consent(request)) = self.copilot_suggestion.take() else {
+        let Some(SuggestionPanel::Consent(request)) = self.dialog.copilot_suggestion.take() else {
             return;
         };
         let repository = request.registration.id;
         let service = access.service.clone();
         let cancel = CancelToken::default();
-        self.assisted_cancel = Some(cancel.clone());
+        self.dialog.assisted_cancel = Some(cancel.clone());
         let request_cancel = cancel.clone();
         let worker = cx.background_spawn(async move {
             generate_suggestion(service.as_ref(), source.as_ref(), request, &request_cancel)
@@ -365,7 +365,7 @@ impl Shell {
             let result = worker.await;
             let _ = weak.update_in(cx, |shell, window, cx| {
                 shell.local_task.take();
-                shell.assisted_cancel = None;
+                shell.dialog.assisted_cancel = None;
                 if std::mem::take(&mut shell.refresh_pending) {
                     shell.refresh(window, cx);
                 }
@@ -380,7 +380,7 @@ impl Shell {
                     Ok(SuggestionResult::Message(review))
                         if shell.draft_text(cx) == review.draft =>
                     {
-                        shell.copilot_suggestion = Some(SuggestionPanel::Message(review));
+                        shell.dialog.copilot_suggestion = Some(SuggestionPanel::Message(review));
                     }
                     Ok(SuggestionResult::Message(_)) => {
                         shell.dismiss(window, cx);
@@ -388,7 +388,7 @@ impl Shell {
                             Some("The commit draft changed. Request a new suggestion.".into());
                     }
                     Ok(SuggestionResult::Conflicts(review)) => {
-                        shell.copilot_suggestion = Some(SuggestionPanel::Conflicts(review));
+                        shell.dialog.copilot_suggestion = Some(SuggestionPanel::Conflicts(review));
                     }
                     Err(error) => {
                         shell.dismiss(window, cx);
@@ -475,7 +475,7 @@ impl Shell {
                             colors,
                             cx.listener(move |shell, _, _, cx| {
                                 if let Some(SuggestionPanel::Conflicts(review)) =
-                                    &mut shell.copilot_suggestion
+                                    &mut shell.dialog.copilot_suggestion
                                     && let Some(entry) = review.entries.get_mut(index)
                                     && entry.suggestion.is_ok()
                                 {
@@ -499,7 +499,7 @@ impl Shell {
                             colors,
                             cx.listener(move |shell, _, _, cx| {
                                 if let Some(SuggestionPanel::Conflicts(review)) =
-                                    &mut shell.copilot_suggestion
+                                    &mut shell.dialog.copilot_suggestion
                                 {
                                     review.focused = index;
                                     cx.notify();
@@ -533,7 +533,7 @@ impl Shell {
 
     /// The label and availability of the conflict review's default action.
     pub(super) fn conflict_review_apply_action(&self) -> Option<(&'static str, bool)> {
-        let Some(SuggestionPanel::Conflicts(review)) = &self.copilot_suggestion else {
+        let Some(SuggestionPanel::Conflicts(review)) = &self.dialog.copilot_suggestion else {
             return None;
         };
         let available = self.active == Some(review.registration.id)
@@ -553,7 +553,7 @@ impl Shell {
     }
 
     pub(super) fn apply_selected_conflicts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(SuggestionPanel::Conflicts(review)) = &self.copilot_suggestion else {
+        let Some(SuggestionPanel::Conflicts(review)) = &self.dialog.copilot_suggestion else {
             return;
         };
         if self.active != Some(review.registration.id)
@@ -565,7 +565,7 @@ impl Shell {
         {
             return;
         }
-        let Some(SuggestionPanel::Conflicts(review)) = self.copilot_suggestion.take() else {
+        let Some(SuggestionPanel::Conflicts(review)) = self.dialog.copilot_suggestion.take() else {
             return;
         };
         let selected = review

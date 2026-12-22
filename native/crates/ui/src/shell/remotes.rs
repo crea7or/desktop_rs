@@ -91,13 +91,13 @@ impl Shell {
                 .await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if shell.overlay == Some(Overlay::PendingTags) && shell.active == Some(id) {
-                    shell.pending_tags = Some((remote, result.map_err(String::from)));
-                    shell.remote_task.take();
+                    shell.dialog.pending_tags = Some((remote, result.map_err(String::from)));
+                    shell.dialog.remote_task.take();
                     cx.notify();
                 }
             });
         });
-        self.remote_task = Some((task, cancel));
+        self.dialog.remote_task = Some((task, cancel));
     }
 
     pub(super) fn pending_tags_view(
@@ -106,7 +106,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let panel = div().flex().flex_col().gap_2();
-        let Some((remote, result)) = self.pending_tags.as_ref() else {
+        let Some((remote, result)) = self.dialog.pending_tags.as_ref() else {
             return panel
                 .child(text!("Checking the remote's tags…"))
                 .into_any_element();
@@ -216,7 +216,7 @@ impl Shell {
     ) {
         self.local_optional
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.remote_editor = Some(editor);
+        self.dialog.remote_editor = Some(editor);
         self.open(Overlay::RemoteEditor, window, cx);
     }
 
@@ -225,7 +225,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let Some(editor) = &self.remote_editor else {
+        let Some(editor) = &self.dialog.remote_editor else {
             return div().into_any_element();
         };
         let (title, input_label) = match editor {
@@ -1199,10 +1199,10 @@ impl Shell {
         };
         let service = access.service.clone();
         let repository = registration.id;
-        if let Some((_, cancel)) = self.remote_task.take() {
+        if let Some((_, cancel)) = self.dialog.remote_task.take() {
             cancel.cancel();
         }
-        self.remote_inventory = None;
+        self.dialog.remote_inventory = None;
         self.remote_preferences = None;
         if self.overlay != Some(Overlay::Remotes) {
             self.settings_tab = repository_settings::SettingsTab::Remote;
@@ -1223,14 +1223,14 @@ impl Shell {
                 .await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if shell.active == Some(repository) && shell.overlay == Some(Overlay::Remotes) {
-                    shell.remote_inventory = Some(result.0.map_err(String::from));
+                    shell.dialog.remote_inventory = Some(result.0.map_err(String::from));
                     shell.remote_preferences = result.1;
-                    shell.remote_task.take();
+                    shell.dialog.remote_task.take();
                     cx.notify();
                 }
             });
         });
-        self.remote_task = Some((task, cancel));
+        self.dialog.remote_task = Some((task, cancel));
     }
 
     pub(super) fn remotes_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
@@ -1239,11 +1239,11 @@ impl Shell {
         let refresh = crate::controls::link_button(
             "refresh-remotes",
             "Refresh remotes",
-            self.remote_task.is_none(),
+            self.dialog.remote_task.is_none(),
             colors,
             cx.listener(|this, _, window, cx| this.open_remotes(window, cx)),
         );
-        let inventory = match &self.remote_inventory {
+        let inventory = match &self.dialog.remote_inventory {
             Some(Ok(inventory)) => inventory,
             Some(Err(error)) => {
                 return panel

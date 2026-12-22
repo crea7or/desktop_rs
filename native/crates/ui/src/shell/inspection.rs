@@ -210,7 +210,7 @@ impl Shell {
     }
 
     pub(super) fn row_menu_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
-        let Some(menu) = &self.row_menu else {
+        let Some(menu) = &self.dialog.row_menu else {
             return div().into_any_element();
         };
         let Some(inspection) = self.inspection() else {
@@ -503,7 +503,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.row_menu = Some(RowMenu { target, position });
+        self.dialog.row_menu = Some(RowMenu { target, position });
         self.open(Overlay::RowMenu, window, cx);
         cx.defer_in(window, |this, window, cx| {
             if this.overlay == Some(Overlay::RowMenu) {

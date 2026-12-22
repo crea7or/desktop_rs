@@ -61,7 +61,7 @@ impl Shell {
             return;
         };
         let selection = self.selected_assisted_paths(registration.id, &inspection.status);
-        self.assisted_consent = Some(AssistedConsent {
+        self.dialog.assisted_consent = Some(AssistedConsent {
             registration,
             expected: inspection.status.clone(),
             selection,
@@ -89,7 +89,7 @@ impl Shell {
     }
 
     pub(super) fn assisted_consent_view(&self, colors: Palette) -> gpui::AnyElement {
-        if self.assisted_cancel.is_some() {
+        if self.dialog.assisted_cancel.is_some() {
             return div()
                 .child(status(
                     "assisted-working",
@@ -99,7 +99,7 @@ impl Shell {
                 ))
                 .into_any_element();
         }
-        let Some(consent) = &self.assisted_consent else {
+        let Some(consent) = &self.dialog.assisted_consent else {
             return div().into_any_element();
         };
         let listed = consent
@@ -143,13 +143,13 @@ impl Shell {
             sign_off,
             source,
             snapshot_id,
-        }) = self.assisted_consent.take()
+        }) = self.dialog.assisted_consent.take()
         else {
             return;
         };
         let service = access.service.clone();
         let cancel = CancelToken::default();
-        self.assisted_cancel = Some(cancel.clone());
+        self.dialog.assisted_cancel = Some(cancel.clone());
         let request_cancel = cancel.clone();
         let worker = cx.background_spawn(async move {
             let result = (|| -> Result<_, String> {
@@ -225,7 +225,7 @@ impl Shell {
             let (registration, result) = worker.await;
             let _ = weak.update_in(cx, |shell, window, cx| {
                 shell.local_task.take();
-                shell.assisted_cancel = None;
+                shell.dialog.assisted_cancel = None;
                 if std::mem::take(&mut shell.refresh_pending) {
                     shell.refresh(window, cx);
                 }

@@ -36,7 +36,7 @@ impl Shell {
             "Sign in to your GitHub.com account to access your repositories.",
             colors,
         );
-        let github = match &self.github {
+        let github = match &self.dialog.github {
             Some(state) if self.services.github.is_some() => {
                 github.child(self.github_account_view(state.account_origin(), state, colors, cx))
             }

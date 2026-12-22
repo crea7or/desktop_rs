@@ -19,6 +19,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self
+            .dialog
             .credential_dialog
             .as_ref()
             .map(|dialog| dialog.prompt.id)
@@ -26,7 +27,9 @@ impl Shell {
         {
             return;
         }
-        if self.credential_dialog.take().is_some() && self.overlay == Some(Overlay::Credentials) {
+        if self.dialog.credential_dialog.take().is_some()
+            && self.overlay == Some(Overlay::Credentials)
+        {
             self.dismiss(window, cx);
         }
         let Some(prompt) = pending else { return };
@@ -49,7 +52,7 @@ impl Shell {
             &account
         };
         window.focus(&focus.focus_handle(cx), cx);
-        self.credential_dialog = Some(CredentialDialog {
+        self.dialog.credential_dialog = Some(CredentialDialog {
             prompt,
             account,
             password,
@@ -60,13 +63,15 @@ impl Shell {
     }
 
     pub(super) fn finish_credential_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.credential_dialog.take().is_some() && self.overlay == Some(Overlay::Credentials) {
+        if self.dialog.credential_dialog.take().is_some()
+            && self.overlay == Some(Overlay::Credentials)
+        {
             self.dismiss(window, cx);
         }
     }
 
     pub(super) fn credential_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
-        let Some(dialog) = &self.credential_dialog else {
+        let Some(dialog) = &self.dialog.credential_dialog else {
             return div().into_any_element();
         };
         let remember = dialog.remember;
@@ -105,7 +110,7 @@ impl Shell {
                         !dialog.cancel.is_cancelled(),
                         colors,
                         cx.listener(|this, _, _, cx| {
-                            if let Some(dialog) = this.credential_dialog.as_mut() {
+                            if let Some(dialog) = this.dialog.credential_dialog.as_mut() {
                                 dialog.remember = !dialog.remember;
                             }
                             cx.notify();
@@ -120,11 +125,14 @@ impl Shell {
 
     /// Whether the sign-in dialog has an account and secret to submit.
     pub(super) fn credentials_ready(&self, cx: &App) -> bool {
-        self.credential_dialog.as_ref().is_some_and(|dialog| {
-            !dialog.account.read(cx).value().trim().is_empty()
-                && !dialog.password.read(cx).value().is_empty()
-                && !dialog.cancel.is_cancelled()
-        })
+        self.dialog
+            .credential_dialog
+            .as_ref()
+            .is_some_and(|dialog| {
+                !dialog.account.read(cx).value().trim().is_empty()
+                    && !dialog.password.read(cx).value().is_empty()
+                    && !dialog.cancel.is_cancelled()
+            })
     }
 
     pub(super) fn submit_credentials(
@@ -133,7 +141,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(dialog) = &self.credential_dialog else {
+        let Some(dialog) = &self.dialog.credential_dialog else {
             return;
         };
         let credential = Credential {

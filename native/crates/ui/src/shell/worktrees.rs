@@ -11,7 +11,7 @@ impl Shell {
         };
         let service = access.service.clone();
         self.open(Overlay::Worktrees, window, cx);
-        self.worktree_list = None;
+        self.dialog.worktree_list = None;
         let worker = cx.background_spawn(async move {
             let id = registration.id;
             (
@@ -19,12 +19,12 @@ impl Shell {
                 service.worktrees(&registration, &CancelToken::default()),
             )
         });
-        self.worktree_task = Some(cx.spawn_in(window, async move |weak, cx| {
+        self.dialog.worktree_task = Some(cx.spawn_in(window, async move |weak, cx| {
             let (id, result) = worker.await;
             let _ = weak.update_in(cx, |shell, _, cx| {
                 if shell.overlay == Some(Overlay::Worktrees) && shell.active == Some(id) {
-                    shell.worktree_task.take();
-                    shell.worktree_list = Some(result.map_err(String::from));
+                    shell.dialog.worktree_task.take();
+                    shell.dialog.worktree_list = Some(result.map_err(String::from));
                     cx.notify();
                 }
             });
@@ -37,7 +37,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let panel = div().flex().flex_col().gap_2();
-        let Some(result) = &self.worktree_list else {
+        let Some(result) = &self.dialog.worktree_list else {
             return panel
                 .child(status(
                     "worktrees-loading",
@@ -149,7 +149,8 @@ impl Shell {
                                                 true,
                                                 colors,
                                                 cx.listener(move |this, _, window, cx| {
-                                                    this.worktree_choice = Some(moving.clone());
+                                                    this.dialog.worktree_choice =
+                                                        Some(moving.clone());
                                                     this.open(Overlay::MoveWorktree, window, cx);
                                                 }),
                                             )
@@ -164,7 +165,8 @@ impl Shell {
                                                 true,
                                                 colors,
                                                 cx.listener(move |this, _, window, cx| {
-                                                    this.worktree_choice = Some(removing.clone());
+                                                    this.dialog.worktree_choice =
+                                                        Some(removing.clone());
                                                     this.open(Overlay::RemoveWorktree, window, cx);
                                                 }),
                                             )
@@ -195,7 +197,7 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let Some(entry) = self.worktree_choice.as_ref() else {
+        let Some(entry) = self.dialog.worktree_choice.as_ref() else {
             return div().into_any_element();
         };
         let moving = self.overlay == Some(Overlay::MoveWorktree);
@@ -222,7 +224,7 @@ impl Shell {
             Some(Overlay::RemoveWorktree) => WorktreeEdit::Remove,
             _ => return,
         };
-        let Some(entry) = self.worktree_choice.clone() else {
+        let Some(entry) = self.dialog.worktree_choice.clone() else {
             return;
         };
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {

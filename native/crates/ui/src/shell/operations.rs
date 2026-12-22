@@ -37,7 +37,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.open(Overlay::HistoryDestination, window, cx);
-        self.history_destination = Some(choice);
+        self.dialog.history_destination = Some(choice);
         cx.notify();
     }
 
@@ -56,7 +56,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let panel = div().flex().flex_col().gap_2();
-        match self.history_destination.as_ref() {
+        match self.dialog.history_destination.as_ref() {
             Some(HistoryDestination::CherryPick { base, .. }) => {
                 let name = self.search.read(cx).value().trim().to_owned();
                 let mut panel = panel
@@ -241,7 +241,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(HistoryDestination::CherryPick { commits, .. }) =
-            self.history_destination.as_ref()
+            self.dialog.history_destination.as_ref()
         else {
             return;
         };
@@ -308,6 +308,7 @@ impl Shell {
             self.overlay,
             Some(Overlay::MergeBranches | Overlay::SquashBranches | Overlay::RebaseBranches)
         ) || self
+            .dialog
             .merge_choice
             .as_ref()
             .is_some_and(|choice| choice.name == name)
@@ -358,7 +359,7 @@ impl Shell {
         let task = cx.spawn_in(window, async move |weak, cx| {
             let result = worker.await;
             let _ = weak.update(cx, |shell, cx| {
-                if let Some(choice) = &mut shell.merge_choice
+                if let Some(choice) = &mut shell.dialog.merge_choice
                     && choice.name == chosen
                 {
                     choice.counts = Some(result);
@@ -367,7 +368,7 @@ impl Shell {
                 }
             });
         });
-        self.merge_choice = Some(MergeChoice {
+        self.dialog.merge_choice = Some(MergeChoice {
             name: name.to_owned(),
             counts: None,
             task: Some((task, cancel)),
@@ -377,7 +378,7 @@ impl Shell {
 
     /// The footer line of the choose-branch dialog, in Desktop's wording.
     pub(super) fn merge_choice_status(&self, overlay: Overlay) -> Option<(String, bool)> {
-        let choice = self.merge_choice.as_ref()?;
+        let choice = self.dialog.merge_choice.as_ref()?;
         let current = self.current_branch_label();
         let branch = choice
             .name
@@ -423,7 +424,11 @@ impl Shell {
         if self
             .merge_choice_status(overlay)
             .is_some_and(|(_, ready)| ready)
-            && let Some(name) = self.merge_choice.as_ref().map(|choice| choice.name.clone())
+            && let Some(name) = self
+                .dialog
+                .merge_choice
+                .as_ref()
+                .map(|choice| choice.name.clone())
         {
             self.preview_merge_branch(&name, window, cx);
         }

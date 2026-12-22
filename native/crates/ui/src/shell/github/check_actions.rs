@@ -11,7 +11,7 @@ pub(super) struct Review {
 
 impl Shell {
     pub(super) fn visible_check_watch(&self) -> Option<GitHubCheckWatch> {
-        let state = self.github.as_ref()?;
+        let state = self.dialog.github.as_ref()?;
         let worktree = self.active?;
         let detail = state.detail.as_ref()?;
         let (remote, _) = state.remotes.get(state.selected)?;
@@ -38,7 +38,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let review = self.visible_check_watch().and_then(|watch| {
-            let detail = self.github.as_ref()?.detail.as_ref()?;
+            let detail = self.dialog.github.as_ref()?.detail.as_ref()?;
             let target = check.target.clone()?;
             matches!(
                 check.status.as_str(),
@@ -63,12 +63,13 @@ impl Shell {
                     "Rerun…",
                     self.activity().idle()
                         && self
+                            .dialog
                             .github
                             .as_ref()
                             .is_some_and(|state| state.task.is_none() && state.error.is_none()),
                     colors,
                     cx.listener(move |shell, _, _, cx| {
-                        if let Some(state) = &mut shell.github {
+                        if let Some(state) = &mut shell.dialog.github {
                             state.rerun = Some(review.clone());
                         }
                         cx.notify();
@@ -84,7 +85,7 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let watch = self.visible_check_watch()?;
-        let state = self.github.as_ref()?;
+        let state = self.dialog.github.as_ref()?;
         let watching = self.settings.github_check_watches.contains(&watch);
         let ready = state.task.is_none();
         let panel = div().flex().flex_col().gap_2().child(button(
@@ -116,7 +117,7 @@ impl Shell {
             ready,
             colors,
             cx.listener(|shell, _, _, cx| {
-                if let Some(state) = &mut shell.github {
+                if let Some(state) = &mut shell.dialog.github {
                     state.rerun = None;
                 }
                 cx.notify();
@@ -157,6 +158,7 @@ impl Shell {
         };
         let git = access.service.clone();
         let Some(state) = self
+            .dialog
             .github
             .as_mut()
             .filter(|state| state.task.is_none() && state.error.is_none())
@@ -201,7 +203,7 @@ impl Shell {
                 if cancel.is_cancelled() || shell.overlay != Some(Overlay::PullRequests) {
                     return;
                 }
-                let Some(state) = &mut shell.github else {
+                let Some(state) = &mut shell.dialog.github else {
                     return;
                 };
                 state.task.take();

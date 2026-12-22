@@ -1620,6 +1620,8 @@ impl Shell {
                             .min_h_0()
                             .flex()
                             .flex_col()
+                            .border_r_1()
+                            .border_color(colors.border)
                             .bg(colors.surface)
                             .child(self.repository_tabs(
                                 self.overlay.is_none() && !self.quitting,

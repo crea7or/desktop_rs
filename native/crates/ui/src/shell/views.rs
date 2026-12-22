@@ -7,7 +7,6 @@ const TOOLBAR_PADDING: f32 = 0.;
 const TOOLBAR_GAP: f32 = 0.;
 /// The toolbar's Menu button, where the title bar has no menu bar (macOS).
 const MENU_WIDTH: f32 = if super::title_bar::TITLE_BAR { 0. } else { 50. };
-const REPOSITORY_WIDTH: f32 = 250.;
 const BRANCH_WIDTH: f32 = 230.;
 
 impl Shell {
@@ -19,7 +18,9 @@ impl Shell {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let repository_left = TOOLBAR_PADDING + MENU_WIDTH + TOOLBAR_GAP;
-        let branch_left = repository_left + REPOSITORY_WIDTH + TOOLBAR_GAP;
+        // Desktop sizes the repository button, and its foldout, to the sidebar.
+        let repository_width = self.settings.sidebar as f32;
+        let branch_left = repository_left + repository_width + TOOLBAR_GAP;
         let sync_left = branch_left + BRANCH_WIDTH + TOOLBAR_GAP;
         let is_row_menu = overlay == Overlay::RowMenu;
         // Menus get menu semantics and arrow-key navigation.
@@ -41,7 +42,7 @@ impl Shell {
                 Some((px(left), px(0.), px(270.)))
             }
             Overlay::Menu => Some((px(TOOLBAR_PADDING), toolbar_top, px(470.))),
-            Overlay::Repositories => Some((px(repository_left), toolbar_top, px(380.))),
+            Overlay::Repositories => Some((px(repository_left), toolbar_top, px(repository_width))),
             Overlay::Worktrees => Some((px(repository_left), toolbar_top, px(394.))),
             Overlay::Branches => Some((px(branch_left), toolbar_top, px(400.))),
             // Desktop lists pull requests in the same foldout, under its second tab.
@@ -2465,9 +2466,10 @@ impl Shell {
             .aria_min_numeric_value(180.)
             .aria_max_numeric_value(sidebar_width(480, rect(window.bounds()).width) as f64)
             .key_context("DesktopSidebarSplitter")
-            .w(px(4.))
+            // Desktop's 5px resize handle lies over the sidebar's 1px right border.
+            .w(px(5.))
+            .ml(px(-5.))
             .flex_none()
-            .bg(colors.border)
             .cursor_col_resize()
             .when(enabled, |splitter| {
                 splitter
@@ -2754,7 +2756,7 @@ impl Render for Shell {
                                 label.as_deref().unwrap_or("Current repository"),
                                 Command::Repositories,
                                 Overlay::Repositories,
-                                REPOSITORY_WIDTH,
+                                self.settings.sidebar as f32,
                             ),
                             (
                                 "current-branch",
@@ -2963,6 +2965,8 @@ impl Render for Shell {
                                     .id("sidebar")
                                     .w(px(self.settings.sidebar as f32))
                                     .flex_none()
+                                    .border_r_1()
+                                    .border_color(colors.border)
                                     .bg(colors.surface)
                                     .child(self.repository_tabs(
                                         !has_overlay && !self.quitting,

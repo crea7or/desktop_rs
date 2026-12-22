@@ -639,13 +639,13 @@ impl Shell {
             Some(person) => super::inspection::author_avatar(
                 &person.name,
                 &person.email,
-                20.,
+                25.,
                 super::inspection::noreply_user(&person.email)
                     .and_then(|user| self.history.avatars.get(&user).cloned().flatten()),
             ),
             None => div()
                 .flex_none()
-                .size(px(20.))
+                .size(px(25.))
                 .rounded_full()
                 .flex()
                 .items_center()
@@ -825,12 +825,13 @@ impl Shell {
             .bg(colors.surface_alt)
             .flex()
             .flex_col()
-            .gap(px(6.))
+            // Desktop's --spacing between the summary, description and commit button.
+            .gap(px(10.))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(5.))
                     .child(self.commit_avatar(active, colors, cx))
                     .child(
                 div().flex_1().min_w_0().child(
@@ -869,15 +870,14 @@ impl Shell {
                             .appearance(false)
                             .disabled(!active),
                     )
+                    // Desktop's action bar: 10px padding, 18×17 buttons and a separator.
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .px_1()
-                            .py(px(2.))
-                            .border_t_1()
-                            .border_color(colors.border)
+                            .p(px(10.))
+                            .rounded_b(px(crate::controls::metrics::BUTTON_RADIUS))
+                            .bg(colors.surface)
                             .child(crate::controls::icon_button(
                                 "toggle-commit-coauthors",
                                 "Add co-authors",
@@ -889,7 +889,16 @@ impl Shell {
                                     this.draft.show_coauthors = !this.draft.show_coauthors;
                                     cx.notify();
                                 }),
-                            ))
+                            )
+                            .w(px(18.))
+                            .h(px(17.)))
+                            .child(
+                                div()
+                                    .w(px(1.))
+                                    .h(px(15.))
+                                    .mx(px(5.))
+                                    .bg(colors.border_strong),
+                            )
                             .child(crate::controls::icon_button(
                                 "toggle-commit-options",
                                 "Commit options",
@@ -905,6 +914,8 @@ impl Shell {
                                     cx.notify();
                                 }),
                             )
+                            .w(px(18.))
+                            .h(px(17.))
                             .aria_label("Configure commit options")),
                     ),
             )

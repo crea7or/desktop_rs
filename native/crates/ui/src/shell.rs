@@ -200,7 +200,7 @@ impl CommitDraft {
         let summary = cx.new(|cx| InputState::new(window, cx).placeholder("Summary (required)"));
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .rows(3)
+                .rows(5)
                 .placeholder("Description")
         });
         let subscription =

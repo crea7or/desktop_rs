@@ -37,6 +37,10 @@ impl Render for DraggedCommits {
     }
 }
 
+/// Bounds of History's resizable changed-file list.
+pub(super) const COMMIT_FILES_MIN: f32 = 160.;
+pub(super) const COMMIT_FILES_MAX: f32 = 600.;
+
 pub(super) struct InspectionLists {
     changes: FocusHandle,
     commits: FocusHandle,
@@ -2750,7 +2754,7 @@ impl Shell {
             .flex()
             .flex_col()
             .border_color(colors.border)
-            .when(wide, |files| files.w(px(230.)).border_r_1())
+            .when(wide, |files| files.w(px(self.commit_files_width)))
             .when(!wide, |files| files.max_h(px(116.)).border_b_1())
             .child(
                 div()
@@ -2915,6 +2919,34 @@ impl Shell {
                         .min_h_0()
                         .when(!wide, |panel| panel.flex_col())
                         .child(files)
+                        .when(wide, |panel| {
+                            let width = self.commit_files_width;
+                            panel.child(
+                                div()
+                                    .id("commit-files-splitter")
+                                    .role(Role::Slider)
+                                    .aria_label("Changed files width")
+                                    .aria_orientation(gpui::Orientation::Horizontal)
+                                    .aria_numeric_value(width as f64)
+                                    .aria_min_numeric_value(COMMIT_FILES_MIN as f64)
+                                    .aria_max_numeric_value(COMMIT_FILES_MAX as f64)
+                                    .w(px(4.))
+                                    .flex_none()
+                                    .bg(colors.border)
+                                    .cursor_col_resize()
+                                    .hover(|splitter| splitter.bg(colors.accent))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                                this.commit_files_drag =
+                                                    Some((f32::from(event.position.x), width));
+                                                cx.stop_propagation();
+                                            },
+                                        ),
+                                    ),
+                            )
+                        })
                         .child(self.review_view(active, colors, cx, None)),
                 )
             });

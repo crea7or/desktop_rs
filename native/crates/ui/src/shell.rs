@@ -308,6 +308,10 @@ pub struct Shell {
     section: Section,
     simulated_submissions: usize,
     dragging: bool,
+    /// Width of History's changed-file list beside the diff, as in Desktop's resizable split.
+    commit_files_width: f32,
+    /// The pointer x and width when a drag of the History file-list splitter began.
+    commit_files_drag: Option<(f32, f32)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -613,6 +617,8 @@ impl Shell {
             section: Section::Appearance,
             simulated_submissions: 0,
             dragging: false,
+            commit_files_width: 230.,
+            commit_files_drag: None,
             _subscriptions: subscriptions,
         };
         shell.update_kit_theme(window, cx);

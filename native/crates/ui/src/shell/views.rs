@@ -2269,6 +2269,14 @@ impl Render for Shell {
                     if this.dragging {
                         this.resize(f32::from(event.position.x).round() as i32, window, cx);
                     }
+                    if let Some((start, width)) = this.commit_files_drag {
+                        this.commit_files_width = (width + f32::from(event.position.x) - start)
+                            .clamp(
+                                super::inspection::COMMIT_FILES_MIN,
+                                super::inspection::COMMIT_FILES_MAX,
+                            );
+                        cx.notify();
+                    }
                 }),
             )
             .on_mouse_up(
@@ -2278,6 +2286,7 @@ impl Render for Shell {
                         this.dragging = false;
                         this.queue_save(window, cx);
                     }
+                    this.commit_files_drag = None;
                 }),
             )
             .on_drop(

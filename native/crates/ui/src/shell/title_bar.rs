@@ -4,7 +4,7 @@
 
 use super::app_menu::MenuSection;
 use super::*;
-use crate::controls::{Octicon, metrics, octicon};
+use crate::controls::metrics;
 
 /// Whether the window draws its own title bar.
 pub(super) const TITLE_BAR: bool = !cfg!(target_os = "macos");
@@ -74,7 +74,7 @@ impl Shell {
                     .flex_none()
                     .w(px(ICON_WIDTH))
                     .justify_center()
-                    .child(octicon(Octicon::MARK_GITHUB, colors.toolbar_muted)),
+                    .child(crate::controls::brand_logo(colors.toolbar_muted)),
             )
             .children(
                 self.menu_bar_layout(window)

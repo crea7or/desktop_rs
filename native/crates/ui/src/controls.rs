@@ -329,6 +329,11 @@ fn window_control_svg(name: &str) -> Option<&'static str> {
 }
 
 pub fn load_asset(path: &str) -> Option<Cow<'static, [u8]>> {
+    if path == BRAND_LOGO {
+        return Some(Cow::Borrowed(include_bytes!(
+            "../assets/brand/logo-mono.svg"
+        )));
+    }
     if let Some(name) = path
         .strip_prefix(WINDOW_CONTROL_PREFIX)
         .and_then(|name| name.strip_suffix(".svg"))
@@ -363,6 +368,19 @@ pub fn list_assets() -> Vec<SharedString> {
         .iter()
         .map(|(name, ..)| format!("{}{name}.svg", Octicon::PREFIX).into())
         .collect()
+}
+
+/// The app's logo, one colour: `assets/brand/logo.svg` without its white face shape, so it
+/// takes the theme's colour like an Octicon.
+const BRAND_LOGO: &str = "brand/logo.svg";
+
+/// The app's logo, drawn in `color`. Decorative: the enclosing control names it.
+pub fn brand_logo(color: Hsla) -> Svg {
+    svg()
+        .path(BRAND_LOGO)
+        .size(px(metrics::ICON_SIZE))
+        .flex_none()
+        .text_color(color)
 }
 
 /// A decorative Octicon. Accessible names belong to the enclosing control.
@@ -1394,6 +1412,7 @@ mod tests {
         assert!(svg.starts_with("<svg") && svg.contains("<path") && svg.ends_with("</svg>"));
         assert!(load_asset("octicons/not-a-symbol.svg").is_none());
         assert!(load_asset("refresh.svg").is_none());
+        assert!(load_asset(BRAND_LOGO).is_some_and(|svg| svg.starts_with(b"<svg")));
         assert_eq!(list_assets().len(), octicons_generated::SYMBOLS.len());
     }
 

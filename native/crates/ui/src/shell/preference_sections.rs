@@ -99,10 +99,7 @@ impl Shell {
             .items_center()
             .gap_2()
             .py_2()
-            .child(
-                crate::controls::octicon(crate::controls::Octicon::MARK_GITHUB, colors.text)
-                    .size(px(64.)),
-            )
+            .child(crate::controls::brand_logo(colors.text).size(px(64.)))
             .child(
                 div()
                     .id("about-name")

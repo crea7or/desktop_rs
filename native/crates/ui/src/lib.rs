@@ -3,6 +3,8 @@ mod illustrations;
 mod shell;
 mod time;
 
+pub mod demo;
+
 pub use controls::{list_assets, load_asset};
 
 pub use shell::{

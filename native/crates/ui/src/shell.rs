@@ -85,15 +85,6 @@ actions!(
     ]
 );
 
-const REPOSITORIES: [(RepositoryId, &str); 4] = [
-    (RepositoryId(1), "Example project"),
-    (RepositoryId(2), "Second project"),
-    (RepositoryId(3), "Missing project"),
-    (RepositoryId(4), "Unavailable project"),
-];
-
-const BRANCHES: [&str; 3] = ["main", "integration", "prototype"];
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Changes,
@@ -122,7 +113,6 @@ enum Overlay {
     ForgetLocal,
     RepositoryAlias,
     Preferences,
-    ConfirmDraft,
     ConfirmLocal,
     AssistedConsent,
     CopilotSuggestion,
@@ -232,7 +222,6 @@ pub struct Shell {
     /// State that lives only while a dialog, menu or picker is open.
     dialog: dialog::DialogState,
     tab: Tab,
-    branch: &'static str,
     overlay: Option<Overlay>,
     previous_focus: Option<FocusHandle>,
     /// The element focused while no overlay was open: where the Edit menu's commands go.
@@ -317,9 +306,7 @@ pub struct Shell {
     pending_save: Option<Preferences>,
     quitting: bool,
     policy: QuitPolicy,
-    check: Toggled,
     section: Section,
-    simulated_submissions: usize,
     dragging: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -543,7 +530,6 @@ impl Shell {
             commit_author_pending: false,
             dialog: dialog::DialogState::default(),
             tab: Tab::Changes,
-            branch: "main",
             overlay: None,
             previous_focus: None,
             edit_focus: None,
@@ -612,9 +598,7 @@ impl Shell {
             pending_save: None,
             quitting: false,
             policy: QuitPolicy::default(),
-            check: Toggled::Mixed,
             section: Section::Accounts,
-            simulated_submissions: 0,
             dragging: false,
             _subscriptions: subscriptions,
         };
@@ -830,11 +814,7 @@ impl Shell {
                     && !summary.value().trim().is_empty()
                     && self.tab == Tab::Changes
                 {
-                    if self.services.repositories.is_some() {
-                        self.preview_local_commit(local::CommitScope::Working, window, cx);
-                    } else {
-                        self.open(Overlay::ConfirmDraft, window, cx);
-                    }
+                    self.preview_local_commit(local::CommitScope::Working, window, cx);
                 }
             }
             Command::Quit => self.ask_to_quit(window, cx),
@@ -877,7 +857,8 @@ impl Shell {
             self.changes_filter
                 .update(cx, |field, cx| field.set_value(query, window, cx));
         }
-        if self.services.repositories.is_none() && self.active != Some(repository) {
+        // Each repository keeps its own commit draft, as in Desktop.
+        if self.active != Some(repository) {
             let next = self
                 .inactive_drafts
                 .remove(&repository)
@@ -887,7 +868,6 @@ impl Shell {
                 self.inactive_drafts.insert(previous_id, previous);
             }
             self.configure_spelling(cx);
-            self.branch = "main";
         }
         self.active = Some(repository);
         self.notice = None;
@@ -1312,19 +1292,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn simulate_submission(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay != Some(Overlay::ConfirmDraft) || self.quitting {
-            return;
-        }
-        let fresh = CommitDraft::new(window, cx);
-        self.replace_draft(fresh, cx);
-        self.configure_spelling(cx);
-        self.simulated_submissions += 1;
-        self.notice = Some(format!("Simulated submission {}", self.simulated_submissions).into());
-        self.previous_focus = Some(self.draft(cx).summary.focus_handle(cx));
-        self.dismiss(window, cx);
-    }
-
     fn command_button(
         &self,
         id: &'static str,
@@ -1378,119 +1345,15 @@ impl Shell {
                 if let Some(inspection) = &snapshot.inspection {
                     return self.inspect_view(inspection, colors, window, cx);
                 }
-                let active = self.overlay.is_none() && !self.quitting;
-                let history = self.tab == Tab::History;
+                // Sessions load with their inspection; show the wait until one arrives.
                 div()
-                    .id("workspace")
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .p_4()
-                    .gap_2()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(text!(if history {
-                        "Simulated history"
-                    } else {
-                        "Simulated changes"
-                    }))
-                    .child(
-                        div()
-                            .id("row-container")
-                            .role(Role::List)
-                            .aria_label(if history {
-                                "Revisions"
-                            } else {
-                                "Changed files"
-                            })
-                            .flex_1()
-                            .min_h_0()
-                            .child(
-                                uniform_list("rows", snapshot.rows, move |range, _, _| {
-                                    range
-                                        .map(|index| {
-                                            div()
-                                                .id(index)
-                                                .role(Role::ListItem)
-                                                .h(px(28.))
-                                                .px_2()
-                                                .border_b_1()
-                                                .border_color(colors.border.opacity(0.45))
-                                                .child(text!(if history {
-                                                    format!("Example revision {}", index + 1)
-                                                } else {
-                                                    format!("fixture-{index:04}.txt")
-                                                }))
-                                        })
-                                        .collect()
-                                })
-                                .size_full(),
-                            ),
-                    )
-                    .when(!history, |el| {
-                        let toggle = self.check;
-                        el.child(
-                            button(
-                                "mixed",
-                                match toggle {
-                                    Toggled::Mixed => "Include files: some",
-                                    Toggled::True => "Include files: all",
-                                    Toggled::False => "Include files: none",
-                                },
-                                active,
-                                colors,
-                                cx.listener(|this, _, _, cx| {
-                                    this.check = if this.check == Toggled::True {
-                                        Toggled::False
-                                    } else {
-                                        Toggled::True
-                                    };
-                                    cx.notify();
-                                }),
-                            )
-                            .role(Role::CheckBox)
-                            .aria_label("Include files")
-                            .aria_toggled(toggle),
-                        )
-                        .child(
-                            Input::new(&self.draft(cx).summary)
-                                .aria_label("Commit summary")
-                                .disabled(!active),
-                        )
-                        .when(
-                            self.settings.value(Key::CommitLength) == Value::Toggle(true)
-                                && self
-                                    .draft(cx)
-                                    .summary
-                                    .read(cx)
-                                    .value()
-                                    .encode_utf16()
-                                    .count()
-                                    > 50,
-                            |el| {
-                                el.child(status(
-                                    "summary-length",
-                                    "The commit summary exceeds 50 characters.",
-                                    false,
-                                    colors,
-                                ))
-                            },
-                        )
-                        .child(
-                            Textarea::new(&self.draft(cx).description)
-                                .aria_label("Commit description")
-                                .disabled(!active),
-                        )
-                        .child(button(
-                            "submit",
-                            "Submit simulated draft",
-                            active && !self.draft(cx).summary.read(cx).value().trim().is_empty(),
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                this.run(Command::Submit, window, cx)
-                            }),
-                        ))
-                    })
+                    .p_5()
+                    .child(status(
+                        "loading-inspection",
+                        "Loading repository…",
+                        false,
+                        colors,
+                    ))
                     .into_any_element()
             }
         }

@@ -691,11 +691,7 @@ impl Shell {
 
     pub(super) fn current_branch_label(&self) -> String {
         let Some(inspection) = self.inspection() else {
-            return if self.services.repositories.is_some() {
-                "References".into()
-            } else {
-                self.branch.into()
-            };
+            return "References".into();
         };
         match (&inspection.status.branch, &inspection.status.head) {
             (Some(branch), Some(_)) => branch.clone(),

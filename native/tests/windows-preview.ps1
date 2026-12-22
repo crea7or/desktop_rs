@@ -162,39 +162,42 @@ try {
     Invoke-Control 'Continue'
     Invoke-Control 'Keep reporting off'
     Invoke-Control 'Finish local setup'
-    Invoke-Control 'Choose a simulated repository'
+    # The foundation demo serves in-memory repositories through the real services.
+    Invoke-Control 'Choose a recent repository.' 'choose-demo'
     Select-Control 'Second project'
-    $checkbox = Control 'Include files'
-    $toggle = $checkbox.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-    if ($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::Indeterminate) {
-        throw 'The initial mixed checkbox state was unavailable.'
-    }
+    $toggle = (Wait-For 'include all checkbox' { Find-Control '' 'include-visible' }).GetCurrentPattern(
+        [Windows.Automation.TogglePattern]::Pattern)
+    $states = [Windows.Automation.ToggleState]
+    [void](Wait-For 'all files included' { $toggle.Current.ToggleState -eq $states::On })
+    (Find-Control '' 'include-change-1').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    [void](Wait-For 'mixed checkbox' { $toggle.Current.ToggleState -eq $states::Indeterminate })
     $toggle.Toggle()
-    [void](Wait-For 'checked checkbox' { $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On })
+    [void](Wait-For 'checked checkbox' { $toggle.Current.ToggleState -eq $states::On })
     $null = Control 'Commit summary'
     $null = Control 'Commit description'
     Invoke-Control 'main' 'current-branch'
     Select-Control 'integration'
-    $null = Control 'integration'
+    $null = Control 'Switch to integration and carry working changes if Git can keep them.'
+    Invoke-Control 'Cancel' 'dialog-close'
     $prefix = [Windows.Automation.AutomationElement]::NameProperty
     $visibleRows = @($window.FindAll($descendants, [Windows.Automation.Condition]::TrueCondition) |
         Where-Object {
             # Rows can be recycled while the list is read; skip elements that vanish.
-            try { $_.GetCurrentPropertyValue($prefix) -like 'fixture-*.txt' } catch { $false }
+            try { $_.GetCurrentPropertyValue($prefix) -like 'Untracked*fixture-*.txt' } catch { $false }
         })
     if ($visibleRows.Count -lt 2 -or $visibleRows.Count -ge 1000) {
         throw "Expected a virtualized subset of 1,000 rows, observed $($visibleRows.Count)."
     }
     Select-Control 'History'
-    $null = Control 'Simulated history'
+    $null = Control 'Describe the example'
     Select-Control 'Changes'
-    $null = Control 'Simulated changes'
-    Invoke-Control 'Second project'
+    $null = Control 'Commit summary'
+    Invoke-Control 'Second project' 'current-repository'
     Select-Control 'Unavailable project'
     $null = Control 'Action could not be completed'
     $null = Control 'The simulated repository is unavailable. Select another repository or retry.'
     Invoke-Control 'Close' 'dialog-close'
-    Write-Output "PASS onboarding, repository, branch, $($visibleRows.Count) exposed rows of 1,000, tabs, form, mixed toggle and error dialog"
+    Write-Output "PASS onboarding, repository, branch, $($visibleRows.Count) exposed rows of 1,000, tabs, form, mixed toggle, branch confirmation and error dialog"
 
     Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Options…'
@@ -225,7 +228,7 @@ try {
     Invoke-Control 'Reset this section'
     Assert-Chosen 'Theme: System'
     Invoke-Control 'Save' 'save-preferences'
-    Invoke-Control 'Choose a simulated repository'
+    Invoke-Control 'Choose a recent repository.' 'choose-demo'
     Select-Control 'Example project'
     Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Quit' 'menu-quit'

@@ -101,7 +101,6 @@ impl Shell {
             // Desktop's names: Options on Windows and Linux, Settings on macOS.
             Overlay::Preferences if cfg!(target_os = "macos") => "Settings",
             Overlay::Preferences => "Options",
-            Overlay::ConfirmDraft => "Submit simulated draft?",
             Overlay::ConfirmLocal
                 if self
                     .dialog
@@ -220,12 +219,6 @@ impl Shell {
                 colors,
             )
             .into_any_element(),
-            Overlay::ConfirmDraft => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(text!("This submits the draft to the preview service."))
-                .into_any_element(),
             Overlay::ConfirmLocal => self.local_confirmation_view(),
             Overlay::AssistedConsent => self.assisted_consent_view(colors),
             Overlay::CopilotSuggestion => self.suggestion_view(colors, cx),
@@ -603,12 +596,6 @@ impl Shell {
                 "Save",
                 !self.registration_edit,
                 |this, window, cx| this.save_repository_alias(window, cx),
-            ),
-            Overlay::ConfirmDraft => action(
-                "confirm-submit",
-                "Submit draft",
-                true,
-                |this, window, cx| this.simulate_submission(window, cx),
             ),
             Overlay::CreateLocal => action(
                 "initialize-local",
@@ -1003,34 +990,6 @@ impl Shell {
                         )
                         .into_any_element()
                     });
-                }
-            } else {
-                list = list.child(list_header(
-                    "repository-section",
-                    "Recent repositories",
-                    colors,
-                ));
-                for (id, label) in REPOSITORIES {
-                    if label.to_lowercase().contains(&query) {
-                        list = list.child(
-                            list_row(
-                                ("repository-choice", id.0 as usize),
-                                label,
-                                self.active == Some(id),
-                                true,
-                                colors,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.dismiss(window, cx);
-                                    if this.settings.onboarding != Onboarding::Ready {
-                                        this.change_step(Onboarding::Ready, window, cx);
-                                    }
-                                    this.load(id, window, cx);
-                                }),
-                            )
-                            .child(octicon(Octicon::REPO, colors.muted))
-                            .child(name(label.to_owned())),
-                        );
-                    }
                 }
             }
         } else if let Some(inspection) = self.inspection() {
@@ -1501,27 +1460,6 @@ impl Shell {
                     None,
                     colors,
                 ));
-            }
-        } else if !comparing {
-            list = list.child(list_header("reference-section", "Branches", colors));
-            for (index, label) in BRANCHES.into_iter().enumerate() {
-                if label.to_lowercase().contains(&query) {
-                    list = list.child(
-                        list_row(
-                            ("branch-choice", index),
-                            label,
-                            self.branch == label,
-                            true,
-                            colors,
-                            cx.listener(move |this, _, window, cx| {
-                                this.branch = label;
-                                this.dismiss(window, cx);
-                            }),
-                        )
-                        .child(octicon(Octicon::GIT_BRANCH, colors.muted))
-                        .child(name(label.to_owned())),
-                    );
-                }
             }
         }
         let foldout = !comparing;
@@ -2697,15 +2635,7 @@ impl Render for Shell {
         let label = self
             .active
             .and_then(|id| self.registration(id))
-            .map(registration_label)
-            .or_else(|| {
-                if self.services.repositories.is_some() {
-                    return None;
-                }
-                REPOSITORIES
-                    .into_iter()
-                    .find_map(|(id, label)| (Some(id) == self.active).then_some(label.to_owned()))
-            });
+            .map(registration_label);
         let branch = self.current_branch_label();
         let repository = label.as_deref().unwrap_or("Choose repository");
         let has_overlay = self.overlay.is_some();
@@ -2994,33 +2924,7 @@ impl Render for Shell {
                     .when(
                         self.services.repositories.is_some() && self.inspection().is_some(),
                         |toolbar| toolbar.child(self.sync_controls(!has_overlay, colors, cx)),
-                    )
-                    .when(self.services.repositories.is_none(), |toolbar| {
-                        toolbar.child(
-                            div()
-                                .id("refresh-control")
-                                .flex()
-                                .items_center()
-                                .ml_auto()
-                                .child(
-                                    button(
-                                        "refresh",
-                                        "Refresh preview",
-                                        !has_overlay && self.command_enabled(Command::Refresh),
-                                        colors,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.run(Command::Refresh, window, cx)
-                                        }),
-                                    )
-                                    .tooltip(|window, cx| {
-                                        gpui_component::tooltip::Tooltip::new(
-                                            "Refresh local repository state (F5)",
-                                        )
-                                        .build(window, cx)
-                                    }),
-                                ),
-                        )
-                    }),
+                    ),
             )
             .children(self.check_notice_view(colors, cx))
             .children(self.push_recovery_view(colors, cx))

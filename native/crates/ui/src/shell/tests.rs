@@ -1,5 +1,4 @@
 use super::*;
-use desktop_core::{SessionOutcome, Snapshot};
 use gpui::{AppContext, EntityInputHandler, TestAppContext, VisualTestContext};
 
 #[gpui::test]
@@ -14,15 +13,20 @@ async fn component_dropdown_and_dialog_use_the_same_form_and_restore_selection(
     let (shell, mut view) = open(cx).await;
     let selected = shell.update_in(&mut view, |shell, window, cx| {
         let selected = cx.new(|cx| {
-            SelectState::new(BRANCHES.to_vec(), Some(IndexPath::default()), window, cx)
-                .searchable(true)
+            SelectState::new(
+                crate::demo::BRANCHES.to_vec(),
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+            .searchable(true)
         });
         let summary = shell.draft(cx).summary.clone();
         let description = shell.draft(cx).description.clone();
         window.open_dialog(cx, {
             let selected = selected.clone();
             move |dialog, _, _| {
-                dialog.title("Submit simulated draft?").child(
+                dialog.title("Choose a branch").child(
                     div()
                         .flex()
                         .flex_col()
@@ -48,25 +52,8 @@ async fn component_dropdown_and_dialog_use_the_same_form_and_restore_selection(
     view.run_until_parked();
     shell.update_in(&mut view, |shell, window, cx| {
         assert!(!window.has_active_dialog(cx));
-        assert_eq!(shell.branch, "main");
-        assert_eq!(shell.simulated_submissions, 0);
+        assert!(shell.overlay.is_none());
     });
-}
-
-struct Ready;
-
-impl SessionService for Ready {
-    fn load(
-        &self,
-        _: RepositoryId,
-        _: Option<&Registration>,
-        _: desktop_core::CancelToken,
-    ) -> SessionOutcome {
-        SessionOutcome::Ready(Snapshot {
-            rows: 8,
-            inspection: None,
-        })
-    }
 }
 
 async fn open(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
@@ -75,11 +62,17 @@ async fn open(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
             crate::init_components(cx);
             bindings(cx);
             cx.open_window(Default::default(), |window, cx| {
+                let demo = Arc::new(crate::demo::DemoRepositories { paced: false });
                 let mut settings = Preferences::default();
                 settings.onboarding = Onboarding::Ready;
                 let services = ShellServices {
-                    sessions: Arc::new(Ready),
-                    repositories: None,
+                    sessions: demo.clone(),
+                    repositories: Some(RepositoryAccess {
+                        service: demo,
+                        registrations: crate::demo::registrations(),
+                        initial: None,
+                        tool_label: String::new(),
+                    }),
                     github: None,
                     github_check_poll_interval: None,
                     github_toast: None,
@@ -215,14 +208,16 @@ async fn composition_prevents_submit_and_cjk_emoji_survive_undo(cx: &mut TestApp
     shell.update_in(&mut window, |shell, _, cx| {
         assert!(shell.draft(cx).description.read(cx).value().is_empty());
     });
+    // Once nothing is composing, Submit reaches the commit; the demo cannot capture a selection, so the
+    // draft survives for another try.
     window.dispatch_action(SubmitDraft);
-    shell.update_in(&mut window, |shell, window, cx| {
-        assert_eq!(shell.overlay, Some(Overlay::ConfirmDraft));
-        shell.simulate_submission(window, cx);
-        shell.simulate_submission(window, cx);
-        assert_eq!(shell.simulated_submissions, 1);
-        assert!(shell.draft(cx).summary.read(cx).value().is_empty());
-        assert!(shell.draft(cx).description.read(cx).value().is_empty());
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, _, cx| {
+        assert_eq!(
+            shell.notice.as_deref(),
+            Some("The commit selection could not be captured.")
+        );
+        assert_eq!(shell.draft(cx).summary.read(cx).value().as_str(), "Fix 🧑‍💻");
     });
 }
 
@@ -289,12 +284,11 @@ async fn folder_command_distinguishes_cancel_from_selection(cx: &mut TestAppCont
     view.run_until_parked();
     shell.update_in(&mut view, |shell, _, _| {
         assert!(shell.command_enabled(Command::Browse));
-        assert!(
-            shell
-                .notice
-                .as_ref()
-                .unwrap()
-                .starts_with("Folder selected.")
+        // The chosen folder reaches the repository service, which the demo refuses.
+        assert!(shell.notice.is_none());
+        assert_eq!(
+            shell.error.as_deref(),
+            Some("Adding a repository is unavailable in the demo.")
         );
         assert_eq!(shell.active, None);
     });

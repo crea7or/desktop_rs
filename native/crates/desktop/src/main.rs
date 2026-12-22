@@ -11,10 +11,7 @@ mod notification_fixture;
 mod repositories;
 
 use anyhow::{Context, Result, bail};
-use desktop_core::{
-    Activation, CancelToken, Registration, RepositoryId, RepositoryService, SessionOutcome,
-    SessionService, Snapshot,
-};
+use desktop_core::{Activation, CancelToken, RepositoryService, SessionService};
 use desktop_git::Git;
 use desktop_platform::{Instance, NativeProcess, Paths, Resource, resolve_git};
 use desktop_storage::Store;
@@ -31,36 +28,6 @@ use std::{
     thread,
     time::Duration,
 };
-
-struct SimulatedSessions;
-
-impl SessionService for SimulatedSessions {
-    fn load(
-        &self,
-        repository: RepositoryId,
-        _: Option<&Registration>,
-        cancel: CancelToken,
-    ) -> SessionOutcome {
-        let steps = if repository == RepositoryId(1) { 24 } else { 4 };
-        for _ in 0..steps {
-            if cancel.is_cancelled() {
-                return SessionOutcome::Cancelled;
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-        match repository.0 {
-            1 | 2 => SessionOutcome::Ready(Snapshot {
-                rows: 1000,
-                inspection: None,
-            }),
-            3 => SessionOutcome::Missing,
-            _ => SessionOutcome::Failed(
-                "The simulated repository is unavailable. Select another repository or retry."
-                    .into(),
-            ),
-        }
-    }
-}
 
 struct Assets(Vec<u8>);
 
@@ -435,7 +402,17 @@ fn run() -> Result<()> {
     let mut settings = settings;
     let (sessions, repositories): (Arc<dyn SessionService>, Option<RepositoryAccess>) =
         if options.exercise_simulated {
-            (Arc::new(SimulatedSessions), None)
+            // The foundation demo: in-memory repositories behind the real services.
+            let demo = Arc::new(desktop_ui::demo::DemoRepositories { paced: true });
+            (
+                demo.clone(),
+                Some(RepositoryAccess {
+                    service: demo,
+                    registrations: desktop_ui::demo::registrations(),
+                    initial: None,
+                    tool_label: "Demo repositories".into(),
+                }),
+            )
         } else {
             let executable = resolve_git(options.git.as_deref(), &paths.resources)?;
             let git_process: Arc<dyn desktop_core::ProcessExecutor> = Arc::new(NativeProcess);
@@ -497,7 +474,7 @@ fn run() -> Result<()> {
         };
     let write_diagnostics = diagnostics.clone();
     let github = desktop_platform::system_curl()
-        .filter(|_| repositories.is_some())
+        .filter(|_| repositories.is_some() && !options.exercise_simulated)
         .map(|executable| {
             #[cfg(all(windows, feature = "notification-fixture"))]
             if let Some(fixture) = &fixture {

@@ -1176,6 +1176,52 @@ pub(crate) fn app_banner(
 mod tests {
     use super::*;
 
+    /// FNV-1a over Desktop's token sources with line endings normalized. When this fails,
+    /// Desktop's colours changed: compare the SCSS diff with `Palette` and update the hash.
+    const TOKEN_SOURCES: [&str; 2] = ["_variables.scss", "themes/_dark.scss"];
+    const TOKEN_SOURCES_HASH: u64 = 0xd15c5e616aae80b6;
+
+    #[test]
+    fn palette_selects_desktop_tokens_per_theme() {
+        let c = |value: u32| -> Hsla { gpui::rgb(value).into() };
+        // `_variables.scss` (light) and `themes/_dark.scss`.
+        let light = Palette::new(false, false);
+        assert_eq!(light.background, c(primer::WHITE));
+        assert_eq!(light.diff_delete, c(primer::RED_000));
+        assert_eq!(light.diff_hunk, c(primer::BLUE_000));
+        assert_eq!(light.ref_background, c(primer::BLUE_000));
+        let dark = Palette::new(true, false);
+        assert_eq!(dark.background, c(primer::GRAY_900));
+        assert_eq!(dark.text, c(primer::GRAY_100));
+        assert_eq!(dark.ref_background, c(primer::GRAY_700));
+        // High contrast ignores the dark flag and keeps its own colours.
+        let contrast = Palette::new(false, true);
+        assert_eq!(contrast.background, Palette::new(true, true).background);
+        assert_ne!(contrast.background, light.background);
+        assert_ne!(contrast.background, dark.background);
+    }
+
+    #[test]
+    fn palette_tokens_track_desktop_scss() {
+        let styles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/styles");
+        if !styles.is_dir() {
+            return; // Building outside the Desktop checkout.
+        }
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for source in TOKEN_SOURCES {
+            let text = std::fs::read_to_string(styles.join(source))
+                .unwrap()
+                .replace("\r\n", "\n");
+            for byte in text.bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        }
+        assert_eq!(
+            hash, TOKEN_SOURCES_HASH,
+            "Desktop's SCSS tokens changed: review Palette in controls.rs, then record {hash:#x}"
+        );
+    }
+
     #[test]
     fn octicon_assets_render_known_symbols() {
         let svg = load_asset(&Octicon::REPO.path()).expect("repo symbol");

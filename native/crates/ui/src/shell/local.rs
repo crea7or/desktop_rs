@@ -17,6 +17,8 @@ pub(super) struct StashListing {
 }
 
 pub(super) struct CreateExtras {
+    name: Entity<InputState>,
+    description: Entity<InputState>,
     ignore: Entity<TextareaState>,
     holder: Entity<InputState>,
     year: Entity<InputState>,
@@ -25,6 +27,8 @@ pub(super) struct CreateExtras {
 impl CreateExtras {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         Self {
+            name: cx.new(|cx| InputState::new(window, cx).placeholder("repository name")),
+            description: cx.new(|cx| InputState::new(window, cx)),
             ignore: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(2)
@@ -360,10 +364,14 @@ impl Shell {
         self.create_in_existing = false;
         self.create_extras = CreateExtras::new(window, cx);
         self.open(Overlay::CreateLocal, window, cx);
+        // Desktop focuses the name first.
+        let name = self.create_extras.name.focus_handle(cx);
+        window.focus(&name, cx);
     }
 
-    /// Desktop's "Create a new repository" dialog (`app/src/ui/add-repository`), with the
-    /// port's full-path model: one local path, an initial branch and an existing-folder option.
+    /// Desktop's "Create a new repository" dialog (`app/src/ui/add-repository`): a name and
+    /// the parent folder (Desktop's RepositoryPath), a description for the README, plus the
+    /// port's initial branch and existing-folder option.
     pub(super) fn create_local_view(
         &self,
         colors: Palette,
@@ -393,16 +401,43 @@ impl Shell {
             .flex_col()
             .gap_3()
             .child(
+                field("Name", colors)
+                    .child(Input::new(&self.create_extras.name).aria_label("Name")),
+            )
+            .child(
                 field("Local path", colors)
-                    .child(Input::new(&self.search).aria_label("Local path"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(Input::new(&self.search).aria_label("Local path")),
+                            )
+                            .child(crate::controls::button(
+                                "create-choose-parent",
+                                "Choose…",
+                                true,
+                                colors,
+                                cx.listener(|this, _, window, cx| {
+                                    this.choose_create_parent(window, cx)
+                                }),
+                            )),
+                    )
                     .child(hint(
                         if self.create_in_existing {
-                            "The absolute path of an existing folder. Its files stay in place."
+                            "The repository is created in the existing folder Local path\\Name. Its files stay in place."
                         } else {
-                            "The absolute path of a new folder inside an existing directory."
+                            "The repository is created in a new folder named Name inside Local path."
                         },
                         colors,
                     )),
+            )
+            .child(
+                field("Description", colors).child(
+                    Input::new(&self.create_extras.description).aria_label("Description"),
+                ),
             )
             .child(option(
                 "create-in-existing",
@@ -452,6 +487,39 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Desktop's Choose… beside Local path: picks the parent folder.
+    fn choose_create_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let result = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose the new repository's parent folder".into()),
+        });
+        self.local_task = Some(cx.spawn_in(window, async move |weak, cx| {
+            let result = result.await;
+            let _ = weak.update_in(cx, |shell, window, cx| {
+                shell.local_task.take();
+                if shell.overlay != Some(Overlay::CreateLocal) || shell.quitting {
+                    return;
+                }
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first() {
+                            let path = path.to_string_lossy().into_owned();
+                            shell
+                                .search
+                                .update(cx, |field, cx| field.set_value(path, window, cx));
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => shell.notice = Some("The folder picker could not be opened.".into()),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     pub(super) fn create_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let access = &self.services.repositories;
         if self.activity().busy() || self.overlay != Some(Overlay::CreateLocal) {
@@ -471,11 +539,26 @@ impl Shell {
             };
             Some(desktop_core::LicenseTemplate::Mit { year, holder })
         };
+        // Desktop joins the parent folder and the name; an empty name keeps a full path.
+        let parent = std::path::PathBuf::from(self.search.read(cx).value().trim());
+        let name = self.create_extras.name.read(cx).value().trim().to_owned();
+        let path = if name.is_empty() {
+            parent
+        } else {
+            parent.join(name)
+        };
         let request = desktop_core::CreateRepository {
-            path: self.search.read(cx).value().trim().into(),
+            path,
             branch: self.local_optional.read(cx).value().trim().into(),
             existing_folder: self.create_in_existing,
             readme: self.create_readme,
+            description: self
+                .create_extras
+                .description
+                .read(cx)
+                .value()
+                .trim()
+                .to_owned(),
             ignore_rules: self.create_extras.ignore.read(cx).value().to_string(),
             license,
         };

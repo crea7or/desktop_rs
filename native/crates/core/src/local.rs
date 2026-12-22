@@ -7,6 +7,8 @@ pub struct CreateRepository {
     pub branch: String,
     pub existing_folder: bool,
     pub readme: bool,
+    /// Desktop's Description: the README's second line when it is not empty.
+    pub description: String,
     pub ignore_rules: String,
     pub license: Option<LicenseTemplate>,
 }

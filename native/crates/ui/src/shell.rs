@@ -1249,6 +1249,7 @@ impl Shell {
                 | Overlay::SquashBranches
                 | Overlay::RebaseBranches
                 | Overlay::HistoryDestination => "Filter",
+                Overlay::CreateLocal => "repository path",
                 _ => "",
             };
             self.search.update(cx, |input, cx| {

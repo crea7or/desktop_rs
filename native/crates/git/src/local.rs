@@ -329,7 +329,14 @@ impl Git {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("Repository");
-            write("README.md", format!("# {name}\n").as_bytes())?;
+            // Desktop's defaultReadmeContents: the name, then the description when there is one.
+            let description = request.description.trim();
+            let contents = if description.is_empty() {
+                format!("# {name}\n")
+            } else {
+                format!("# {name}\n{description}\n")
+            };
+            write("README.md", contents.as_bytes())?;
         }
         if !request.ignore_rules.trim().is_empty() {
             write(

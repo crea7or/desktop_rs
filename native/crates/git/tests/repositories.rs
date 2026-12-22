@@ -6203,6 +6203,7 @@ fn local_tools_preserve_dirty_files_and_stashes_and_escape_ignore_rules() {
         path: root.clone(),
         branch: "initial".into(),
         readme: true,
+        description: " Notes for the fixture ".into(),
         existing_folder: false,
         ignore_rules: "*.bak".into(),
         license: Some(desktop_core::LicenseTemplate::Mit {
@@ -6216,7 +6217,7 @@ fn local_tools_preserve_dirty_files_and_stashes_and_escape_ignore_rules() {
         .unwrap();
     assert_eq!(
         fs::read(root.join("README.md")).unwrap(),
-        b"# created repository\n"
+        b"# created repository\nNotes for the fixture\n"
     );
     let existing_path = fixture
         .scratch
@@ -6231,6 +6232,7 @@ fn local_tools_preserve_dirty_files_and_stashes_and_escape_ignore_rules() {
         branch: "main".into(),
         existing_folder: true,
         readme: true,
+        description: String::new(),
         ignore_rules: String::new(),
         license: None,
     };
@@ -6574,7 +6576,7 @@ fn local_tools_preserve_dirty_files_and_stashes_and_escape_ignore_rules() {
     );
     assert_eq!(
         fs::read(root.join("README.md")).unwrap(),
-        b"# created repository\n"
+        b"# created repository\nNotes for the fixture\n"
     );
     assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
     let branch = inspect()

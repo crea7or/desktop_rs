@@ -97,6 +97,7 @@ impl Shell {
             branch: "main".into(),
             existing_folder: false,
             readme: true,
+            description: String::new(),
             ignore_rules: String::new(),
             license: None,
         };

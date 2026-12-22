@@ -690,6 +690,24 @@ pub(crate) fn blankslate(
         })
 }
 
+/// Desktop's `<progress>` (`app/styles/ui/_progress.scss`): a 10px track in
+/// `--box-alt-background-color` filled with the text colour.
+pub(crate) fn progress_bar(
+    id: impl Into<ElementId>,
+    percent: u8,
+    colors: Palette,
+) -> Stateful<Div> {
+    let fraction = f32::from(percent.min(100)) / 100.;
+    div()
+        .id(id)
+        .role(Role::ProgressIndicator)
+        .aria_label(format!("{percent}%"))
+        .flex_none()
+        .h(px(10.))
+        .bg(colors.surface_alt)
+        .child(div().h_full().w(gpui::relative(fraction)).bg(colors.text))
+}
+
 /// Desktop's danger button: a default button whose label turns red, for destructive
 /// actions such as discarding changes or deleting a branch.
 pub(crate) fn danger_button(

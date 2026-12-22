@@ -2769,6 +2769,21 @@ impl Render for Shell {
                                 }),
                             ))
                         })
+                        .when_some(
+                            self.clone_cancel
+                                .as_ref()
+                                .and_then(|token| token.transfer_progress()),
+                            |row, (_, percent)| {
+                                row.child(
+                                    crate::controls::progress_bar(
+                                        "clone-progress",
+                                        percent,
+                                        colors,
+                                    )
+                                    .w(px(160.)),
+                                )
+                            },
+                        )
                         .when_some(self.clone_cancel.as_ref(), |row, token| {
                             row.child(button(
                                 "cancel-clone",

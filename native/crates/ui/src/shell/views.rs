@@ -328,10 +328,18 @@ impl Shell {
                     .top(top)
                     .left(left.min((viewport.width - popup_width).max(px(0.))))
                     .w(popup_width)
-                    .max_h(
-                        px(if is_row_menu { 460. } else { 560. })
-                            .min((viewport.height - top).max(px(0.))),
-                    )
+                    // Desktop's repository and branch foldouts reach the bottom of the window.
+                    .map(|foldout| {
+                        let room = (viewport.height - top).max(px(0.));
+                        if matches!(
+                            overlay,
+                            Overlay::Repositories | Overlay::Branches | Overlay::PullRequests
+                        ) {
+                            foldout.h(room)
+                        } else {
+                            foldout.max_h(px(if is_row_menu { 460. } else { 560. }).min(room))
+                        }
+                    })
                     .when(is_row_menu, |menu| menu.rounded(px(4.)).p_1().gap_2())
                     .when(
                         !is_menu
@@ -838,7 +846,7 @@ impl Shell {
     }
 
     fn picker(&self, overlay: Overlay, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
-        use crate::controls::{Octicon, icon_button, list_header, list_row, octicon};
+        use crate::controls::{Octicon, list_header, list_row, octicon};
         let query = self.search.read(cx).value().to_lowercase();
         let repositories = overlay == Overlay::Repositories;
         let merging = matches!(
@@ -1030,34 +1038,38 @@ impl Shell {
                 })
                 .filter(|(_, reference)| reference.name.to_lowercase().contains(&query))
                 .collect();
+            // Desktop's groups: the default branch, recent branches, then every other
+            // branch, remote-only branches after the local ones. The port adds tags.
+            let default_branch = desktop_core::default_branch(&inspection.refs);
+            references.retain(|(_, reference)| {
+                desktop_core::listed_in_branch_foldout(reference, &inspection.refs)
+            });
             let reference_section = |name: &str| {
-                if let Some(branch) = name.strip_prefix("refs/heads/") {
-                    if inspection.status.branch.as_deref() == Some(branch) {
-                        return (0, 0);
-                    }
-                    if let Some(rank) = inspection
+                if default_branch.as_deref() == Some(name) {
+                    (0, 0)
+                } else if name.starts_with("refs/heads/") {
+                    match inspection
                         .recent_branches
                         .iter()
                         .position(|recent| recent == name)
                     {
-                        return (1, rank);
+                        Some(rank) => (1, rank),
+                        None => (2, 0),
                     }
-                    (2, 0)
                 } else if name.starts_with("refs/remotes/") {
-                    (3, 0)
+                    (2, 1)
                 } else if name.starts_with("refs/tags/") {
-                    (4, 0)
+                    (3, 0)
                 } else {
-                    (5, 0)
+                    (4, 0)
                 }
             };
             references.sort_by_key(|(_, reference)| reference_section(&reference.name));
             let matched = !references.is_empty();
             let headings = [
-                "Current branch",
+                "Default branch",
                 "Recent branches",
                 "Other branches",
-                "Remote branches",
                 "Tags",
                 "Other references",
             ];
@@ -1189,10 +1201,11 @@ impl Shell {
                     }),
                 )
                 .aria_description(description)
-                .child(octicon(
-                    icon,
-                    if current { colors.text } else { colors.muted },
-                ))
+                .child(if current {
+                    octicon(Octicon::CHECK, colors.text)
+                } else {
+                    octicon(icon, colors.text)
+                })
                 .child(name(label.clone()))
                 .when_some(side, |row, text| row.child(detail(text)));
                 if !switchable && !current {
@@ -1228,35 +1241,22 @@ impl Shell {
                         MouseButton::Right,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                             this.expanded_reference = Some(menu_name.clone());
-                            this.reference_menu_at = event.position;
+                            this.reference_menu_at = Some(event.position);
                             cx.stop_propagation();
                             cx.notify();
                         }),
                     )
-                    .child(
-                        icon_button(
-                            ("reference-actions", index),
-                            "More actions",
-                            Octicon::KEBAB_HORIZONTAL,
-                            true,
-                            expanded,
-                            colors,
-                            cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                                if this.expanded_reference.as_deref() == Some(toggle_name.as_str())
-                                {
-                                    this.expanded_reference = None;
-                                } else {
-                                    this.expanded_reference = Some(toggle_name.clone());
-                                    this.reference_menu_at = event.position();
-                                }
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        )
-                        .size(px(22.))
-                        .aria_expanded(expanded)
-                        .aria_label(format!("Actions for {label}")),
-                    );
+                    // Desktop has no per-row button: the context menu opens with a right
+                    // click, the Menu key or Shift+F10, below the row.
+                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                        let keys = &event.keystroke;
+                        if keys.key == "menu" || (keys.key == "f10" && keys.modifiers.shift) {
+                            this.expanded_reference = Some(toggle_name.clone());
+                            this.reference_menu_at = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }));
                 let renaming = self
                     .branch_rename
                     .as_ref()
@@ -1473,7 +1473,7 @@ impl Shell {
                     list = list.child(
                         gpui::deferred(
                             gpui::anchored()
-                                .position(self.reference_menu_at)
+                                .when_some(self.reference_menu_at, |menu, at| menu.position(at))
                                 .snap_to_window_with_margin(px(8.))
                                 .child(menu),
                         )
@@ -1628,9 +1628,6 @@ impl Shell {
             .when(
                 overlay == Overlay::Branches && self.inspection().is_some(),
                 |panel| {
-                    let can_compare = self
-                        .inspection()
-                        .is_some_and(|inspection| inspection.status.head.is_some());
                     let can_merge = self.inspection().is_some_and(|inspection| {
                         inspection.operation.is_none()
                             && inspection.status.branch.is_some()
@@ -1641,62 +1638,29 @@ impl Shell {
                         .and_then(|inspection| inspection.status.branch.clone())
                         .unwrap_or_else(|| "the current branch".to_owned());
                     panel.child(
-                        footer("picker-branch-footer")
-                            .flex_col()
-                            .child(
-                                crate::controls::plain_button_frame(
-                                    "picker-merge-branch",
-                                    "Merge into current branch…",
-                                    can_merge,
-                                    colors,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.open_merge_picker(window, cx)
-                                    }),
-                                )
-                                .justify_center()
-                                .gap_2()
-                                .when(can_merge, |el| el.hover(|s| s.bg(colors.secondary_hover)))
-                                .child(octicon(Octicon::GIT_MERGE, colors.muted))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .child(gpui::Text::new_inaccessible(
-                                            format!("Choose a branch to merge into {branch}")
-                                                .into(),
-                                        )),
-                                ),
+                        footer("picker-branch-footer").flex_col().child(
+                            crate::controls::plain_button_frame(
+                                "picker-merge-branch",
+                                "Merge into current branch…",
+                                can_merge,
+                                colors,
+                                cx.listener(|this, _, window, cx| {
+                                    this.open_merge_picker(window, cx)
+                                }),
                             )
+                            .justify_center()
+                            .gap_2()
+                            .when(can_merge, |el| el.hover(|s| s.bg(colors.secondary_hover)))
+                            .child(octicon(Octicon::GIT_MERGE, colors.muted))
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap_x_4()
-                                    .gap_y_1()
-                                    .justify_center()
-                                    .child(crate::controls::link_button(
-                                        "picker-compare-branch",
-                                        "Compare branch…",
-                                        can_compare,
-                                        colors,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.dismiss(window, cx);
-                                            if this.command_enabled(Command::History) {
-                                                this.run(Command::History, window, cx);
-                                                this.open(Overlay::CompareBranches, window, cx);
-                                            }
-                                        }),
-                                    ))
-                                    .child(crate::controls::link_button(
-                                        "picker-branch-actions",
-                                        "Branch actions…",
-                                        true,
-                                        colors,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.open_local_tools(window, cx)
-                                        }),
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(gpui::Text::new_inaccessible(
+                                        format!("Choose a branch to merge into {branch}").into(),
                                     )),
                             ),
+                        ),
                     )
                 },
             )
@@ -2396,9 +2360,18 @@ impl Shell {
         cx.notify();
     }
 
-    /// Whether the branch foldout offers Desktop's Pull requests tab.
+    /// Whether the branch foldout offers Desktop's Pull requests tab: not for a repository
+    /// known to have no remote on GitHub. Until its remotes are read, the tab stays.
     pub(super) fn pull_requests_available(&self) -> bool {
-        self.services.github.is_some() && self.inspection().is_some()
+        self.services.github.is_some()
+            && self.inspection().is_some()
+            && self.active_remote_facts().is_none_or(|facts| facts.github)
+    }
+
+    pub(super) fn active_remote_facts(&self) -> Option<RemoteFacts> {
+        self.active
+            .and_then(|id| self.remote_facts.get(&id))
+            .copied()
     }
 
     /// Desktop's Branches / Pull requests tabs at the top of the branch foldout.

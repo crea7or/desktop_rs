@@ -547,6 +547,23 @@ impl Shell {
             }
             MenuSection::Branch => {
                 if let Some(inspection) = inspection {
+                    // Desktop's Compare to branch: History with its branch picker open.
+                    items.push(
+                        self.action_item(
+                            "menu-compare-branch",
+                            "Compare to branch",
+                            inspection.status.head.is_some(),
+                            colors,
+                            |this, window, cx| {
+                                if this.command_enabled(Command::History) {
+                                    this.run(Command::History, window, cx);
+                                    this.open(Overlay::CompareBranches, window, cx);
+                                }
+                            },
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
                     items.push(
                         self.action_item(
                             "menu-merge-branch",

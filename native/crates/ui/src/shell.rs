@@ -254,7 +254,11 @@ pub struct Shell {
     /// The local branch being renamed in place in the branch foldout, with its name field.
     branch_rename: Option<(desktop_core::Reference, Entity<InputState>, Subscription)>,
     /// Where the open branch context menu is anchored, in window coordinates.
-    reference_menu_at: gpui::Point<Pixels>,
+    /// Where a right click opened a branch row's menu; `None` when the keyboard opened it.
+    reference_menu_at: Option<gpui::Point<Pixels>>,
+    /// What each repository's remotes are, as Desktop uses to choose between Publish
+    /// repository and push/pull, and to offer the Pull requests tab.
+    remote_facts: HashMap<RepositoryId, RemoteFacts>,
     menu_section: app_menu::MenuSection,
     menu_focus: app_menu::MenuFocus,
     search: Entity<InputState>,
@@ -454,6 +458,15 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
     }
 }
 
+/// What a repository's remotes are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RemoteFacts {
+    /// It has at least one remote.
+    pub any: bool,
+    /// One of its remotes is on GitHub (or a configured GitHub Enterprise host).
+    pub github: bool,
+}
+
 impl Shell {
     pub fn exercise_quit(&mut self) {
         self.policy.mutation_active = true;
@@ -589,7 +602,8 @@ impl Shell {
             repository_menu: None,
             pointer_menu_focus: cx.focus_handle(),
             branch_rename: None,
-            reference_menu_at: gpui::Point::default(),
+            reference_menu_at: None,
+            remote_facts: HashMap::new(),
             menu_section: app_menu::MenuSection::File,
             menu_focus: app_menu::MenuFocus::new(cx),
             search,

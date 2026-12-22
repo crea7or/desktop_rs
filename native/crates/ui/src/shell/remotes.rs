@@ -768,6 +768,29 @@ impl Shell {
             && self.session_task.is_none()
             && !self.refresh_pending
             && inspection.operation.is_none();
+        // Desktop offers to publish a repository without remotes in place of push/pull.
+        if self.services.github.is_some()
+            && self.active_remote_facts().is_some_and(|facts| !facts.any)
+        {
+            return div()
+                .id("sync-controls")
+                .flex()
+                .items_center()
+                .h_full()
+                .min_w_0()
+                .flex_shrink(1.)
+                .child(toolbar_action_button(
+                    "publish-repository",
+                    Octicon::UPLOAD,
+                    "Publish repository",
+                    "Publish this repository to GitHub",
+                    active,
+                    false,
+                    colors,
+                    cx.listener(|this, _, window, cx| this.open_github_publication(window, cx)),
+                ))
+                .into_any_element();
+        }
         let kind = primary_sync(&inspection.status);
         // Desktop's push/pull button: the verb and remote, then when the remote was last
         // fetched, and the ahead/behind counts.

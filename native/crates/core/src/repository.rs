@@ -679,6 +679,58 @@ pub struct Reference {
     pub committed_at: Option<i64>,
 }
 
+/// The branch Desktop lists under "Default branch": the local branch for the remote's HEAD
+/// (origin's first), else that remote branch, else a local `main` or `master`.
+pub fn default_branch(refs: &[Reference]) -> Option<String> {
+    let exists = |name: &str| refs.iter().any(|reference| reference.name == name);
+    let mut heads: Vec<_> = refs
+        .iter()
+        .filter(|reference| {
+            reference.name.starts_with("refs/remotes/") && reference.name.ends_with("/HEAD")
+        })
+        .filter_map(|reference| {
+            Some((
+                reference.name.as_str(),
+                reference.symbolic_target.as_deref()?,
+            ))
+        })
+        .collect();
+    heads.sort_by_key(|(name, _)| *name != "refs/remotes/origin/HEAD");
+    if let Some((name, target)) = heads.first() {
+        let prefix = name.strip_suffix("HEAD").unwrap_or(name);
+        if let Some(branch) = target.strip_prefix(prefix) {
+            let local = format!("refs/heads/{branch}");
+            if exists(&local) {
+                return Some(local);
+            }
+            if exists(target) {
+                return Some((*target).to_owned());
+            }
+        }
+    }
+    ["refs/heads/main", "refs/heads/master"]
+        .into_iter()
+        .find(|name| exists(name))
+        .map(str::to_owned)
+}
+
+/// Whether Desktop's branch list shows a reference: not symbolic references such as
+/// `origin/HEAD`, and not remote branches that a local branch tracks or shares a name with.
+pub fn listed_in_branch_foldout(reference: &Reference, refs: &[Reference]) -> bool {
+    if reference.symbolic_target.is_some() {
+        return false;
+    }
+    let Some(remote) = reference.name.strip_prefix("refs/remotes/") else {
+        return true;
+    };
+    let short = remote.split_once('/').map_or(remote, |(_, branch)| branch);
+    !refs.iter().any(|local| {
+        local.name.starts_with("refs/heads/")
+            && (local.upstream.as_deref() == Some(reference.name.as_str())
+                || local.name.strip_prefix("refs/heads/") == Some(short))
+    })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct RemoteInventory {
     pub remotes: Vec<ConfiguredRemote>,
@@ -933,6 +985,78 @@ pub fn valid_clone_folder_name(name: &str) -> bool {
 #[cfg(test)]
 mod clone_path_tests {
     use super::*;
+
+    fn named(name: &str, upstream: Option<&str>, target: Option<&str>) -> Reference {
+        Reference {
+            name: name.to_owned(),
+            object: ObjectId::parse(
+                b"0123456789abcdef0123456789abcdef01234567",
+                ObjectFormat::Sha1,
+            )
+            .unwrap(),
+            upstream: upstream.map(str::to_owned),
+            worktree: None,
+            symbolic_target: target.map(str::to_owned),
+            tag_commit: None,
+            committed_at: None,
+        }
+    }
+
+    #[test]
+    fn branch_foldout_follows_desktops_default_and_remote_rules() {
+        let refs = vec![
+            named("refs/heads/compare-demo", None, None),
+            named(
+                "refs/heads/feature",
+                Some("refs/remotes/origin/feature"),
+                None,
+            ),
+            named(
+                "refs/remotes/origin/HEAD",
+                None,
+                Some("refs/remotes/origin/feature"),
+            ),
+            named("refs/remotes/origin/feature", None, None),
+            named("refs/remotes/origin/compare-demo", None, None),
+            named("refs/remotes/origin/only-remote", None, None),
+            named("refs/tags/v1", None, None),
+        ];
+        assert_eq!(default_branch(&refs).as_deref(), Some("refs/heads/feature"));
+        let listed: Vec<_> = refs
+            .iter()
+            .filter(|reference| listed_in_branch_foldout(reference, &refs))
+            .map(|reference| reference.name.as_str())
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "refs/heads/compare-demo",
+                "refs/heads/feature",
+                "refs/remotes/origin/only-remote",
+                "refs/tags/v1"
+            ]
+        );
+        // Without a local copy, the remote's default branch itself is the default.
+        let remote_only = vec![
+            named(
+                "refs/remotes/origin/HEAD",
+                None,
+                Some("refs/remotes/origin/trunk"),
+            ),
+            named("refs/remotes/origin/trunk", None, None),
+            named("refs/heads/master", None, None),
+        ];
+        assert_eq!(
+            default_branch(&remote_only).as_deref(),
+            Some("refs/remotes/origin/trunk")
+        );
+        // Without a remote HEAD, a local main or master.
+        assert_eq!(
+            default_branch(&remote_only[2..]).as_deref(),
+            Some("refs/heads/master")
+        );
+        assert_eq!(default_branch(&refs[..1]), None);
+    }
 
     #[test]
     fn github_owners_come_from_github_com_remotes_only() {

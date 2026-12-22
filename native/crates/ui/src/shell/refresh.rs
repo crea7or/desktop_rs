@@ -42,6 +42,15 @@ impl Shell {
         };
         let registration = self.registration(repository).cloned();
         let service = Arc::clone(&self.services.sessions);
+        // Desktop knows a repository's remotes: read their configuration after the inspection
+        // on the same worker, so it adds no Git process running alongside.
+        let remote_reader = (!self.remote_facts.contains_key(&repository))
+            .then(|| {
+                let github = self.services.github.clone()?;
+                let git = self.services.repositories.as_ref()?.service.clone();
+                Some((github, git, registration.clone()?))
+            })
+            .flatten();
         let queued = std::time::Instant::now();
         let timings = std::env::var_os("DESKTOP_NATIVE_GIT_TIMINGS").is_some();
         let worker = cx.background_spawn(async move {
@@ -51,11 +60,18 @@ impl Shell {
                     queued.elapsed().as_millis()
                 );
             }
-            service.load(repository, registration.as_ref(), token)
+            let result = service.load(repository, registration.as_ref(), token);
+            let facts = remote_reader.and_then(|(github, git, registration)| {
+                remote_facts(github.as_ref(), git.as_ref(), &registration)
+            });
+            (result, facts)
         });
         self.session_task = Some(cx.spawn_in(window, async move |weak, cx| {
-            let result = worker.await;
+            let (result, facts) = worker.await;
             let _ = weak.update_in(cx, |shell, window, cx| {
+                if let Some(facts) = facts {
+                    shell.remote_facts.insert(repository, facts);
+                }
                 let before = shell.inspection().cloned();
                 if !shell.session.publish(id, result) {
                     return;
@@ -89,6 +105,26 @@ impl Shell {
                     }
                     shell.monitor(repository, &after.worktree, before.is_none(), window, cx);
                     shell.schedule_background_fetch(repository, window, cx);
+                    // Read the remotes again on the next refresh when remote-tracking refs change.
+                    let remotes = |inspection: &desktop_core::Inspection| {
+                        inspection
+                            .refs
+                            .iter()
+                            .filter_map(|reference| {
+                                reference
+                                    .name
+                                    .strip_prefix("refs/remotes/")?
+                                    .split_once('/')
+                            })
+                            .map(|(remote, _)| remote.to_owned())
+                            .collect::<std::collections::BTreeSet<_>>()
+                    };
+                    if before
+                        .as_ref()
+                        .is_some_and(|before| remotes(before) != remotes(after))
+                    {
+                        shell.remote_facts.remove(&repository);
+                    }
                     if shell.tab == Tab::Changes {
                         shell.sync_worktree_review(window, cx);
                     }
@@ -260,4 +296,24 @@ impl Shell {
             _task: task,
         });
     }
+}
+
+/// Whether a repository has remotes, and whether one is on GitHub, from its configuration.
+fn remote_facts(
+    github: &dyn desktop_core::GitHubService,
+    git: &dyn desktop_core::RepositoryService,
+    registration: &Registration,
+) -> Option<RemoteFacts> {
+    let inventory = git
+        .remote_inventory(registration, &CancelToken::default())
+        .ok()?;
+    Some(RemoteFacts {
+        any: !inventory.remotes.is_empty(),
+        github: inventory.remotes.iter().any(|remote| {
+            remote
+                .fetch_urls
+                .first()
+                .is_some_and(|url| github.identify_remote(&remote.name, url).is_some())
+        }),
+    })
 }

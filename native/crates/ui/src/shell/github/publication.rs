@@ -8,7 +8,11 @@ pub(super) struct Form {
 }
 
 impl Shell {
-    pub(super) fn open_github_publication(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn open_github_publication(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(state) = self.github.as_ref().filter(|state| state.task.is_none()) else {
             return;
         };

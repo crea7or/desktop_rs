@@ -924,7 +924,6 @@ pub(crate) fn list_header(
         .px(px(10.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(colors.text)
-        .bg(colors.surface_alt)
         .child(gpui::Text::new_inaccessible(label))
 }
 

@@ -98,14 +98,19 @@ impl Shell {
             .flex_col()
             .items_center()
             .gap_2()
-            .py_2()
-            .child(crate::controls::brand_logo(colors.text).size(px(64.)))
+            .pt_2()
+            // Desktop's About shows the app icon, then its heading in the content.
+            .children(
+                crate::controls::app_icon().map(|icon| gpui::img(icon).size(px(64.)).flex_none()),
+            )
             .child(
                 div()
                     .id("about-name")
+                    .role(Role::Heading)
+                    .aria_level(1)
                     .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(text!("Desktop Native")),
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(text!("About Desktop Native")),
             )
             .child(
                 div()

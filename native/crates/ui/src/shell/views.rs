@@ -377,45 +377,48 @@ impl Shell {
                 .max_w(viewport.width - px(32.))
                 .max_h((viewport.height - px(64.)).max(px(120.)))
                 .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
-                .child(
-                    div()
-                        .id("dialog-title")
-                        .role(Role::Heading)
-                        .aria_level(1)
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_4()
-                        .py(px(10.))
-                        .border_b_1()
-                        .border_color(colors.border)
-                        .bg(colors.surface_alt)
-                        .when(overlay == Overlay::Error, |header| {
-                            header.child(octicon(Octicon::STOP, colors.alert))
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(text!(title)),
-                        )
-                        .child(crate::controls::icon_button(
-                            "dialog-dismiss",
-                            "Close",
-                            Octicon::X,
-                            !self.quitting,
-                            false,
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                this.policy.resolve(false);
-                                this.dismiss(window, cx);
-                            }),
-                        )),
-                )
+                // Desktop's About has no title bar: its heading is in the content.
+                .when(overlay != Overlay::About, |frame| {
+                    frame.child(
+                        div()
+                            .id("dialog-title")
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_4()
+                            .py(px(10.))
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .bg(colors.surface_alt)
+                            .when(overlay == Overlay::Error, |header| {
+                                header.child(octicon(Octicon::STOP, colors.alert))
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(text!(title)),
+                            )
+                            .child(crate::controls::icon_button(
+                                "dialog-dismiss",
+                                "Close",
+                                Octicon::X,
+                                !self.quitting,
+                                false,
+                                colors,
+                                cx.listener(|this, _, window, cx| {
+                                    this.policy.resolve(false);
+                                    this.dismiss(window, cx);
+                                }),
+                            )),
+                    )
+                })
                 .child(
                     div()
                         .id("dialog-content")
@@ -490,20 +493,28 @@ impl Shell {
                             footer.child(self.merge_operation_button(overlay, colors, cx))
                         })
                         .when(!merge_operation, |footer| {
-                            footer.children(primary).child(
-                                button(
+                            let close = cx.listener(|this, _, window, cx| {
+                                this.policy.resolve(false);
+                                this.dismiss(window, cx);
+                            });
+                            let label = if dismiss_only { "Close" } else { "Cancel" };
+                            // Desktop's About closes with its default (blue) button.
+                            let close = if overlay == Overlay::About {
+                                crate::controls::primary_button(
                                     "dialog-close",
-                                    if dismiss_only { "Close" } else { "Cancel" },
+                                    label,
                                     !self.quitting,
                                     colors,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.policy.resolve(false);
-                                        this.dismiss(window, cx);
-                                    }),
+                                    close,
                                 )
-                                .flex_none()
-                                .min_w(px(DIALOG_BUTTON_MIN_WIDTH))
-                                .justify_center(),
+                            } else {
+                                button("dialog-close", label, !self.quitting, colors, close)
+                            };
+                            footer.children(primary).child(
+                                close
+                                    .flex_none()
+                                    .min_w(px(DIALOG_BUTTON_MIN_WIDTH))
+                                    .justify_center(),
                             )
                         }),
                 ),

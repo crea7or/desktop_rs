@@ -558,6 +558,9 @@ impl Shell {
             .role(Role::TabList)
             .aria_label("Clone source")
             .flex()
+            // Desktop's TabBar spans the dialog under its header, outside the content padding.
+            .mx(px(-16.))
+            .mt(px(-16.))
             .border_b_1()
             .border_color(colors.border)
             .child(tab("clone-tab-github", "GitHub", true))

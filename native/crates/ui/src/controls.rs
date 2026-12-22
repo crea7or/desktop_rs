@@ -413,6 +413,47 @@ pub fn list_assets() -> Vec<SharedString> {
 const BRAND_LOGO: &str = "brand/logo.svg";
 
 /// The app's logo, drawn in `color`. Decorative: the enclosing control names it.
+/// The application icon's largest image, as Desktop's About shows its app icon: the PNG
+/// inside `assets/brand/octorust.ico`, which `build.rs` also embeds as the window icon.
+pub fn app_icon() -> Option<std::sync::Arc<gpui::Image>> {
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<gpui::Image>>> =
+        std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        let ico: &[u8] = include_bytes!("../assets/brand/octorust.ico");
+        let png = ico_png(ico)?;
+        Some(std::sync::Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            png.to_vec(),
+        )))
+    })
+    .clone()
+}
+
+/// The largest PNG-compressed image of an ICO file.
+fn ico_png(ico: &[u8]) -> Option<&[u8]> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(ico.get(at..at + 2)?.try_into().ok()?));
+    let u32_at = |at: usize| Some(u32::from_le_bytes(ico.get(at..at + 4)?.try_into().ok()?));
+    if u16_at(0)? != 0 || u16_at(2)? != 1 {
+        return None;
+    }
+    (0..usize::from(u16_at(4)?))
+        .filter_map(|index| {
+            let entry = 6 + index * 16;
+            let width = match *ico.get(entry)? {
+                0 => 256,
+                width => u32::from(width),
+            };
+            let size = usize::try_from(u32_at(entry + 8)?).ok()?;
+            let offset = usize::try_from(u32_at(entry + 12)?).ok()?;
+            let image = ico.get(offset..offset.checked_add(size)?)?;
+            image
+                .starts_with(b"\x89PNG\r\n\x1a\n")
+                .then_some((width, image))
+        })
+        .max_by_key(|(width, _)| *width)
+        .map(|(_, image)| image)
+}
+
 pub fn brand_logo(color: Hsla) -> Svg {
     svg()
         .path(BRAND_LOGO)
@@ -1535,6 +1576,7 @@ mod tests {
         assert!(load_asset("octicons/not-a-symbol.svg").is_none());
         assert!(load_asset("refresh.svg").is_none());
         assert!(load_asset(BRAND_LOGO).is_some_and(|svg| svg.starts_with(b"<svg")));
+        assert!(app_icon().is_some(), "octorust.ico holds a PNG image");
         assert_eq!(list_assets().len(), octicons_generated::SYMBOLS.len());
     }
 

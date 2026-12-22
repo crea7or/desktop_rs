@@ -195,6 +195,7 @@ try {
 
     Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Preferences…'
+    Select-Control 'Appearance'
     Assert-Chosen 'Theme: System'
     Choose-Control 'Theme: Dark'
     Assert-Chosen 'Theme: Dark'
@@ -216,6 +217,7 @@ try {
     $null = Control "Let's get started!"
     Expand-Control 'File' 'menu-bar-file'
     Invoke-Control 'Preferences…'
+    Select-Control 'Appearance'
     Assert-Chosen 'Theme: Dark'
     Invoke-Control 'Reset this section'
     Assert-Chosen 'Theme: System'

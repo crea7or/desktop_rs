@@ -14,9 +14,44 @@ pub enum Theme {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Section {
-    Appearance,
-    Behavior,
+    Accounts,
     Integrations,
+    Copilot,
+    Git,
+    Appearance,
+    Notifications,
+    Prompts,
+    Advanced,
+    Accessibility,
+}
+
+impl Section {
+    /// Desktop's Preferences tabs, in order.
+    pub const ALL: [Self; 9] = [
+        Self::Accounts,
+        Self::Integrations,
+        Self::Copilot,
+        Self::Git,
+        Self::Appearance,
+        Self::Notifications,
+        Self::Prompts,
+        Self::Advanced,
+        Self::Accessibility,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Accounts => "Accounts",
+            Self::Integrations => "Integrations",
+            Self::Copilot => "Copilot",
+            Self::Git => "Git",
+            Self::Appearance => "Appearance",
+            Self::Notifications => "Notifications",
+            Self::Prompts => "Prompts",
+            Self::Advanced => "Advanced",
+            Self::Accessibility => "Accessibility",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,92 +210,80 @@ impl Key {
                 Value::Theme(crate::Theme::System),
             ),
             PromptDiscard => (
-                "Confirm discard changes",
-                Behavior,
+                "Discarding changes",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             PromptRemove => (
-                "Confirm repository removal",
-                Behavior,
+                "Removing repositories",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
-            PromptForcePush => (
-                "Confirm force push",
-                Behavior,
-                Scope::Profile,
-                None,
-                Toggle(true),
-            ),
+            PromptForcePush => ("Force pushing", Prompts, Scope::Profile, None, Toggle(true)),
             PromptPermanentDiscard => (
-                "Confirm permanent discard",
-                Behavior,
+                "Discarding changes permanently",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             PromptDiscardStash => (
-                "Confirm stash discard",
-                Behavior,
+                "Discarding stash",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             PromptCheckoutCommit => (
-                "Confirm checkout of a commit",
-                Behavior,
+                "Checking out a commit",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
-            PromptUndoCommit => (
-                "Confirm undo commit",
-                Behavior,
-                Scope::Profile,
-                None,
-                Toggle(true),
-            ),
+            PromptUndoCommit => ("Undo commit", Prompts, Scope::Profile, None, Toggle(true)),
             PromptFilteredCommit => (
-                "Confirm commit of filtered changes",
-                Behavior,
+                "Committing changes hidden by filter",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             PromptCommitMessageOverride => (
-                "Confirm commit message replacement",
-                Behavior,
+                "Overriding commit message with generated message",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             PromptWorktreeRemoval => (
-                "Confirm worktree removal",
-                Behavior,
+                "Removing worktrees",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             PromptMoveToApplications => (
                 "Offer to move the app to Applications",
-                Behavior,
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             UncommittedStrategy => (
-                "When switching with uncommitted changes",
-                Behavior,
+                "If I have changes and I switch branches...",
+                Prompts,
                 Scope::Profile,
                 None,
                 Value::Strategy(crate::UncommittedStrategy::Ask),
             ),
-            TabSize => ("Tab width", Appearance, Scope::Profile, None, Size(4)),
+            TabSize => ("Diff tab size", Appearance, Scope::Profile, None, Size(4)),
             AbsoluteDates => (
-                "Show absolute dates",
+                "Prefer absolute dates over relative",
                 Appearance,
                 Scope::Profile,
                 None,
@@ -268,34 +291,34 @@ impl Key {
             ),
             UnderlineLinks => (
                 "Underline links",
-                Appearance,
+                Accessibility,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             CommitLength => (
-                "Warn about long commit summaries",
-                Behavior,
+                "Show commit length warning",
+                Prompts,
                 Scope::Profile,
                 None,
                 Toggle(false),
             ),
             Spellcheck => (
                 "Check spelling",
-                Behavior,
+                Advanced,
                 Scope::Profile,
                 Some(Capability::Spellcheck),
                 Toggle(true),
             ),
             RepositoryIndicators => (
-                "Show repository indicators",
-                Appearance,
+                "Show status icons in the repository list",
+                Advanced,
                 Scope::Profile,
                 None,
                 Toggle(true),
             ),
             Worktrees => (
-                "Always show the worktree list",
+                "Always show worktree list",
                 Appearance,
                 Scope::Profile,
                 None,
@@ -323,8 +346,8 @@ impl Key {
                 Toggle(false),
             ),
             DiffMarks => (
-                "Show diff marks",
-                Appearance,
+                "Show check marks in the diff",
+                Accessibility,
                 Scope::Profile,
                 None,
                 Toggle(true),
@@ -360,7 +383,7 @@ impl Key {
             // Desktop commits directly; the native review step is opt-in.
             ReviewCommits => (
                 "Review commits before committing",
-                Behavior,
+                Git,
                 Scope::Profile,
                 None,
                 Toggle(false),
@@ -454,7 +477,7 @@ impl Preferences {
         if section == Section::Appearance {
             self.sidebar = Self::default().sidebar;
         }
-        if section == Section::Integrations {
+        if section == Section::Copilot {
             self.copilot_conflict_account = None;
         }
     }
@@ -484,7 +507,7 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert!(settings.always_use_copilot_for_conflicts("account"));
         assert!(!settings.always_use_copilot_for_conflicts("other account"));
-        settings.reset(Section::Integrations);
+        settings.reset(Section::Copilot);
         assert!(!settings.always_use_copilot_for_conflicts("account"));
     }
 

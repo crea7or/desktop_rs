@@ -30,6 +30,7 @@ mod image_review;
 mod inspection;
 mod local;
 mod operations;
+mod preference_sections;
 mod push_recovery;
 mod refresh;
 mod remotes;
@@ -644,7 +645,7 @@ impl Shell {
             quitting: false,
             policy: QuitPolicy::default(),
             check: Toggled::Mixed,
-            section: Section::Appearance,
+            section: Section::Accounts,
             simulated_submissions: 0,
             dragging: false,
             commit_files_width: 230.,

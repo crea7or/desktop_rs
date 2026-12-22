@@ -1626,15 +1626,23 @@ impl Shell {
 
     fn preferences(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         use crate::controls::{checkbox, field, radio, segment};
-        let sections = [
-            (Section::Appearance, "Appearance", Octicon::PAINTBRUSH),
-            (Section::Behavior, "Behavior", Octicon::GEAR),
-            (Section::Integrations, "Integrations", Octicon::PLUG),
-        ];
-        let section_tabs = sections
-            .iter()
+        // Desktop's vertical tab bar, with its icons.
+        let section_tabs = Section::ALL
+            .into_iter()
             .enumerate()
-            .map(|(index, &(section, label, icon))| {
+            .map(|(index, section)| {
+                let label = section.label();
+                let icon = match section {
+                    Section::Accounts => Octicon::HOME,
+                    Section::Integrations => Octicon::PERSON,
+                    Section::Copilot => Octicon::COPILOT,
+                    Section::Git => Octicon::GIT_COMMIT,
+                    Section::Appearance => Octicon::PAINTBRUSH,
+                    Section::Notifications => Octicon::BELL,
+                    Section::Prompts => Octicon::QUESTION,
+                    Section::Advanced => Octicon::GEAR,
+                    Section::Accessibility => Octicon::ACCESSIBILITY,
+                };
                 let selected = self.section == section;
                 crate::controls::plain_button_frame(
                     ("section", index),
@@ -1831,11 +1839,7 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(heading(match self.section {
-                        Section::Appearance => "Appearance",
-                        Section::Behavior => "Behavior",
-                        Section::Integrations => "Integrations",
-                    }))
+                    .child(heading(self.section.label()))
                     .child(crate::controls::link_button(
                         "reset-section",
                         "Reset this section",
@@ -1847,7 +1851,7 @@ impl Shell {
                             if this.section == Section::Appearance {
                                 this.refresh_review_options(cx);
                             }
-                            if this.section == Section::Behavior {
+                            if this.section == Section::Advanced {
                                 this.configure_spelling(cx);
                             }
                             if this.section == Section::Integrations {
@@ -1858,11 +1862,29 @@ impl Shell {
                         }),
                     )),
             )
-            .when(self.section == Section::Integrations, |panel| {
+            .when(self.section == Section::Copilot, |panel| {
                 panel.child(self.copilot_settings_actions(colors, cx))
             })
+            .when(self.section == Section::Accounts, |panel| {
+                panel.child(self.accounts_preferences(colors, cx))
+            })
+            .when(self.section == Section::Git, |panel| {
+                panel.child(self.git_preferences(colors, cx))
+            })
+            .when(self.section == Section::Notifications, |panel| {
+                panel.child(muted(
+                    "Desktop Native shows a notification when checks on a pull request for the current branch finish. It follows the operating system's notification settings.",
+                ))
+            })
+            .when(self.section == Section::Prompts, |panel| {
+                panel.child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(text!("Show a confirmation dialog before...")),
+                )
+            })
             .children(settings)
-            .when(self.section == Section::Integrations, |panel| {
+            .when(self.section == Section::Copilot, |panel| {
                 let account = self.copilot_conflict_account();
                 let enabled = match account {
                     Some(account) => self.settings.always_use_copilot_for_conflicts(account),

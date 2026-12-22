@@ -62,7 +62,7 @@ impl PullRequests {
         self.avatar_reads = CancelToken::default();
         self.avatars.clear();
     }
-    fn account_origin(&self) -> &str {
+    pub(super) fn account_origin(&self) -> &str {
         self.remotes.get(self.selected).map_or_else(
             || self.account_host.as_deref().unwrap_or("https://github.com"),
             |(remote, _)| remote.repository.origin.as_str(),
@@ -1898,7 +1898,7 @@ impl Shell {
         }
     }
 
-    fn github_account_view(
+    pub(super) fn github_account_view(
         &self,
         origin: &str,
         state: &PullRequests,

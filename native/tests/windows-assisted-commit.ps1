@@ -318,10 +318,10 @@ try {
             Expand-Control 'File' 'menu-bar-file'
             Invoke-Control 'Preferences' 'menu-prefs'
             $null = Control 'Preferences'
-            $toggle = Wait-For 'the Integrations controls' {
+            $toggle = Wait-For 'the Copilot controls' {
                 $item = Find-Control 'Always use Copilot for conflict suggestions'
                 if ($item) { return $item }
-                $tab = Find-Control 'Integrations'
+                $tab = Find-Control 'Copilot'
                 $selection = $null
                 if ($tab -and $tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) {
                     $selection.Select()

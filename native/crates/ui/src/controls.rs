@@ -1316,10 +1316,10 @@ pub(crate) fn banner(
 
 /// A form row: a label above its control, with an optional muted description below,
 /// following Desktop's `TextBox` and `Select` layout.
+/// Desktop's TextBox and Select labels are normal weight.
 pub(crate) fn field(label: &'static str, colors: Palette) -> Div {
     div().flex().flex_col().gap_1().child(
         div()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(colors.text)
             .child(gpui::Text::new_inaccessible(label.into())),
     )

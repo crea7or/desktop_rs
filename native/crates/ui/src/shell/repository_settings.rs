@@ -4,7 +4,7 @@
 use super::*;
 use crate::controls::Octicon;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsTab {
     Remote,
     IgnoredFiles,
@@ -96,7 +96,14 @@ impl Shell {
         self.ignore.task = Some((task, cancel));
     }
 
-    fn save_ignore_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether the dialog's Save can write `.gitignore` now: the file was read and no read or
+    /// save is running.
+    pub(super) fn ignore_file_savable(&self) -> bool {
+        matches!(self.ignore.original, Some(Ok(_))) && self.ignore.task.is_none()
+    }
+
+    /// Desktop's Save: writes `.gitignore`, then closes the dialog.
+    pub(super) fn save_ignore_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(original)) = self.ignore.original.clone() else {
             return;
         };
@@ -130,6 +137,9 @@ impl Shell {
                         // The saved text is the file now; later saves compare against it.
                         shell.notice = Some("Saved .gitignore.".into());
                         shell.ignore.original = Some(Ok(Some(saved)));
+                        if shell.overlay == Some(Overlay::Remotes) {
+                            shell.dismiss(window, cx);
+                        }
                         shell.refresh(window, cx);
                     }
                     Err(message) => shell.notify_error(message),
@@ -164,7 +174,7 @@ impl Shell {
             });
         let content = match self.settings_tab {
             SettingsTab::Remote => self.remotes_view(colors, cx),
-            SettingsTab::IgnoredFiles => self.ignored_files_view(colors, cx),
+            SettingsTab::IgnoredFiles => self.ignored_files_view(colors),
             SettingsTab::GitConfig => div()
                 .flex()
                 .flex_col()
@@ -202,7 +212,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn ignored_files_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
+    fn ignored_files_view(&self, colors: Palette) -> gpui::AnyElement {
         let panel = div().flex().flex_col().gap_2();
         let panel = match &self.ignore.original {
             None => panel.child(status(
@@ -233,16 +243,7 @@ impl Shell {
                     colors,
                     |_, _, cx| cx.open_url("https://git-scm.com/docs/gitignore"),
                 ))
-                .child(Textarea::new(&self.ignore.editor).aria_label(".gitignore rules"))
-                .child(
-                    div().flex().justify_end().child(crate::controls::primary_button(
-                        "save-ignore-file",
-                        "Save",
-                        self.ignore.task.is_none(),
-                        colors,
-                        cx.listener(|this, _, window, cx| this.save_ignore_file(window, cx)),
-                    )),
-                ),
+                .child(Textarea::new(&self.ignore.editor).aria_label(".gitignore rules")),
         };
         panel.into_any_element()
     }

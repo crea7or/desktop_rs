@@ -178,16 +178,17 @@ impl Key {
     /// Every setting, in the order Preferences lists them.
     pub const ALL: [Self; 33] = [
         Self::Theme,
-        Self::PromptDiscard,
+        // Desktop's Prompts order (`app/src/ui/preferences/prompts.tsx`).
         Self::PromptRemove,
-        Self::PromptForcePush,
+        Self::PromptDiscard,
         Self::PromptPermanentDiscard,
         Self::PromptDiscardStash,
         Self::PromptCheckoutCommit,
+        Self::PromptForcePush,
         Self::PromptUndoCommit,
-        Self::PromptFilteredCommit,
         Self::PromptCommitMessageOverride,
         Self::PromptWorktreeRemoval,
+        Self::PromptFilteredCommit,
         Self::PromptMoveToApplications,
         Self::UncommittedStrategy,
         // Desktop's Formatting group, then the rest of Appearance.

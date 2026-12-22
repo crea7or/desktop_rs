@@ -389,6 +389,18 @@ async fn dialogs_offer_desktops_default_and_cancel_buttons(cx: &mut TestAppConte
             .expect("Remove");
         assert_eq!(remove.label, "Remove");
         assert!(!remove.enabled, "nothing to remove without a repository");
+        // Repository settings save .gitignore from the footer, once the file is read.
+        shell.settings_tab = super::repository_settings::SettingsTab::Remote;
+        assert!(
+            shell.dialog_action(Overlay::Remotes, cx).is_none(),
+            "Remote: only Close"
+        );
+        shell.settings_tab = super::repository_settings::SettingsTab::IgnoredFiles;
+        let save = shell.dialog_action(Overlay::Remotes, cx).expect("Save");
+        assert_eq!(save.label, "Save");
+        assert!(!save.enabled, ".gitignore has not been read");
+        assert!(!views::primary_free(Overlay::Remotes));
+        shell.settings_tab = super::repository_settings::SettingsTab::Remote;
         // Desktop's Options dialog has Save and Cancel.
         let save = shell.dialog_action(Overlay::Preferences, cx).expect("Save");
         assert_eq!(save.label, "Save");

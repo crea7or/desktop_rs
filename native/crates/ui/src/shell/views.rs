@@ -590,6 +590,19 @@ impl Shell {
         };
         let filled = |input: &Entity<InputState>| !input.read(cx).value().trim().is_empty();
         match overlay {
+            // Desktop's Repository settings save from the footer; the port's Remote and Git
+            // config tabs act through their own buttons.
+            Overlay::Remotes => {
+                if self.settings_tab != super::repository_settings::SettingsTab::IgnoredFiles {
+                    return None;
+                }
+                action(
+                    "save-ignore-file",
+                    "Save",
+                    self.ignore_file_savable(),
+                    |this, window, cx| this.save_ignore_file(window, cx),
+                )
+            }
             // Desktop's Options keep what changed only on Save.
             Overlay::Preferences => action("save-preferences", "Save", true, |this, window, cx| {
                 this.preferences_snapshot = None;
@@ -1709,8 +1722,12 @@ impl Shell {
                         )
                         .when(!available, |row| row.child(muted("Unavailable")))
                         .into_any_element(),
-                    Value::Theme(current) => field(setting.label, colors)
+                    Value::Theme(current) => div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
                         .w_full()
+                        .child(preference_group_heading("theme-heading", setting.label))
                         .child(
                             div()
                                 .id(id("-options"))
@@ -1750,7 +1767,14 @@ impl Shell {
                         setting.label,
                         &value,
                         desktop_core::TAB_SIZES
-                            .map(|size| (Value::TabSize(size), size.to_string()))
+                            .map(|size| {
+                                let text = if Value::TabSize(size) == setting.default {
+                                    format!("{size} (default)")
+                                } else {
+                                    size.to_string()
+                                };
+                                (Value::TabSize(size), text)
+                            })
                             .to_vec(),
                         available,
                         colors,
@@ -1789,7 +1813,11 @@ impl Shell {
                         colors,
                         cx,
                     ),
-                    Value::Strategy(current) => field(setting.label, colors)
+                    Value::Strategy(current) => div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(preference_group_heading("switch-branch-heading", setting.label))
                         .child(
                             div()
                                 .id(id("-options"))
@@ -1831,27 +1859,46 @@ impl Shell {
                         .into_any_element(),
                 }
             }))
-            .map(|(key, element)| {
-                // Desktop heads its date, time and number settings "Formatting".
-                if key == Key::DateFormat {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("formatting-heading")
-                                .role(Role::Heading)
-                                .aria_level(3)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(text!("Formatting")),
-                        )
-                        .child(element)
-                        .into_any_element()
-                } else {
-                    element
+            .collect::<Vec<_>>();
+        // Desktop heads Appearance's groups with h2s ("Formatting", "Miscellaneous") and puts
+        // the date and time formats side by side.
+        let mut grouped = Vec::with_capacity(settings.len());
+        let mut pending_date = None;
+        for (key, element) in settings {
+            match key {
+                Key::DateFormat => {
+                    grouped.push(preference_group_heading("formatting-heading", "Formatting"));
+                    pending_date = Some(element);
+                    continue;
                 }
-            });
+                Key::TimeFormat => {
+                    if let Some(date) = pending_date.take() {
+                        grouped.push(
+                            div()
+                                .flex()
+                                .gap_4()
+                                .child(div().flex_1().min_w_0().child(date))
+                                .child(div().flex_1().min_w_0().child(element))
+                                .into_any_element(),
+                        );
+                        continue;
+                    }
+                }
+                Key::TabSize => grouped.push(preference_group_heading(
+                    "miscellaneous-heading",
+                    "Miscellaneous",
+                )),
+                Key::CommitLength => grouped.push(preference_group_heading(
+                    "commit-length-heading",
+                    "Commit Length",
+                )),
+                _ => {}
+            }
+            grouped.extend(pending_date.take());
+            grouped.push(element);
+        }
+        grouped.extend(pending_date);
+        let settings = grouped;
         let heading = |label: &'static str| {
             div()
                 .id("preference-heading")
@@ -1909,11 +1956,10 @@ impl Shell {
                 ))
             })
             .when(self.section == Section::Prompts, |panel| {
-                panel.child(
-                    div()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(text!("Show a confirmation dialog before...")),
-                )
+                panel.child(preference_group_heading(
+                    "show-confirm-dialog-heading",
+                    "Show a confirmation dialog before...",
+                ))
             })
             .children(settings)
             .when(self.section == Section::Copilot, |panel| {
@@ -2353,15 +2399,18 @@ impl Shell {
                 div()
                     .relative()
                     .flex()
-                    .child(crate::controls::select_box(
-                        ElementId::Name(format!("pref-{key:?}-select").into()),
-                        label,
-                        shown,
-                        open,
-                        available,
-                        colors,
-                        toggle,
-                    ))
+                    .child(
+                        crate::controls::select_box(
+                            ElementId::Name(format!("pref-{key:?}-select").into()),
+                            label,
+                            shown,
+                            open,
+                            available,
+                            colors,
+                            toggle,
+                        )
+                        .flex_1(),
+                    )
                     .when(open, |select| {
                         select.child(crate::controls::select_options(colors, options))
                     }),
@@ -3281,4 +3330,17 @@ fn theme_picture(theme: Theme) -> gpui::AnyElement {
                 .into_any_element()
         }
     }
+}
+
+/// Desktop's h2 inside an Options section (Theme, Formatting, Miscellaneous).
+fn preference_group_heading(id: &'static str, label: &'static str) -> gpui::AnyElement {
+    div()
+        .id(id)
+        .role(Role::Heading)
+        .aria_level(3)
+        .pt_1()
+        .text_size(px(metrics::FONT_SIZE_MD))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(text!(label))
+        .into_any_element()
 }

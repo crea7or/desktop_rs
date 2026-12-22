@@ -780,6 +780,8 @@ impl Shell {
         }
         let mode = self.review_options();
         let eligible = review.selection_unavailable.is_none() && !mode.hide_whitespace;
+        // Two 50px line-number columns, or one per side in split view.
+        let gutter_width: f32 = if mode.split { 50. } else { 100. };
         let rows = Arc::clone(&self.review.rows);
         let count = rows.len();
         let weak = cx.weak_entity();
@@ -932,10 +934,21 @@ impl Shell {
                                             Row::Hunk { file, hunk } => {
                                                 let (file, hunk) = (*file, *hunk);
                                                 style
-                                                    .px_2()
+                                                    .pr_2()
                                                     .bg(colors.diff_hunk)
                                                     .text_color(colors.diff_hunk_text)
                                                     .font_family(MONOSPACE)
+                                                    // Desktop's hunk header gutter: the
+                                                    // expansion handle's place, empty here.
+                                                    .child(
+                                                        div()
+                                                            .w(px(gutter_width))
+                                                            .h_full()
+                                                            .flex_none()
+                                                            .mr_2()
+                                                            .border_r_1()
+                                                            .border_color(colors.border),
+                                                    )
                                                     .child(
                                                         div().flex_1().min_w_0().truncate().child(
                                                             text!(
@@ -970,25 +983,61 @@ impl Shell {
                                                         )
                                                     })
                                             }
-                                            Row::Fold { count, .. } => style.child(
-                                                button(
-                                                    ("diff-expand-fold", index),
-                                                    format!("Show {count} context lines"),
-                                                    active,
-                                                    colors,
-                                                    move |_, window, cx| {
-                                                        let _ = weak.update(cx, |shell, cx| {
-                                                            shell.review_option(
-                                                                ReviewOption::Context,
-                                                                window,
-                                                                cx,
+                                            Row::Fold { count, .. } => {
+                                                let fold_weak = weak.clone();
+                                                let label = format!("Expand {count} hidden lines");
+                                                style
+                                                    .pr_2()
+                                                    .bg(colors.diff_hunk)
+                                                    .text_color(colors.diff_hunk_text)
+                                                    .font_family(MONOSPACE)
+                                                    .child(
+                                                        crate::controls::plain_button_frame(
+                                                            ("diff-expand-fold", index),
+                                                            label.clone(),
+                                                            active,
+                                                            colors,
+                                                            move |_, window, cx| {
+                                                                let _ = fold_weak.update(
+                                                                    cx,
+                                                                    |shell, cx| {
+                                                                        shell.review_option(
+                                                                            ReviewOption::Context,
+                                                                            window,
+                                                                            cx,
+                                                                        )
+                                                                    },
+                                                                );
+                                                            },
+                                                        )
+                                                        .tooltip(move |window, cx| {
+                                                            gpui_component::tooltip::Tooltip::new(
+                                                                label.clone(),
                                                             )
-                                                        });
-                                                    },
-                                                )
-                                                .py_0()
-                                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM)),
-                                            ),
+                                                            .build(window, cx)
+                                                        })
+                                                        .w(px(gutter_width))
+                                                        .h_full()
+                                                        .min_h(px(0.))
+                                                        .flex_none()
+                                                        .justify_center()
+                                                        .p_0()
+                                                        .mr_2()
+                                                        .border_0()
+                                                        .border_r_1()
+                                                        .border_color(colors.border)
+                                                        .rounded_none()
+                                                        .bg(gpui::transparent_black())
+                                                        .hover(|style| style.bg(colors.diff_selected))
+                                                        .child(crate::controls::octicon(
+                                                            crate::controls::Octicon::UNFOLD,
+                                                            colors.diff_hunk_text,
+                                                        )),
+                                                    )
+                                                    .child(text!(format!(
+                                                        "{count} unchanged lines"
+                                                    )))
+                                            }
                                             Row::Lines { left, right } => {
                                                 let pane = |id: Option<LineId>, side| {
                                                     let mut pane = div()

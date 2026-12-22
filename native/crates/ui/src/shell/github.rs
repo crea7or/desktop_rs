@@ -46,6 +46,8 @@ pub(super) struct PullRequests {
     managed_repositories: Option<managed_repositories::Review>,
     contributors: Option<Vec<desktop_core::GitHubContributor>>,
     pick_coauthors: bool,
+    /// The pull request preview shows its commits instead of its changed files.
+    preview_commits: bool,
     avatars: HashMap<String, Option<Arc<gpui::RenderImage>>>,
     avatar_reads: CancelToken,
 }
@@ -1143,9 +1145,9 @@ impl Shell {
                             shell.preview_github_pull(false, window, cx)
                         }),
                     ))
-                    .child(button(
+                    .child(crate::controls::primary_button(
                         "create-pull-browser",
-                        "Continue on GitHub…",
+                        "Create pull request",
                         can_open,
                         colors,
                         cx.listener(|shell, _, window, cx| {
@@ -1182,39 +1184,177 @@ impl Shell {
                     )),
             )
             .when_some(comparison, |panel, comparison| {
-                panel
-                    .child(div().id("github-compare-range").child(text!(format!(
-                        "{} → {} · {} ahead, {} behind",
-                        comparison.head, comparison.base, comparison.ahead, comparison.behind
-                    ))))
-                    .when(state.local_preview, |panel| panel.child(text!("Showing the local tip against the last fetched base. Refresh from GitHub before creating a pull request.")))
-                    .when(state.local_preview && comparison.commits.len() < comparison.ahead as usize, |panel| panel.child(text!("Showing the first page of commits.")))
-                    .when(local != Some(&comparison.head_tip), |panel| {
-                        panel.child(text!(
+                use crate::controls::{Octicon, octicon, path_label, ref_chip};
+                let commits = format!(
+                    "{} commit{}",
+                    comparison.ahead,
+                    if comparison.ahead == 1 { "" } else { "s" }
+                );
+                // Desktop's header line: "Merge N commits into <base> from <head>."
+                let summary = div()
+                    .id("github-compare-range")
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(text!(format!("Merge {commits} into")))
+                    .child(ref_chip("github-compare-base", comparison.base.clone(), colors))
+                    .child(div().child(gpui::Text::new_inaccessible("from".into())))
+                    .child(ref_chip("github-compare-head", comparison.head.clone(), colors))
+                    .aria_label(format!(
+                        "Merge {commits} into {} from {}. {} behind.",
+                        comparison.base, comparison.head, comparison.behind
+                    ));
+                let notes = div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .text_color(colors.muted)
+                    .when(state.local_preview, |notes| notes.child(text!("Showing the local tip against the last fetched base. Refresh from GitHub before creating a pull request.")))
+                    .when(state.local_preview && comparison.commits.len() < comparison.ahead as usize, |notes| notes.child(text!("Showing the first page of commits.")))
+                    .when(local != Some(&comparison.head_tip), |notes| {
+                        notes.child(text!(
                             "Publish the current tip before opening this pull request."
                         ))
-                    })
-                    .children(
-                        comparison
-                            .commits
-                            .iter()
-                            .enumerate()
-                            .map(|(row, (tip, title))| {
+                    });
+                if comparison.ahead == 0 {
+                    // Desktop's "There are no changes." message.
+                    return panel.child(summary).child(notes).child(
+                        div()
+                            .id("github-compare-empty")
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_2()
+                            .py_6()
+                            .child(octicon(Octicon::GIT_PULL_REQUEST, colors.muted).size(px(32.)))
+                            .child(
                                 div()
-                                    .id(("github-compare-commit", row))
-                                    .child(text!(format!("{}  {title}", tip.short())))
-                            }),
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(text!("There are no changes.")),
+                            )
+                            .child(text!(format!(
+                                "{} is up to date with all commits from {}.",
+                                comparison.base, comparison.head
+                            ))),
+                    );
+                }
+                let showing_commits = state.preview_commits;
+                let tabs = [
+                    ("github-compare-files-tab", format!("Files changed ({})", comparison.files.len()), false),
+                    ("github-compare-commits-tab", format!("Commits ({})", comparison.commits.len()), true),
+                ]
+                .map(|(id, label, commits_tab)| {
+                    let selected = showing_commits == commits_tab;
+                    crate::controls::plain_button_frame(
+                        id,
+                        label.clone(),
+                        true,
+                        colors,
+                        cx.listener(move |shell, _, _, cx| {
+                            if let Some(state) = &mut shell.github {
+                                state.preview_commits = commits_tab;
+                                cx.notify();
+                            }
+                        }),
                     )
-                    .children(
-                        comparison
-                            .files
-                            .iter()
-                            .enumerate()
-                            .map(|(row, (file, status))| {
-                                div()
-                                    .id(("github-compare-file", row))
-                                    .child(text!(format!("{status}  {file}")))
-                            }),
+                    .role(Role::Tab)
+                    .aria_selected(selected)
+                    .flex_1()
+                    .justify_center()
+                    .h(px(crate::controls::metrics::TAB_BAR_HEIGHT))
+                    .rounded_none()
+                    .bg(gpui::transparent_black())
+                    .border_0()
+                    .border_b_2()
+                    .border_color(if selected {
+                        colors.tab_active
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .hover(|s| s.bg(colors.hover))
+                    .child(gpui::Text::new_inaccessible(label.into()))
+                });
+                let row = |id: (&'static str, usize)| {
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_h(px(29.))
+                        .px_2()
+                        .border_b_1()
+                        .border_color(colors.border)
+                };
+                let rows: Vec<gpui::AnyElement> = if showing_commits {
+                    comparison
+                        .commits
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (tip, title))| {
+                            row(("github-compare-commit", index))
+                                .role(Role::ListItem)
+                                .aria_label(format!("{title}, {}", tip.short()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(gpui::Text::new_inaccessible(title.clone().into())),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_family(crate::controls::MONOSPACE_FAMILY)
+                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .text_color(colors.muted)
+                                        .child(gpui::Text::new_inaccessible(tip.short().to_string().into())),
+                                )
+                                .into_any_element()
+                        })
+                        .collect()
+                } else {
+                    comparison
+                        .files
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (file, status))| {
+                            let (symbol, color) = match status.as_str() {
+                                "added" | "copied" => (Octicon::DIFF_ADDED, colors.status_new),
+                                "removed" => (Octicon::DIFF_REMOVED, colors.status_deleted),
+                                "renamed" => (Octicon::DIFF_RENAMED, colors.status_renamed),
+                                _ => (Octicon::DIFF_MODIFIED, colors.status_modified),
+                            };
+                            row(("github-compare-file", index))
+                                .role(Role::ListItem)
+                                .aria_label(format!("{file}, {status}"))
+                                .child(path_label(file, colors).flex_1().min_w_0())
+                                .child(octicon(symbol, color).flex_none())
+                                .into_any_element()
+                        })
+                        .collect()
+                };
+                panel
+                    .child(summary)
+                    .child(notes)
+                    .child(
+                        div()
+                            .id("github-compare-tabs")
+                            .role(Role::TabList)
+                            .flex()
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .children(tabs),
+                    )
+                    .child(
+                        div()
+                            .id("github-compare-list")
+                            .role(Role::List)
+                            .flex()
+                            .flex_col()
+                            .children(rows),
                     )
             })
             .into_any_element()

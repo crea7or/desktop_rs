@@ -432,6 +432,34 @@ impl Shell {
                         .py(px(10.))
                         .border_t_1()
                         .border_color(colors.border)
+                        .when_some(
+                            self.merge_choice_status(overlay),
+                            |footer, (status, ready)| {
+                                // Desktop's merge status sits left of the buttons.
+                                footer.child(
+                                    div()
+                                        .id("merge-status")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .child(octicon(
+                                            if ready { Octicon::CHECK } else { Octicon::INFO },
+                                            if ready {
+                                                colors.status_new
+                                            } else {
+                                                colors.muted
+                                            },
+                                        ))
+                                        .child(div().min_w_0().child(gpui::Text::new(
+                                            ElementId::from("merge-status-text"),
+                                            SharedString::from(status),
+                                        ))),
+                                )
+                            },
+                        )
                         .children(primary)
                         .child(
                             button(
@@ -504,6 +532,17 @@ impl Shell {
         };
         let filled = |input: &Entity<InputState>| !input.read(cx).value().trim().is_empty();
         match overlay {
+            Overlay::MergeBranches | Overlay::SquashBranches | Overlay::RebaseBranches => action(
+                "confirm-merge-branch",
+                match overlay {
+                    Overlay::SquashBranches => "Squash and merge",
+                    Overlay::RebaseBranches => "Rebase",
+                    _ => "Create a merge commit",
+                },
+                self.merge_choice_status(overlay)
+                    .is_some_and(|(_, ready)| ready),
+                |this, window, cx| this.confirm_merge_choice(window, cx),
+            ),
             Overlay::CopilotSuggestion => {
                 let (label, enabled) = self.conflict_review_apply_action()?;
                 action(
@@ -1037,11 +1076,15 @@ impl Shell {
                         .or_else(|| name_ref.strip_prefix("refs/remotes/"))
                         .unwrap_or(&name_ref)
                         .to_owned();
-                    let selected = !merging
-                        && self
-                            .comparison
+                    let selected = if merging {
+                        self.merge_choice
                             .as_ref()
-                            .is_some_and(|comparison| comparison.range.branch == name_ref);
+                            .is_some_and(|choice| choice.name == name_ref)
+                    } else {
+                        self.comparison
+                            .as_ref()
+                            .is_some_and(|comparison| comparison.range.branch == name_ref)
+                    };
                     list = list.child(
                         list_row(
                             (
@@ -1060,7 +1103,7 @@ impl Shell {
                             colors,
                             cx.listener(move |this, _, window, cx| {
                                 if merging {
-                                    this.preview_merge_branch(&name_ref, window, cx);
+                                    this.choose_merge_branch(&name_ref, window, cx);
                                 } else {
                                     this.start_comparison(&name_ref, window, cx);
                                 }

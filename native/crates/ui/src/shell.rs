@@ -296,6 +296,8 @@ pub struct Shell {
     clone_github_tab: bool,
     /// The Preferences select whose option list is open.
     open_select: Option<Key>,
+    /// The branch chosen in the merge, squash or rebase dialog, with its comparison.
+    merge_choice: Option<operations::MergeChoice>,
     settings_tab: repository_settings::SettingsTab,
     ignore: repository_settings::IgnoreEditor,
     create_readme: bool,
@@ -624,6 +626,7 @@ impl Shell {
             clone_credentials: false,
             clone_github_tab: false,
             open_select: None,
+            merge_choice: None,
             settings_tab: repository_settings::SettingsTab::Remote,
             ignore: repository_settings::IgnoreEditor::new(window, cx),
             create_readme: false,
@@ -1164,6 +1167,7 @@ impl Shell {
             self.github.take();
         }
         self.overlay = Some(overlay);
+        self.merge_choice = None;
         if overlay != Overlay::RowMenu {
             self.row_menu = None;
         }

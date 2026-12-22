@@ -296,6 +296,139 @@ impl Shell {
         }
     }
 
+    /// Desktop's choose-branch dialogs select a branch first and show what the operation will
+    /// do in the footer, from the branch comparison.
+    pub(super) fn choose_merge_branch(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(
+            self.overlay,
+            Some(Overlay::MergeBranches | Overlay::SquashBranches | Overlay::RebaseBranches)
+        ) || self
+            .merge_choice
+            .as_ref()
+            .is_some_and(|choice| choice.name == name)
+        {
+            return;
+        }
+        let Some(inspection) = self.inspection() else {
+            return;
+        };
+        let (Some(head), Some(reference)) = (
+            inspection.status.head.clone(),
+            inspection
+                .refs
+                .iter()
+                .find(|reference| reference.name == name)
+                .cloned(),
+        ) else {
+            return;
+        };
+        let registration = self.active.and_then(|id| self.registration(id)).cloned();
+        let service = self
+            .services
+            .repositories
+            .as_ref()
+            .map(|access| Arc::clone(&access.service));
+        let (Some(registration), Some(service)) = (registration, service) else {
+            return;
+        };
+        let range = desktop_core::ComparisonRange {
+            head,
+            branch: name.into(),
+            base: reference.object.clone(),
+        };
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        let worker = cx.background_spawn(async move {
+            service
+                .compare(&registration, &range, &worker_cancel)
+                .map(|result| (result.ahead.0, result.behind.0))
+                .map_err(|error| match error {
+                    desktop_core::HistoryReadError::Failed(message) => message,
+                    desktop_core::HistoryReadError::Stale => {
+                        "The repository changed. Choose the branch again.".to_owned()
+                    }
+                })
+        });
+        let chosen = name.to_owned();
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            let result = worker.await;
+            let _ = weak.update(cx, |shell, cx| {
+                if let Some(choice) = &mut shell.merge_choice
+                    && choice.name == chosen
+                {
+                    choice.counts = Some(result);
+                    choice.task = None;
+                    cx.notify();
+                }
+            });
+        });
+        self.merge_choice = Some(MergeChoice {
+            name: name.to_owned(),
+            counts: None,
+            task: Some((task, cancel)),
+        });
+        cx.notify();
+    }
+
+    /// The footer line of the choose-branch dialog, in Desktop's wording.
+    pub(super) fn merge_choice_status(&self, overlay: Overlay) -> Option<(String, bool)> {
+        let choice = self.merge_choice.as_ref()?;
+        let current = self.current_branch_label();
+        let branch = choice
+            .name
+            .strip_prefix("refs/heads/")
+            .or_else(|| choice.name.strip_prefix("refs/remotes/"))
+            .unwrap_or(&choice.name);
+        let rebase = overlay == Overlay::RebaseBranches;
+        let plural = |count: u64| if count == 1 { "commit" } else { "commits" };
+        Some(match &choice.counts {
+            None => (
+                format!(
+                    "Checking for ability to {} automatically…",
+                    if rebase { "rebase" } else { "merge" }
+                ),
+                false,
+            ),
+            Some(Err(message)) => (message.clone(), false),
+            Some(Ok((ahead, behind))) if rebase && *behind > 0 && *ahead > 0 => (
+                format!(
+                    "This will update {current} by applying its {ahead} {} on top of {branch}",
+                    plural(*ahead)
+                ),
+                true,
+            ),
+            Some(Ok((_, behind))) if !rebase && *behind > 0 => (
+                format!(
+                    "This will merge {behind} {} from {branch} into {current}",
+                    plural(*behind)
+                ),
+                true,
+            ),
+            Some(Ok(_)) => (
+                format!("{current} is already up to date with {branch}"),
+                false,
+            ),
+        })
+    }
+
+    pub(super) fn confirm_merge_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(overlay) = self.overlay else {
+            return;
+        };
+        if self
+            .merge_choice_status(overlay)
+            .is_some_and(|(_, ready)| ready)
+            && let Some(name) = self.merge_choice.as_ref().map(|choice| choice.name.clone())
+        {
+            self.preview_merge_branch(&name, window, cx);
+        }
+    }
+
     pub(super) fn preview_merge_branch(
         &mut self,
         name: &str,
@@ -577,4 +710,11 @@ impl Shell {
         }));
         cx.notify();
     }
+}
+
+pub(super) struct MergeChoice {
+    pub name: String,
+    /// Commits the current branch has that the chosen one lacks, and the reverse.
+    pub counts: Option<Result<(u64, u64), String>>,
+    task: Option<(Task<()>, CancelToken)>,
 }

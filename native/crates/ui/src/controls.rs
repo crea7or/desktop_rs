@@ -984,6 +984,82 @@ pub fn status(
         .child(gpui::Text::new_inaccessible(message))
 }
 
+/// Desktop's banner kinds: a completed action, work in progress, or a failure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AppBannerKind {
+    Success,
+    Info,
+    Progress,
+    Error,
+}
+
+impl AppBannerKind {
+    /// Notices ending in an ellipsis describe work still running; a notice that reports a
+    /// completed Git action is a success; any other notice is information.
+    pub(crate) fn of_notice(message: &str, succeeded: bool) -> Self {
+        if message.trim_end().ends_with('…') {
+            Self::Progress
+        } else if succeeded {
+            Self::Success
+        } else {
+            Self::Info
+        }
+    }
+}
+
+/// A banner's dismiss handler.
+pub(crate) type AppBannerDismiss = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Desktop's app banner: a 30px strip under the toolbar with a coloured icon, the message,
+/// optional actions and a dismiss button. It keeps `status`'s live-region semantics.
+pub(crate) fn app_banner(
+    id: &'static str,
+    kind: AppBannerKind,
+    message: impl Into<SharedString>,
+    colors: Palette,
+    dismiss: Option<AppBannerDismiss>,
+) -> Div {
+    let (icon, tint) = match kind {
+        AppBannerKind::Success => (Octicon::CHECK_CIRCLE_FILL, colors.status_new),
+        AppBannerKind::Info => (Octicon::INFO, colors.accent),
+        AppBannerKind::Progress => (Octicon::SYNC, colors.muted),
+        AppBannerKind::Error => (Octicon::ALERT, colors.alert),
+    };
+    let message = message.into();
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .min_h(px(30.))
+        .pl(px(10.))
+        .pr(px(4.))
+        .border_b_1()
+        .border_color(colors.border)
+        .child(octicon(icon, tint).flex_none())
+        .child(
+            status(id, message, kind == AppBannerKind::Error, colors)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(colors.text),
+        )
+        .when_some(dismiss, |row, dismiss| {
+            row.child(
+                icon_button(
+                    SharedString::from(format!("{id}-dismiss")),
+                    "Dismiss this message",
+                    Octicon::X,
+                    true,
+                    false,
+                    colors,
+                    dismiss,
+                )
+                .size(px(22.)),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

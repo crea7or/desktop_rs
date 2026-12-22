@@ -299,6 +299,8 @@ pub struct Shell {
     review: review::ReviewState,
     image_amount: Entity<gpui_component::slider::SliderState>,
     notice: Option<SharedString>,
+    /// The notice that reported a completed local Git action, shown as Desktop's success banner.
+    success_notice: Option<SharedString>,
     error: Option<SharedString>,
     saving: bool,
     pending_save: Option<Preferences>,
@@ -608,6 +610,7 @@ impl Shell {
             review: review::ReviewState::default(),
             image_amount,
             notice: None,
+            success_notice: None,
             error: None,
             saving: false,
             pending_save: None,

@@ -2474,13 +2474,18 @@ impl Render for Shell {
                 },
             )
             .when_some(self.notice.clone(), |el, notice| {
+                let kind = crate::controls::AppBannerKind::of_notice(
+                    &notice,
+                    self.success_notice.as_ref() == Some(&notice),
+                );
+                let dismiss = (kind != crate::controls::AppBannerKind::Progress).then(|| {
+                    Box::new(cx.listener(|this, _, _, cx| {
+                        this.notice = None;
+                        cx.notify();
+                    })) as crate::controls::AppBannerDismiss
+                });
                 el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_3()
-                        .child(status("notice", notice, false, colors))
+                    crate::controls::app_banner("notice", kind, notice, colors, dismiss)
                         .when_some(self.assisted_apply_cancel.as_ref(), |row, token| {
                             row.child(button(
                                 "cancel-assisted-apply",
@@ -2534,7 +2539,16 @@ impl Render for Shell {
                 )
             })
             .when_some(self.error.clone(), |el, error| {
-                el.child(status("error-banner", error, true, colors).px_3())
+                el.child(crate::controls::app_banner(
+                    "error-banner",
+                    crate::controls::AppBannerKind::Error,
+                    error,
+                    colors,
+                    Some(Box::new(cx.listener(|this, _, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    }))),
+                ))
             })
             .child(
                 div()

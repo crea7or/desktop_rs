@@ -1620,6 +1620,10 @@ impl Shell {
                 shell.commit_publication.take();
                 shell.transfer_watch.take();
                 shell.finish_credential_prompt(window, cx);
+                let succeeded = matches!(
+                    result,
+                    LocalOutcome::Applied(_) | LocalOutcome::Undone { .. }
+                );
                 shell.notice = Some(
                     match result {
                         LocalOutcome::Applied(message) => {
@@ -1719,6 +1723,7 @@ impl Shell {
                     let result = shell.notice.take().unwrap_or_default();
                     shell.notice = Some(format!("{result} {detail}").into());
                 }
+                shell.success_notice = succeeded.then(|| shell.notice.clone()).flatten();
                 shell.refresh_pending = false;
                 shell.refresh(window, cx);
                 cx.notify();

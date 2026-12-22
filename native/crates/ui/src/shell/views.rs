@@ -1800,30 +1800,69 @@ impl Shell {
                                 ),
                         )
                         .into_any_element(),
-                    Value::TabSize(current) => field(setting.label, colors)
-                        .child(
-                            div()
-                                .id(id("-options"))
-                                .role(Role::RadioGroup)
-                                .aria_label(setting.label)
-                                .flex()
-                                .flex_wrap()
-                                .gap_1()
-                                .children(desktop_core::TAB_SIZES.map(|size| {
-                                    segment(
-                                        id(&format!("-{size}")),
-                                        format!("{}: {size}", setting.label),
-                                        size.to_string(),
-                                        current == size,
+                    Value::TabSize(current) => {
+                        // Desktop's Appearance tab picks the diff tab size from a Select.
+                        let open = self.open_select == Some(key);
+                        let shell = cx.weak_entity();
+                        let toggle: crate::controls::SelectToggle =
+                            std::rc::Rc::new(move |_, cx| {
+                                shell
+                                    .update(cx, |this, cx| {
+                                        this.open_select =
+                                            (this.open_select != Some(key)).then_some(key);
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            });
+                        let options = desktop_core::TAB_SIZES.map(|size| {
+                            crate::controls::plain_button_frame(
+                                id(&format!("-{size}")),
+                                format!("{}: {size}", setting.label),
+                                available,
+                                colors,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.open_select = None;
+                                    this.set_preference(key, Value::TabSize(size), window, cx)
+                                }),
+                            )
+                            .role(Role::ListBoxOption)
+                            .aria_selected(current == size)
+                            .w_full()
+                            .min_h(px(24.))
+                            .px_2()
+                            .border_0()
+                            .rounded_none()
+                            .hover(|s| s.bg(colors.hover))
+                            .child(
+                                div().w(px(16.)).flex_none().when(current == size, |mark| {
+                                    mark.child(octicon(Octicon::CHECK, colors.text))
+                                }),
+                            )
+                            .child(gpui::Text::new_inaccessible(size.to_string().into()))
+                            .into_any_element()
+                        });
+                        field(setting.label, colors)
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .child(crate::controls::select_box(
+                                        id("-select"),
+                                        setting.label,
+                                        current.to_string(),
+                                        open,
                                         available,
                                         colors,
-                                        set(Value::TabSize(size)),
-                                    )
-                                    .min_w(px(32.))
-                                    .px_2()
-                                })),
-                        )
-                        .into_any_element(),
+                                        toggle,
+                                    ))
+                                    .when(open, |select| {
+                                        select.child(crate::controls::select_options(
+                                            colors, options,
+                                        ))
+                                    }),
+                            )
+                            .into_any_element()
+                    }
                     Value::Strategy(current) => field(setting.label, colors)
                         .child(
                             div()
@@ -2438,6 +2477,9 @@ impl Render for Shell {
                     cx.notify();
                 } else if this.review.options_open {
                     this.review.options_open = false;
+                    cx.notify();
+                } else if this.open_select.is_some() {
+                    this.open_select = None;
                     cx.notify();
                 } else if this.overlay.is_some() && !this.quitting {
                     this.policy.resolve(false);

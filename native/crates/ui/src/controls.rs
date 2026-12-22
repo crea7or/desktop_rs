@@ -708,6 +708,76 @@ pub(crate) fn progress_bar(
         .child(div().h_full().w(gpui::relative(fraction)).bg(colors.text))
 }
 
+/// Opens or closes a `select_box`'s option list.
+pub(crate) type SelectToggle = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Desktop's `Select` (`app/src/ui/lib/select.tsx`): a bordered box showing the chosen value
+/// with a chevron. `toggle` opens or closes the caller's option list, from a click or from
+/// the accessibility Expand and Collapse actions.
+pub(crate) fn select_box(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    open: bool,
+    enabled: bool,
+    colors: Palette,
+    toggle: SelectToggle,
+) -> Stateful<Div> {
+    let click = toggle.clone();
+    let expand = toggle.clone();
+    let collapse = toggle;
+    plain_button_frame(id, label, enabled, colors, move |_, window, cx| {
+        click(window, cx)
+    })
+    .role(Role::ComboBox)
+    .aria_expanded(open)
+    .on_a11y_action(gpui::accesskit::Action::Expand, move |_, window, cx| {
+        if !open {
+            expand(window, cx)
+        }
+    })
+    .on_a11y_action(gpui::accesskit::Action::Collapse, move |_, window, cx| {
+        if open {
+            collapse(window, cx)
+        }
+    })
+    .justify_between()
+    .min_w(px(120.))
+    .px(px(8.))
+    .bg(colors.background)
+    .border_color(colors.border_strong)
+    .child(gpui::Text::new_inaccessible(value.into()))
+    .child(octicon(Octicon::TRIANGLE_DOWN, colors.muted).size(px(12.)))
+}
+
+/// The option list under an open `select_box`, anchored to its bottom-left corner.
+pub(crate) fn select_options(
+    colors: Palette,
+    options: impl IntoIterator<Item = gpui::AnyElement>,
+) -> impl IntoElement {
+    gpui::deferred(
+        gpui::anchored()
+            .anchor(gpui::Anchor::TopLeft)
+            .position_mode(gpui::AnchoredPositionMode::Local)
+            .position(gpui::point(px(0.), px(metrics::CONTROL_HEIGHT + 2.)))
+            .child(
+                div()
+                    .id("select-options")
+                    .role(Role::ListBox)
+                    .occlude()
+                    .min_w(px(120.))
+                    .py_1()
+                    .bg(colors.background)
+                    .border_1()
+                    .border_color(colors.border_strong)
+                    .rounded(px(metrics::BUTTON_RADIUS))
+                    .shadow_md()
+                    .children(options),
+            ),
+    )
+    .with_priority(1)
+}
+
 /// Desktop's danger button: a default button whose label turns red, for destructive
 /// actions such as discarding changes or deleting a branch.
 pub(crate) fn danger_button(

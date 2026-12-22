@@ -293,6 +293,8 @@ pub struct Shell {
     clone_credentials: bool,
     /// The Clone dialog shows Desktop's GitHub tab instead of its URL tab.
     clone_github_tab: bool,
+    /// The Preferences select whose option list is open.
+    open_select: Option<Key>,
     create_readme: bool,
     create_in_existing: bool,
     create_extras: local::CreateExtras,
@@ -618,6 +620,7 @@ impl Shell {
             clone_submodules: false,
             clone_credentials: false,
             clone_github_tab: false,
+            open_select: None,
             create_readme: false,
             create_in_existing: false,
             create_extras: local::CreateExtras::new(window, cx),

@@ -23,6 +23,7 @@ mod activity;
 mod app_menu;
 mod assisted;
 mod check_notifications;
+mod commit_form;
 mod copilot_settings;
 mod credentials;
 mod github;
@@ -227,8 +228,6 @@ pub struct Shell {
     /// The resolved commit author for the active repository, shown as the commit avatar.
     commit_author: Option<(RepositoryId, Option<desktop_core::IdentityPerson>)>,
     commit_author_pending: bool,
-    /// Where the commit options menu opened, while it is open.
-    commit_options_at: Option<gpui::Point<gpui::Pixels>>,
     tab: Tab,
     branch: &'static str,
     overlay: Option<Overlay>,
@@ -266,7 +265,8 @@ pub struct Shell {
     menu_focus: app_menu::MenuFocus,
     search: Entity<InputState>,
     onboarding_identity: [Entity<InputState>; 2],
-    draft: CommitDraft,
+    /// The commit form and its draft, its own entity.
+    commit: Entity<commit_form::CommitForm>,
     inactive_drafts: HashMap<RepositoryId, CommitDraft>,
     local_task: Option<Task<()>>,
     sync_operation: Option<(desktop_core::SyncKind, CancelToken)>,
@@ -485,6 +485,7 @@ impl Shell {
         let diff = cx.new(|cx| review::DiffView::new(root_focus.clone(), window, cx));
         let history = cx.new(|cx| history::HistoryView::new(diff.clone(), cx));
         let draft = CommitDraft::new(window, cx);
+        let commit = cx.new(|_| commit_form::CommitForm::new(draft));
         let wake_window = window.window_handle();
         let wake_shell = cx.weak_entity();
         let onboarding_identity = [
@@ -552,6 +553,7 @@ impl Shell {
             }),
             cx.subscribe_in(&diff, window, Self::on_diff_event),
             cx.subscribe_in(&history, window, Self::on_history_event),
+            cx.subscribe_in(&commit, window, Self::on_commit_event),
         ];
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -565,7 +567,6 @@ impl Shell {
             active: None,
             commit_author: None,
             commit_author_pending: false,
-            commit_options_at: None,
             tab: Tab::Changes,
             branch: "main",
             overlay: None,
@@ -591,7 +592,7 @@ impl Shell {
             menu_focus: app_menu::MenuFocus::new(cx),
             search,
             onboarding_identity,
-            draft,
+            commit,
             inactive_drafts: HashMap::new(),
             local_task: None,
             sync_operation: None,
@@ -872,9 +873,9 @@ impl Shell {
             }
             Command::Refresh => self.refresh(window, cx),
             Command::Submit => {
-                let summary = self.draft.summary.read(cx);
+                let summary = self.draft(cx).summary.read(cx);
                 if !summary.is_composing()
-                    && !self.draft.description.read(cx).is_composing()
+                    && !self.draft(cx).description.read(cx).is_composing()
                     && !summary.value().trim().is_empty()
                     && self.tab == Tab::Changes
                 {
@@ -930,7 +931,7 @@ impl Shell {
                 .inactive_drafts
                 .remove(&repository)
                 .unwrap_or_else(|| CommitDraft::new(window, cx));
-            let previous = std::mem::replace(&mut self.draft, next);
+            let previous = self.replace_draft(next, cx);
             if let Some(previous_id) = self.active {
                 self.inactive_drafts.insert(previous_id, previous);
             }
@@ -1391,11 +1392,12 @@ impl Shell {
         if self.overlay != Some(Overlay::ConfirmDraft) || self.quitting {
             return;
         }
-        self.draft = CommitDraft::new(window, cx);
+        let fresh = CommitDraft::new(window, cx);
+        self.replace_draft(fresh, cx);
         self.configure_spelling(cx);
         self.simulated_submissions += 1;
         self.notice = Some(format!("Simulated submission {}", self.simulated_submissions).into());
-        self.previous_focus = Some(self.draft.summary.focus_handle(cx));
+        self.previous_focus = Some(self.draft(cx).summary.focus_handle(cx));
         self.dismiss(window, cx);
     }
 
@@ -1527,13 +1529,20 @@ impl Shell {
                             .aria_toggled(toggle),
                         )
                         .child(
-                            Input::new(&self.draft.summary)
+                            Input::new(&self.draft(cx).summary)
                                 .aria_label("Commit summary")
                                 .disabled(!active),
                         )
                         .when(
                             self.settings.value(Key::CommitLength) == Value::Toggle(true)
-                                && self.draft.summary.read(cx).value().encode_utf16().count() > 50,
+                                && self
+                                    .draft(cx)
+                                    .summary
+                                    .read(cx)
+                                    .value()
+                                    .encode_utf16()
+                                    .count()
+                                    > 50,
                             |el| {
                                 el.child(status(
                                     "summary-length",
@@ -1544,14 +1553,14 @@ impl Shell {
                             },
                         )
                         .child(
-                            Textarea::new(&self.draft.description)
+                            Textarea::new(&self.draft(cx).description)
                                 .aria_label("Commit description")
                                 .disabled(!active),
                         )
                         .child(button(
                             "submit",
                             "Submit simulated draft",
-                            active && !self.draft.summary.read(cx).value().trim().is_empty(),
+                            active && !self.draft(cx).summary.read(cx).value().trim().is_empty(),
                             colors,
                             cx.listener(|this, _, window, cx| {
                                 this.run(Command::Submit, window, cx)

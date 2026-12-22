@@ -253,7 +253,7 @@ impl Shell {
                             true,
                             colors,
                             cx.listener(move |shell, _, window, cx| {
-                                shell.draft.coauthors.update(cx, |field, cx| {
+                                shell.draft(cx).coauthors.clone().update(cx, |field, cx| {
                                     let existing = field.value().to_string();
                                     if existing
                                         .split(',')

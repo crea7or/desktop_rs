@@ -44,12 +44,12 @@ impl Shell {
         let checker = (self.services.capabilities.spellcheck
             && self.settings.value(Key::Spellcheck) == Value::Toggle(true))
         .then(|| Rc::new(PreviewSpelling::default()) as Rc<dyn SpellChecker>);
-        self.draft
-            .summary
-            .update(cx, |field, cx| field.set_spell_checker(checker.clone(), cx));
-        self.draft
-            .description
-            .update(cx, |field, cx| field.set_spell_checker(checker, cx));
+        let (summary, description) = {
+            let draft = self.draft(cx);
+            (draft.summary.clone(), draft.description.clone())
+        };
+        summary.update(cx, |field, cx| field.set_spell_checker(checker.clone(), cx));
+        description.update(cx, |field, cx| field.set_spell_checker(checker, cx));
     }
 }
 

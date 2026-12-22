@@ -20,8 +20,8 @@ pub(super) struct AssistedConsent {
 
 impl Shell {
     pub(super) fn assisted_available(&self, cx: &Context<Self>) -> bool {
-        !self.draft.amend
-            && self.draft.coauthors.read(cx).value().trim().is_empty()
+        !self.draft(cx).amend
+            && self.draft(cx).coauthors.read(cx).value().trim().is_empty()
             && self.assisted_selection_available()
     }
 
@@ -65,7 +65,7 @@ impl Shell {
             registration,
             expected: inspection.status.clone(),
             selection,
-            sign_off: self.draft.sign_off,
+            sign_off: self.draft(cx).sign_off,
             source,
             snapshot_id: next_assisted_snapshot(),
         });

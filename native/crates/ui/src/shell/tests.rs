@@ -17,8 +17,8 @@ async fn component_dropdown_and_dialog_use_the_same_form_and_restore_selection(
             SelectState::new(BRANCHES.to_vec(), Some(IndexPath::default()), window, cx)
                 .searchable(true)
         });
-        let summary = shell.draft.summary.clone();
-        let description = shell.draft.description.clone();
+        let summary = shell.draft(cx).summary.clone();
+        let description = shell.draft(cx).description.clone();
         window.open_dialog(cx, {
             let selected = selected.clone();
             move |dialog, _, _| {
@@ -156,20 +156,21 @@ async fn composition_prevents_submit_and_cjk_emoji_survive_undo(cx: &mut TestApp
     shell.update_in(&mut window, |shell, window, cx| {
         assert!(matches!(shell.session.state(), SessionState::Active(..)));
         shell
-            .draft
+            .draft(cx)
             .summary
+            .clone()
             .update(cx, |state, cx| state.set_value("Fix 🧑‍💻", window, cx));
-        shell.draft.description.update(cx, |state, cx| {
+        shell.draft(cx).description.clone().update(cx, |state, cx| {
             state.set_value("First line\n", window, cx);
             state.replace_and_mark_text_in_range(None, "ni", Some(2..2), window, cx);
             assert!(state.is_composing());
         });
-        window.focus(&shell.draft.description.focus_handle(cx), cx);
+        window.focus(&shell.draft(cx).description.focus_handle(cx), cx);
     });
     window.dispatch_action(SubmitDraft);
     shell.update_in(&mut window, |shell, window, cx| {
         assert!(shell.overlay.is_none());
-        shell.draft.description.update(cx, |state, cx| {
+        shell.draft(cx).description.clone().update(cx, |state, cx| {
             state.replace_text_in_range(None, "你好", window, cx);
             assert!(!state.is_composing());
             assert!(state.value().contains("你好"));
@@ -183,10 +184,10 @@ async fn composition_prevents_submit_and_cjk_emoji_survive_undo(cx: &mut TestApp
     window.simulate_keystrokes(undo);
     shell.update_in(&mut window, |shell, _, cx| {
         assert_eq!(
-            shell.draft.description.read(cx).value().as_str(),
+            shell.draft(cx).description.read(cx).value().as_str(),
             "First line\n"
         );
-        assert_eq!(shell.draft.summary.read(cx).value().as_str(), "Fix 🧑‍💻");
+        assert_eq!(shell.draft(cx).summary.read(cx).value().as_str(), "Fix 🧑‍💻");
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("行\n👩‍💻 cafe\u{301}".into()));
     });
     let paste = if cfg!(target_os = "macos") {
@@ -197,14 +198,14 @@ async fn composition_prevents_submit_and_cjk_emoji_survive_undo(cx: &mut TestApp
     window.simulate_keystrokes(paste);
     shell.update_in(&mut window, |shell, _, cx| {
         assert_eq!(
-            shell.draft.description.read(cx).value().as_str(),
+            shell.draft(cx).description.read(cx).value().as_str(),
             "行\n👩‍💻 cafe\u{301}"
         );
     });
     window.simulate_keystrokes("backspace");
     shell.update_in(&mut window, |shell, _, cx| {
         assert_eq!(
-            shell.draft.description.read(cx).value().as_str(),
+            shell.draft(cx).description.read(cx).value().as_str(),
             "行\n👩‍💻 caf"
         );
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("👩‍💻".into()));
@@ -212,7 +213,7 @@ async fn composition_prevents_submit_and_cjk_emoji_survive_undo(cx: &mut TestApp
     window.simulate_keystrokes(paste);
     window.simulate_keystrokes("backspace");
     shell.update_in(&mut window, |shell, _, cx| {
-        assert!(shell.draft.description.read(cx).value().is_empty());
+        assert!(shell.draft(cx).description.read(cx).value().is_empty());
     });
     window.dispatch_action(SubmitDraft);
     shell.update_in(&mut window, |shell, window, cx| {
@@ -220,8 +221,8 @@ async fn composition_prevents_submit_and_cjk_emoji_survive_undo(cx: &mut TestApp
         shell.simulate_submission(window, cx);
         shell.simulate_submission(window, cx);
         assert_eq!(shell.simulated_submissions, 1);
-        assert!(shell.draft.summary.read(cx).value().is_empty());
-        assert!(shell.draft.description.read(cx).value().is_empty());
+        assert!(shell.draft(cx).summary.read(cx).value().is_empty());
+        assert!(shell.draft(cx).description.read(cx).value().is_empty());
     });
 }
 
@@ -232,24 +233,31 @@ async fn draft_follows_repository_and_survives_refresh(cx: &mut TestAppContext) 
         let first = RepositoryId(1);
         let second = RepositoryId(2);
         shell.load(first, window, cx);
-        let first_editor = shell.draft.summary.clone();
+        let first_editor = shell.draft(cx).summary.clone();
         first_editor.update(cx, |editor, cx| editor.set_value("First draft", window, cx));
         shell.load(first, window, cx);
-        assert_eq!(shell.draft.summary, first_editor);
+        assert_eq!(shell.draft(cx).summary, first_editor);
 
         shell.load(second, window, cx);
-        assert!(shell.draft.summary.read(cx).value().is_empty());
-        shell.draft.description.update(cx, |editor, cx| {
-            editor.set_value("Second draft", window, cx);
-        });
+        assert!(shell.draft(cx).summary.read(cx).value().is_empty());
+        shell
+            .draft(cx)
+            .description
+            .clone()
+            .update(cx, |editor, cx| {
+                editor.set_value("Second draft", window, cx);
+            });
 
         shell.load(first, window, cx);
-        assert_eq!(shell.draft.summary, first_editor);
-        assert_eq!(shell.draft.summary.read(cx).value().as_str(), "First draft");
-        assert!(shell.draft.description.read(cx).value().is_empty());
+        assert_eq!(shell.draft(cx).summary, first_editor);
+        assert_eq!(
+            shell.draft(cx).summary.read(cx).value().as_str(),
+            "First draft"
+        );
+        assert!(shell.draft(cx).description.read(cx).value().is_empty());
         shell.load(second, window, cx);
         assert_eq!(
-            shell.draft.description.read(cx).value().as_str(),
+            shell.draft(cx).description.read(cx).value().as_str(),
             "Second draft"
         );
     });

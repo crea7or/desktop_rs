@@ -141,8 +141,8 @@ impl Shell {
     pub(super) fn open_message_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.local_commit_available()
             || !self.assisted_selection_available()
-            || self.draft.summary.read(cx).is_composing()
-            || self.draft.description.read(cx).is_composing()
+            || self.draft(cx).summary.read(cx).is_composing()
+            || self.draft(cx).description.read(cx).is_composing()
         {
             return;
         }
@@ -307,8 +307,8 @@ impl Shell {
 
     fn draft_text(&self, cx: &Context<Self>) -> DraftText {
         DraftText {
-            summary: self.draft.summary.read(cx).value().to_string(),
-            description: self.draft.description.read(cx).value().to_string(),
+            summary: self.draft(cx).summary.read(cx).value().to_string(),
+            description: self.draft(cx).description.read(cx).value().to_string(),
         }
     }
 
@@ -326,17 +326,17 @@ impl Shell {
             return;
         };
         self.dismiss(window, cx);
-        self.draft.summary.update(cx, |field, cx| {
+        self.draft(cx).summary.clone().update(cx, |field, cx| {
             field.set_value(review.suggestion.title, window, cx)
         });
-        self.draft.description.update(cx, |field, cx| {
+        self.draft(cx).description.clone().update(cx, |field, cx| {
             field.set_value(
                 review.suggestion.description.unwrap_or_default(),
                 window,
                 cx,
             )
         });
-        window.focus(&self.draft.summary.focus_handle(cx), cx);
+        window.focus(&self.draft(cx).summary.focus_handle(cx), cx);
         cx.notify();
     }
 

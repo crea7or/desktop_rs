@@ -2677,6 +2677,7 @@ impl Render for Shell {
         );
         // History reads the window's state in what follows and renders as its own entity.
         self.push_history_context(colors, cx);
+        self.push_commit_context(colors, cx);
         self.request_history_avatars(window, cx);
         self.select_default_rows(window, cx);
         if self.overlay.is_none() {

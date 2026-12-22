@@ -764,7 +764,7 @@ impl Shell {
                     .flex_1()
                     .min_h_0()
                     .child(files)
-                    .child(self.local_commit_form(active, colors, cx))
+                    .child(self.commit_form_view())
                     .into_any_element();
                 (sidebar, review)
             }

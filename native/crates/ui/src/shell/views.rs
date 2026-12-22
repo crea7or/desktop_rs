@@ -107,7 +107,7 @@ impl Shell {
             Overlay::Stashes => "Stashes",
             Overlay::StashFiles => "Stashed changes",
             Overlay::SyncActions => "Remote actions",
-            Overlay::Remotes => "Repository remotes",
+            Overlay::Remotes => "Repository settings",
             Overlay::PendingTags => "Pending remote tags",
             Overlay::RemoteEditor => "Edit repository remote",
             Overlay::Recovery => "Review interrupted Git write",
@@ -225,7 +225,7 @@ impl Shell {
             Overlay::CreateWorktree => self.create_worktree_view(colors),
             Overlay::MoveWorktree | Overlay::RemoveWorktree => self.edit_worktree_view(colors, cx),
             Overlay::RowMenu => self.row_menu_view(colors, cx),
-            Overlay::Remotes => self.remotes_view(colors, cx),
+            Overlay::Remotes => self.repository_settings_view(colors, cx),
             Overlay::PendingTags => self.pending_tags_view(colors, cx),
             Overlay::RemoteEditor => self.remote_editor_view(colors, cx),
             Overlay::Recovery => self.recovery_view(colors, cx),
@@ -245,7 +245,7 @@ impl Shell {
         let dismiss_only = primary.is_none() || primary_free(overlay);
         let width = match overlay {
             Overlay::PullRequests => 680.,
-            Overlay::Preferences => 600.,
+            Overlay::Preferences | Overlay::Remotes => 600.,
             _ => 520.,
         };
         let description = match overlay {

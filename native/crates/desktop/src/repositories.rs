@@ -891,6 +891,28 @@ impl RepositoryService for GitRepositories {
         })
         .map_err(|error| error.to_string())?
     }
+    fn ignore_file(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<Option<String>, String> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.ignore_file(&worktree))
+        })
+        .map_err(|error| error.to_string())?
+    }
+    fn save_ignore_file(
+        &self,
+        registration: &Registration,
+        original: Option<&str>,
+        text: &str,
+        cancel: &CancelToken,
+    ) -> Result<(), String> {
+        self.read_worktree(registration, cancel, |worktree| {
+            Ok::<_, Error>(self.git.save_ignore_file(&worktree, original, text, cancel))
+        })
+        .map_err(|error| error.to_string())?
+    }
     fn commit_attribution(
         &self,
         registration: &Registration,

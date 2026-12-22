@@ -369,7 +369,7 @@ impl Shell {
                     items.push(
                         self.action_item(
                             "repository-remotes",
-                            "Remotes…",
+                            "Repository settings…",
                             idle,
                             colors,
                             |this, window, cx| this.open_remotes(window, cx),

@@ -38,6 +38,56 @@ const RECOVERY_MARKER: &str = "desktop-native-index-recovery";
 type Result<T> = std::result::Result<T, String>;
 
 impl Git {
+    /// The root `.gitignore` as text, or `None` when there is none.
+    pub fn ignore_file(&self, worktree: &Worktree) -> Result<Option<String>> {
+        let bytes = read_limited(&worktree.root.join(".gitignore"), 1024 * 1024)
+            .map_err(|_| "The root .gitignore must be a regular text file under 1 MiB.")?;
+        bytes
+            .map(|bytes| {
+                String::from_utf8(bytes)
+                    .map_err(|_| "The root .gitignore is not UTF-8 text.".into())
+            })
+            .transpose()
+    }
+
+    /// Replaces the root `.gitignore`, refusing when it changed since `original` was read.
+    pub fn save_ignore_file(
+        &self,
+        worktree: &Worktree,
+        original: Option<&str>,
+        text: &str,
+        cancel: &CancelToken,
+    ) -> Result<()> {
+        if text.len() > 1024 * 1024 || text.contains('\0') {
+            return Err("The ignore rules must be text under 1 MiB.".into());
+        }
+        let ignore = worktree.root.join(".gitignore");
+        let mut prepared = tempfile::NamedTempFile::new_in(&worktree.root)
+            .map_err(|_| "Could not prepare .gitignore.")?;
+        prepared
+            .write_all(text.as_bytes())
+            .and_then(|()| prepared.as_file().sync_all())
+            .map_err(|_| "Could not save the prepared ignore rules.")?;
+        if self.ignore_file(worktree)?.as_deref() != original
+            || cancel.is_cancelled()
+            || operation(worktree).is_some()
+        {
+            return Err(
+                "The ignore file or Git operation state changed. Review and try again.".into(),
+            );
+        }
+        if original.is_some() {
+            prepared
+                .persist(&ignore)
+                .map_err(|_| "Could not update .gitignore.")?;
+        } else {
+            prepared
+                .persist_noclobber(&ignore)
+                .map_err(|_| "Could not create .gitignore. Existing files were preserved.")?;
+        }
+        Ok(())
+    }
+
     pub fn stash_files(
         &self,
         worktree: &Worktree,

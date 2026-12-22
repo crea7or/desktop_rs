@@ -36,6 +36,7 @@ mod refresh;
 mod remotes;
 mod repository_actions;
 mod repository_list;
+mod repository_settings;
 mod review;
 mod spelling;
 mod suggestions;
@@ -295,6 +296,8 @@ pub struct Shell {
     clone_github_tab: bool,
     /// The Preferences select whose option list is open.
     open_select: Option<Key>,
+    settings_tab: repository_settings::SettingsTab,
+    ignore: repository_settings::IgnoreEditor,
     create_readme: bool,
     create_in_existing: bool,
     create_extras: local::CreateExtras,
@@ -621,6 +624,8 @@ impl Shell {
             clone_credentials: false,
             clone_github_tab: false,
             open_select: None,
+            settings_tab: repository_settings::SettingsTab::Remote,
+            ignore: repository_settings::IgnoreEditor::new(window, cx),
             create_readme: false,
             create_in_existing: false,
             create_extras: local::CreateExtras::new(window, cx),

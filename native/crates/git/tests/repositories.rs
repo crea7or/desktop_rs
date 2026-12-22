@@ -1947,6 +1947,39 @@ fn native_force_push_uses_the_reviewed_remote_tip_and_preserves_protection() {
 }
 
 #[test]
+fn native_ignore_file_round_trips_and_refuses_a_changed_file() {
+    let fixture = Fixture::new();
+    let root = fixture.scratch.path();
+    fixture.run(root, &["init", "-b", "main"]);
+    let cancel = CancelToken::default();
+    let git = &fixture.git;
+    let worktree = git.discover(root, &cancel).unwrap();
+    assert_eq!(git.ignore_file(&worktree).unwrap(), None);
+    git.save_ignore_file(&worktree, None, "*.log\n", &cancel)
+        .unwrap();
+    assert_eq!(
+        git.ignore_file(&worktree).unwrap().as_deref(),
+        Some("*.log\n")
+    );
+    assert!(
+        git.save_ignore_file(&worktree, None, "*.tmp\n", &cancel)
+            .is_err()
+    );
+    fs::write(root.join(".gitignore"), "edited elsewhere\n").unwrap();
+    assert!(
+        git.save_ignore_file(&worktree, Some("*.log\n"), "*.tmp\n", &cancel)
+            .is_err()
+    );
+    assert_eq!(
+        fs::read(root.join(".gitignore")).unwrap(),
+        b"edited elsewhere\n"
+    );
+    git.save_ignore_file(&worktree, Some("edited elsewhere\n"), "*.tmp\n", &cancel)
+        .unwrap();
+    assert_eq!(fs::read(root.join(".gitignore")).unwrap(), b"*.tmp\n");
+}
+
+#[test]
 fn native_reset_keeps_working_bytes_and_retains_the_old_tip() {
     use desktop_core::{LocalAction, LocalOutcome, LocalRequest, ObjectId};
     let fixture = Fixture::new();

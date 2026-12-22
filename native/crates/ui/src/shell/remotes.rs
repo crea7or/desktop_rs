@@ -1188,6 +1188,10 @@ impl Shell {
         }
         self.remote_inventory = None;
         self.remote_preferences = None;
+        if self.overlay != Some(Overlay::Remotes) {
+            self.settings_tab = repository_settings::SettingsTab::Remote;
+            self.ignore.original = None;
+        }
         self.open(Overlay::Remotes, window, cx);
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();

@@ -314,6 +314,24 @@ pub trait RepositoryService: Send + Sync {
     ) -> Result<Vec<crate::StashFile>, String> {
         Err("Stash inspection is unavailable.".into())
     }
+    /// The root `.gitignore`, or `None` when the repository has none.
+    fn ignore_file(
+        &self,
+        _registration: &Registration,
+        _cancel: &CancelToken,
+    ) -> Result<Option<String>, String> {
+        Err("Ignored files are unavailable.".into())
+    }
+    /// Replaces the root `.gitignore` with `text`, refusing when it no longer matches `original`.
+    fn save_ignore_file(
+        &self,
+        _registration: &Registration,
+        _original: Option<&str>,
+        _text: &str,
+        _cancel: &CancelToken,
+    ) -> Result<(), String> {
+        Err("Ignored files are unavailable.".into())
+    }
     fn commit_attribution(
         &self,
         _registration: &Registration,

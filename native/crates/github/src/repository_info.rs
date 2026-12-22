@@ -236,16 +236,40 @@ impl GitHub {
         } else {
             url.path().strip_prefix("/avatars/u/")
         };
+        // Desktop's lookup by address (`u/e?email=`) or a user id (`u/<id>`).
+        let email = (user == Some("e"))
+            .then(|| {
+                url.query_pairs()
+                    .find(|(key, _)| key == "email")
+                    .map(|(_, value)| value.into_owned())
+            })
+            .flatten()
+            .filter(|email| {
+                email.len() <= 254
+                    && email.contains('@')
+                    && !email
+                        .chars()
+                        .any(|ch| ch.is_control() || ch.is_whitespace())
+            });
         if !host_ok
             || !url.username().is_empty()
             || url.password().is_some()
             || url.fragment().is_some()
-            || !user
-                .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+            || !(email.is_some()
+                || user.is_some_and(|id| {
+                    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+                }))
         {
             return Err(rejected());
         }
-        url.set_query(Some("s=64"));
+        url.set_query(None);
+        {
+            let mut query = url.query_pairs_mut();
+            if let Some(email) = &email {
+                query.append_pair("email", email);
+            }
+            query.append_pair("s", "64");
+        }
         let response = self.curl.send_with_accept(
             Request {
                 url: &url,

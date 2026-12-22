@@ -123,6 +123,7 @@ pub enum Key {
     CommitLength,
     Spellcheck,
     RepositoryIndicators,
+    AuthorAvatars,
     Worktrees,
     ChangesWhitespace,
     HistoryWhitespace,
@@ -175,7 +176,7 @@ impl Setting {
 
 impl Key {
     /// Every setting, in the order Preferences lists them.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Theme,
         Self::PromptDiscard,
         Self::PromptRemove,
@@ -199,6 +200,7 @@ impl Key {
         Self::CommitLength,
         Self::Spellcheck,
         Self::RepositoryIndicators,
+        Self::AuthorAvatars,
         Self::Worktrees,
         Self::ChangesWhitespace,
         Self::HistoryWhitespace,
@@ -347,6 +349,15 @@ impl Key {
             ),
             RepositoryIndicators => (
                 "Show status icons in the repository list",
+                Advanced,
+                Scope::Profile,
+                None,
+                Toggle(true),
+            ),
+            // Desktop always asks GitHub for a picture by the author's email address;
+            // this lets the address stay local, with initials in its place.
+            AuthorAvatars => (
+                "Show commit authors' pictures from GitHub",
                 Advanced,
                 Scope::Profile,
                 None,

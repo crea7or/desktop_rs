@@ -65,8 +65,9 @@ pub(super) struct HistoryNavigation {
     show_metadata: bool,
     author_avatar: Option<(ObjectId, Arc<gpui::RenderImage>)>,
     avatar_read: Option<CancelToken>,
-    /// Commit-list avatars by GitHub user id; `None` while loading or when unavailable.
-    pub(super) avatars: std::collections::HashMap<u64, Option<Arc<gpui::RenderImage>>>,
+    /// Commit-list avatars by their address (see [`avatar_source`]); `None` while loading
+    /// or when unavailable.
+    pub(super) avatars: std::collections::HashMap<String, Option<Arc<gpui::RenderImage>>>,
     avatar_batch: Option<CancelToken>,
 }
 
@@ -149,6 +150,8 @@ pub(super) struct HistoryContext {
     pub(super) github: Option<Arc<dyn desktop_core::GitHubService>>,
     /// The repository on GitHub, when its preferred remote is there.
     pub(super) github_repository: Option<desktop_core::GitHubRepository>,
+    /// Authors' pictures may be looked up on GitHub by email address.
+    pub(super) author_avatars: bool,
     pub(super) colors: Palette,
     pub(super) date_style: Option<crate::time::DateStyle>,
     /// The sidebar's width, where keyboard-opened menus appear.
@@ -257,6 +260,7 @@ impl HistoryView {
                 service: None,
                 github: None,
                 github_repository: None,
+                author_avatars: false,
                 colors: Palette::new(false, false),
                 date_style: None,
                 sidebar: 0.,
@@ -284,7 +288,20 @@ impl HistoryView {
 
     /// A cached commit-list avatar by GitHub user id.
     pub(super) fn avatar(&self, user: u64) -> Option<Arc<gpui::RenderImage>> {
-        self.history.avatars.get(&user).cloned().flatten()
+        self.history
+            .avatars
+            .get(&format!("{AVATARS}/u/{user}"))
+            .cloned()
+            .flatten()
+    }
+
+    /// Where the picture for `email` is read, under this repository and preference.
+    fn avatar_source(&self, email: &str) -> Option<(String, String)> {
+        avatar_source(
+            email,
+            self.context.author_avatars,
+            self.context.github_repository.as_ref(),
+        )
     }
 
     /// The selected commit has no changed files.
@@ -697,21 +714,26 @@ impl HistoryView {
         let Some(service) = self.context.github.clone() else {
             return;
         };
-        let author = self.context.author_user;
+        let author = self
+            .context
+            .author_user
+            .map(|id| (GITHUB.to_owned(), format!("{AVATARS}/u/{id}")));
         let history = if self.context.tab == Tab::History {
             self.current_history()
         } else {
             None
         };
-        let mut wanted = Vec::new();
-        for id in author.into_iter().chain(
+        let mut wanted: Vec<(String, String)> = Vec::new();
+        for source in author.into_iter().chain(
             history
                 .into_iter()
                 .flat_map(|page| page.commits.iter())
-                .filter_map(|commit| noreply_user(&commit.author_email)),
+                .filter_map(|commit| self.avatar_source(&commit.author_email)),
         ) {
-            if !self.history.avatars.contains_key(&id) && !wanted.contains(&id) {
-                wanted.push(id);
+            if !self.history.avatars.contains_key(&source.1)
+                && !wanted.iter().any(|(_, url)| *url == source.1)
+            {
+                wanted.push(source);
                 if wanted.len() == BATCH {
                     break;
                 }
@@ -720,8 +742,8 @@ impl HistoryView {
         if wanted.is_empty() {
             return;
         }
-        for id in &wanted {
-            self.history.avatars.insert(*id, None);
+        for (_, url) in &wanted {
+            self.history.avatars.insert(url.clone(), None);
         }
         let token = CancelToken::default();
         let read = token.clone();
@@ -729,16 +751,15 @@ impl HistoryView {
         let worker = cx.background_spawn(async move {
             wanted
                 .into_iter()
-                .map(|id| {
+                .map(|(origin, url)| {
                     if read.is_cancelled() {
-                        return (id, None);
+                        return (url, None);
                     }
-                    let source = format!("https://avatars.githubusercontent.com/u/{id}");
                     let image = service
-                        .avatar("https://github.com", &source, &read)
+                        .avatar(&origin, &url, &read)
                         .ok()
                         .and_then(super::image_review::decode_avatar);
-                    (id, image)
+                    (url, image)
                 })
                 .collect::<Vec<_>>()
         });
@@ -951,21 +972,20 @@ impl HistoryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Only an explicit GitHub numeric no-reply address can identify a local author
-        // without making an email lookup that sends repository data to a provider.
-        let Some(id) = noreply_user(&commit.author_email) else {
+        // A GitHub no-reply address names its user; any other address is looked up on the
+        // repository's GitHub host while the preference allows it, as Desktop does.
+        let Some((origin, source)) = self.avatar_source(&commit.author_email) else {
             return;
         };
         let Some(service) = self.context.github.clone() else {
             return;
         };
         let key = commit.id.clone();
-        let source = format!("https://avatars.githubusercontent.com/u/{id}");
         let token = CancelToken::default();
         let read = token.clone();
         self.history.avatar_read = Some(token.clone());
         let worker = cx.background_spawn(async move {
-            let bytes = service.avatar("https://github.com", &source, &read).ok()?;
+            let bytes = service.avatar(&origin, &source, &read).ok()?;
             super::image_review::decode_avatar(bytes)
         });
         cx.spawn_in(window, async move |weak, cx| {
@@ -1081,12 +1101,16 @@ impl HistoryView {
                     let offset = page.offset;
                     let cursor = self.history.selection.cursor;
                     let commits_focus = self.lists.commits.clone();
-                    let avatars: std::collections::HashMap<u64, Arc<gpui::RenderImage>> = self
+                    let avatars: std::collections::HashMap<String, Arc<gpui::RenderImage>> = self
                         .history
                         .avatars
                         .iter()
-                        .filter_map(|(id, image)| Some((*id, image.clone()?)))
+                        .filter_map(|(url, image)| Some((url.clone(), image.clone()?)))
                         .collect();
+                    let avatar_rule = (
+                        self.context.author_avatars,
+                        self.context.github_repository.clone(),
+                    );
                     let absolute_dates = self.date_style();
                     move |range, window, cx| {
                         // Desktop loads the next batch when the last rows come into view.
@@ -1156,7 +1180,8 @@ impl HistoryView {
                                 };
                                 let people = avatar_users(commit);
                                 let avatar = avatar_stack(&people, colors.background, |_, email| {
-                                    noreply_user(email).and_then(|user| avatars.get(&user).cloned())
+                                    avatar_source(email, avatar_rule.0, avatar_rule.1.as_ref())
+                                        .and_then(|(_, url)| avatars.get(&url).cloned())
                                 });
                                 let attribution = attribution(&people);
                                 let when = crate::time::display(&commit.authored_at, absolute_dates);
@@ -1457,8 +1482,9 @@ impl HistoryView {
                         .then(|| author_image.clone())
                         .flatten()
                         .or_else(|| {
-                            noreply_user(email)
-                                .and_then(|user| self.history.avatars.get(&user).cloned().flatten())
+                            self.avatar_source(email).and_then(|(_, url)| {
+                                self.history.avatars.get(&url).cloned().flatten()
+                            })
                         })
                 });
                 let meta = |id: &'static str| {
@@ -1699,34 +1725,34 @@ impl HistoryView {
             .when(
                 !matches!(&self.commit_paths, Some(Ok(paths)) if paths.is_empty()),
                 |files| {
+                    // Desktop's file-list-header: 30px, the count centred. A merge's files
+                    // are relative to its first parent, which the tooltip says.
+                    let merge = details.is_some_and(|commit| commit.parents.len() > 1);
                     files.child(
                         div()
+                            .id("commit-files-header")
                             .flex_none()
+                            .h(px(30.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .px(px(10.))
-                            .py(px(6.))
                             .border_b_1()
                             .border_color(colors.border)
                             .bg(colors.surface_alt)
-                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                            .text_color(colors.muted)
+                            .when(merge, |header| {
+                                header.tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(
+                                        "Changes relative to the first parent",
+                                    )
+                                    .build(window, cx)
+                                })
+                            })
                             .child(text!(match &self.commit_paths {
                                 Some(Ok(paths)) if paths.len() == 1 => "1 changed file".to_owned(),
                                 Some(Ok(paths)) => format!("{} changed files", paths.len()),
                                 _ => "Changed files".to_owned(),
                             })),
-                    )
-                },
-            )
-            .when(
-                details.is_some_and(|commit| commit.parents.len() > 1),
-                |files| {
-                    files.child(
-                        div()
-                            .px(px(10.))
-                            .pt_1()
-                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                            .text_color(colors.muted)
-                            .child("Relative to first parent"),
                     )
                 },
             )
@@ -2225,6 +2251,8 @@ impl Shell {
                 as Arc<dyn desktop_core::RepositoryReads>),
             github: self.services.github.clone(),
             github_repository: self.github_repository.clone(),
+            author_avatars: self.settings.value(desktop_core::Key::AuthorAvatars)
+                == desktop_core::Value::Toggle(true),
             colors: colors.unwrap_or_else(|| self.history.read(cx).context.colors),
             date_style: self.date_style(),
             sidebar: self.settings.sidebar as f32,
@@ -2495,5 +2523,75 @@ mod summary_tests {
             [23373, 12]
         );
         assert_eq!(found[0].0, 13..19);
+    }
+}
+
+const GITHUB: &str = "https://github.com";
+const AVATARS: &str = "https://avatars.githubusercontent.com";
+
+/// Where an author's picture is read: the provider origin and the picture's address, which
+/// also keys the cache. A GitHub no-reply address names its user. Any other address is looked
+/// up by email (Desktop's `u/e?email=`) on the repository's GitHub host, when `by_email`.
+pub(super) fn avatar_source(
+    email: &str,
+    by_email: bool,
+    repository: Option<&desktop_core::GitHubRepository>,
+) -> Option<(String, String)> {
+    if let Some(id) = noreply_user(email) {
+        return Some((GITHUB.to_owned(), format!("{AVATARS}/u/{id}")));
+    }
+    let repository = repository.filter(|_| by_email)?;
+    let email = email.trim().to_lowercase();
+    if email.is_empty() || !email.contains('@') {
+        return None;
+    }
+    let mut encoded = String::new();
+    for byte in email.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let url = if repository.origin == GITHUB {
+        format!("{AVATARS}/u/e?email={encoded}")
+    } else {
+        format!("{}/avatars/u/e?email={encoded}", repository.origin)
+    };
+    Some((repository.origin.clone(), url))
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::avatar_source;
+
+    #[test]
+    fn avatar_sources_follow_the_host_and_the_preference() {
+        let dotcom = desktop_core::GitHubRepository {
+            origin: "https://github.com".into(),
+            owner: "o".into(),
+            name: "r".into(),
+        };
+        let enterprise = desktop_core::GitHubRepository {
+            origin: "https://git.example.com".into(),
+            ..dotcom.clone()
+        };
+        assert_eq!(
+            avatar_source("1+me@users.noreply.github.com", false, None).map(|s| s.1),
+            Some("https://avatars.githubusercontent.com/u/1".into())
+        );
+        assert_eq!(avatar_source("A+b@Example.com", true, None), None);
+        assert_eq!(avatar_source("A+b@Example.com", false, Some(&dotcom)), None);
+        assert_eq!(
+            avatar_source("A+b@Example.com", true, Some(&dotcom)).map(|s| s.1),
+            Some("https://avatars.githubusercontent.com/u/e?email=a%2Bb%40example.com".into())
+        );
+        assert_eq!(
+            avatar_source("a@b.c", true, Some(&enterprise)),
+            Some((
+                "https://git.example.com".into(),
+                "https://git.example.com/avatars/u/e?email=a%40b.c".into()
+            ))
+        );
     }
 }

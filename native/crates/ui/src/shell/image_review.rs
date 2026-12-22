@@ -105,12 +105,19 @@ pub(super) fn decode_avatar(bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
+    // GitHub's lookup by email ignores the requested size and answers 420px.
     let mut limits = Limits::default();
-    limits.max_image_width = Some(256);
-    limits.max_image_height = Some(256);
-    limits.max_alloc = Some(1024 * 1024);
+    limits.max_image_width = Some(512);
+    limits.max_image_height = Some(512);
+    limits.max_alloc = Some(2 * 1024 * 1024);
     reader.limits(limits);
-    reader.decode().ok().map(|image| render(image.to_rgba8()))
+    let image = reader.decode().ok()?;
+    let image = if image.width() > 64 || image.height() > 64 {
+        image.thumbnail(64, 64)
+    } else {
+        image
+    };
+    Some(render(image.to_rgba8()))
 }
 
 fn composite(

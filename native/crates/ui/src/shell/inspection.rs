@@ -2538,7 +2538,13 @@ impl Shell {
             .border_b_1()
             .border_color(colors.border)
             .when(selected_count == 0, |panel| {
-                panel.child(text!("Select a commit or Shift-select a range."))
+                panel.child(crate::controls::blankslate(
+                    "no-commit-selected",
+                    crate::illustrations::empty_no_commit(),
+                    "No commit selected",
+                    Some("Select a commit or Shift-select a range."),
+                    colors,
+                ))
             })
             .when(selected_count > 1, |panel| {
                 let ids = selected

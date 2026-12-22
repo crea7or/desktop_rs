@@ -26,3 +26,5 @@ illustration!(welcome_right, "welcome-illustration-right.svg");
 illustration!(empty_no_repo, "empty-no-repo.svg");
 illustration!(empty_no_branches, "empty-no-branches.svg");
 illustration!(empty_no_pull_requests, "empty-no-pull-requests.svg");
+illustration!(empty_no_commit, "empty-no-commit.svg");
+illustration!(empty_no_file_selected, "empty-no-file-selected.svg");

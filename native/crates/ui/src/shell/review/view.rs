@@ -475,7 +475,18 @@ impl Shell {
             );
         let Some(query) = &self.review.query else {
             return panel
-                .child(text!("Select a changed file to review its diff."))
+                .child(
+                    div().flex_1().flex().items_center().justify_center().child(
+                        crate::controls::blankslate(
+                            "no-file-selected",
+                            crate::illustrations::empty_no_file_selected(),
+                            "No file selected",
+                            Some("Select a changed file to review its diff."),
+                            colors,
+                        )
+                        .w(px(360.)),
+                    ),
+                )
                 .into_any_element();
         };
         let conflicted = matches!(query, DiffQuery::Worktree { change, .. } if change.kind == desktop_core::ChangeKind::Conflicted);

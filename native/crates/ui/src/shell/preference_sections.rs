@@ -86,3 +86,57 @@ impl Shell {
         .into_any_element()
     }
 }
+
+impl Shell {
+    /// Desktop's About dialog (`app/src/ui/about`): the mark, the name and version, and links.
+    pub(super) fn about_view(&self, colors: Palette) -> gpui::AnyElement {
+        let link = |id: &'static str, label: &'static str, url: &'static str| {
+            crate::controls::link_button(id, label, true, colors, move |_, _, cx| cx.open_url(url))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .py_2()
+            .child(
+                crate::controls::octicon(crate::controls::Octicon::MARK_GITHUB, colors.text)
+                    .size(px(64.)),
+            )
+            .child(
+                div()
+                    .id("about-name")
+                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(text!("Desktop Native")),
+            )
+            .child(
+                div()
+                    .id("about-version")
+                    .text_color(colors.muted)
+                    .child(text!(format!("Version {}", env!("CARGO_PKG_VERSION")))),
+            )
+            .child(
+                div()
+                    .id("about-description")
+                    .text_color(colors.muted)
+                    .child(text!("A native port of GitHub Desktop.")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(link(
+                        "about-user-guides",
+                        "User guides",
+                        "https://docs.github.com/en/desktop",
+                    ))
+                    .child(link(
+                        "about-upstream",
+                        "GitHub Desktop on GitHub",
+                        "https://github.com/desktop/desktop",
+                    )),
+            )
+            .into_any_element()
+    }
+}

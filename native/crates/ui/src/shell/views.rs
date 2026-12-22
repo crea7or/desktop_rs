@@ -117,6 +117,7 @@ impl Shell {
             Overlay::Credentials => "Sign in to Git",
             Overlay::Error => "Action could not be completed",
             Overlay::Quit => "Quit Desktop Native?",
+            Overlay::About => "About Desktop Native",
         };
         // Desktop names the current branch in the choose-branch dialog titles.
         let title: SharedString = match overlay {
@@ -217,6 +218,7 @@ impl Shell {
                 .gap_3()
                 .child(text!("A simulated operation is active."))
                 .into_any_element(),
+            Overlay::About => self.about_view(colors),
         };
         let primary = self.dialog_primary(overlay, colors, cx);
         let dismiss_only = primary.is_none() || primary_free(overlay);

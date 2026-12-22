@@ -135,6 +135,7 @@ enum Overlay {
     Credentials,
     Error,
     Quit,
+    About,
 }
 
 #[derive(Clone, Copy)]

@@ -513,6 +513,49 @@ impl Shell {
                     )
                     .into_any_element(),
                 );
+                // Desktop's Help menu: user guides, keyboard shortcuts, then About.
+                items.push(
+                    self.action_item(
+                        "menu-user-guides",
+                        "Show User Guides",
+                        true,
+                        colors,
+                        |this, window, cx| {
+                            this.dismiss(window, cx);
+                            cx.open_url("https://docs.github.com/en/desktop");
+                        },
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+                items.push(
+                    self.action_item(
+                        "menu-keyboard-shortcuts",
+                        "Show keyboard shortcuts",
+                        true,
+                        colors,
+                        |this, window, cx| {
+                            this.dismiss(window, cx);
+                            cx.open_url(
+                                "https://docs.github.com/en/desktop/overview/keyboard-shortcuts",
+                            );
+                        },
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+                items.push(menu_separator(colors).into_any_element());
+                items.push(
+                    self.action_item(
+                        "menu-about",
+                        "About Desktop Native",
+                        true,
+                        colors,
+                        |this, window, cx| this.open(Overlay::About, window, cx),
+                        cx,
+                    )
+                    .into_any_element(),
+                );
             }
         }
         let pane = div()

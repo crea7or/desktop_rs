@@ -231,6 +231,8 @@ pub struct Shell {
     row_menu: Option<inspection::RowMenu>,
     /// The branch-foldout row whose extra actions are shown.
     expanded_reference: Option<String>,
+    /// The local branch being renamed in place in the branch foldout, with its name field.
+    branch_rename: Option<(desktop_core::Reference, Entity<InputState>, Subscription)>,
     /// Where the open branch context menu is anchored, in window coordinates.
     reference_menu_at: gpui::Point<Pixels>,
     menu_section: app_menu::MenuSection,
@@ -536,6 +538,7 @@ impl Shell {
             inspection_lists: inspection::InspectionLists::new(cx),
             row_menu: None,
             expanded_reference: None,
+            branch_rename: None,
             reference_menu_at: gpui::Point::default(),
             menu_section: app_menu::MenuSection::File,
             menu_focus: app_menu::MenuFocus::new(cx),
@@ -1172,6 +1175,7 @@ impl Shell {
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.branch_rename = None;
         if let Some(dialog) = self.credential_dialog.take() {
             dialog.cancel.cancel();
         }

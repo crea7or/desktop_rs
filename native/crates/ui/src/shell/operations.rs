@@ -331,6 +331,34 @@ impl Shell {
         );
     }
 
+    /// Desktop's drag-to-merge: a branch dropped on the current branch starts a merge review.
+    pub(super) fn merge_dropped_branch(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self
+            .inspection()
+            .filter(|inspection| {
+                inspection.operation.is_none()
+                    && inspection.status.branch.is_some()
+                    && inspection.status.head.is_some()
+            })
+            .and_then(|inspection| {
+                inspection
+                    .refs
+                    .iter()
+                    .find(|reference| reference.name == name)
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.dismiss(window, cx);
+        self.queue_operation_review(Review::Start(source, false), window, cx);
+    }
+
     pub(super) fn preview_operation_step(
         &mut self,
         step: OperationStep,

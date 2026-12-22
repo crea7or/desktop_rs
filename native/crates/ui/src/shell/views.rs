@@ -1081,6 +1081,29 @@ impl Shell {
                     // Disabled only for switching: keep the name readable.
                     row = row.opacity(0.8);
                 }
+                // Desktop's drag-to-merge: drag a branch onto the current branch.
+                if current {
+                    row = row
+                        .drag_over::<DraggedBranch>(move |style, _, _, _| {
+                            style
+                                .bg(colors.selected)
+                                .border_1()
+                                .border_color(colors.accent)
+                        })
+                        .on_drop(cx.listener(|this, dragged: &DraggedBranch, window, cx| {
+                            this.merge_dropped_branch(&dragged.name, window, cx)
+                        }));
+                } else if (local_branch.is_some() || remote_branch)
+                    && inspection.status.branch.is_some()
+                {
+                    let dragged = DraggedBranch {
+                        name: reference.name.clone(),
+                        label: label.clone(),
+                        into: inspection.status.branch.clone().unwrap_or_default(),
+                        colors,
+                    };
+                    row = row.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()));
+                }
                 let menu_name = reference.name.clone();
                 row = row
                     .on_mouse_down(
@@ -1116,7 +1139,36 @@ impl Shell {
                         .aria_expanded(expanded)
                         .aria_label(format!("Actions for {label}")),
                     );
-                list = list.child(row);
+                let renaming = self
+                    .branch_rename
+                    .as_ref()
+                    .filter(|(renamed, _, _)| renamed.name == reference.name);
+                if let Some((_, field, _)) = renaming {
+                    // Desktop's rename: the row turns into a name field; Enter renames and
+                    // Escape keeps the old name.
+                    list = list.child(
+                        div()
+                            .id(("rename-reference", index))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px(px(10.))
+                            .py_1()
+                            .child(octicon(icon, colors.muted))
+                            .child(div().flex_1().min_w_0().child(
+                                Input::new(field).aria_label(format!("New name for {label}")),
+                            ))
+                            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                                if event.keystroke.key == "escape" {
+                                    this.branch_rename = None;
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                } else {
+                    list = list.child(row);
+                }
                 if expanded {
                     let close = cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
                         this.expanded_reference = None;
@@ -1147,6 +1199,10 @@ impl Shell {
                     let track_remote = reference.clone();
                     let delete_remote = reference.clone();
                     let tag = reference.clone();
+                    let rename_target = reference.clone();
+                    let delete_target = reference.clone();
+                    let local = local_branch.is_some() && inspection.operation.is_none();
+                    let deletable = local && !current && checkout.is_none();
                     let mut menu = div()
                         .id(("reference-action-strip", index))
                         .role(Role::Menu)
@@ -1184,6 +1240,36 @@ impl Shell {
                                 ))
                             }),
                         ));
+                    if local {
+                        let delete_label = label.clone();
+                        menu = menu
+                            .child(menu_separator(colors))
+                            .child(item(
+                                ("rename-branch", index),
+                                "Rename…",
+                                checkout.is_none() || current,
+                                false,
+                                Box::new(move |this, window, cx| {
+                                    this.start_branch_rename(rename_target.clone(), window, cx)
+                                }),
+                            ))
+                            .child(item(
+                                ("delete-branch", index),
+                                "Delete…",
+                                deletable,
+                                true,
+                                Box::new(move |this, window, cx| {
+                                    this.confirm_local(
+                                        LocalAction::DeleteBranch(delete_target.clone()),
+                                        format!(
+                                            "Delete local branch {delete_label} if Git confirms it is merged and unused."
+                                        ),
+                                        window,
+                                        cx,
+                                    )
+                                }),
+                            ));
+                    }
                     if switchable && dirty {
                         menu = menu.child(menu_separator(colors)).child(item(
                             ("stash-switch-reference", index),
@@ -1912,6 +1998,50 @@ impl Shell {
             )
     }
 
+    /// Turns a local branch row into Desktop's in-place rename field.
+    fn start_branch_rename(
+        &mut self,
+        reference: desktop_core::Reference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = reference
+            .name
+            .strip_prefix("refs/heads/")
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let field = cx.new(|cx| InputState::new(window, cx).default_value(current));
+        field.update(cx, |field, cx| field.focus(window, cx));
+        let target = reference.clone();
+        let subscription = cx.subscribe_in(
+            &field,
+            window,
+            move |this, field, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let name = field.read(cx).value().trim().to_owned();
+                    let previous = target.name.trim_start_matches("refs/heads/").to_owned();
+                    this.branch_rename = None;
+                    if !name.is_empty() && name != previous {
+                        this.confirm_local(
+                            LocalAction::RenameBranch {
+                                branch: target.clone(),
+                                name: name.clone(),
+                            },
+                            format!("Rename {previous} to {name}."),
+                            window,
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                }
+            },
+        );
+        self.branch_rename = Some((reference, field, subscription));
+        cx.notify();
+    }
+
     /// Whether the branch foldout offers Desktop's Pull requests tab.
     pub(super) fn pull_requests_available(&self) -> bool {
         self.services.github.is_some() && self.inspection().is_some()
@@ -2440,6 +2570,29 @@ impl Render for Shell {
             .when_some(self.overlay, |el, overlay| {
                 el.child(self.overlay(overlay, colors, window, cx))
             })
+    }
+}
+
+/// A branch being dragged in the branch foldout, to merge into the current branch.
+#[derive(Clone)]
+struct DraggedBranch {
+    name: String,
+    label: String,
+    into: String,
+    colors: Palette,
+}
+
+impl Render for DraggedBranch {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .bg(self.colors.surface)
+            .border_1()
+            .border_color(self.colors.accent)
+            .rounded_md()
+            .px_2()
+            .py_1()
+            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+            .child(format!("Merge {} into {}", self.label, self.into))
     }
 }
 

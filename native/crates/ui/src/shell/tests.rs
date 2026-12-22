@@ -406,6 +406,34 @@ async fn dialogs_offer_desktops_default_and_cancel_buttons(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+async fn merge_dialog_switches_operation_from_its_dropdown(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.open(Overlay::MergeBranches, window, cx);
+        // Desktop's DropdownSelectButton: the arrow opens the operations, choosing one
+        // switches the dialog and closes the list.
+        shell.dialog.merge_options_open = true;
+        shell.switch_merge_operation(Overlay::SquashBranches, window, cx);
+        assert_eq!(shell.overlay, Some(Overlay::SquashBranches));
+        assert!(!shell.dialog.merge_options_open);
+        assert_eq!(
+            shell
+                .dialog_action(Overlay::SquashBranches, cx)
+                .map(|action| action.label),
+            Some("Squash and merge")
+        );
+        shell.dialog.merge_options_open = true;
+        shell.switch_merge_operation(Overlay::SquashBranches, window, cx);
+        assert_eq!(shell.overlay, Some(Overlay::SquashBranches));
+        assert!(!shell.dialog.merge_options_open);
+        // Opening a dialog starts with the list closed.
+        shell.dialog.merge_options_open = true;
+        shell.open(Overlay::RebaseBranches, window, cx);
+        assert!(!shell.dialog.merge_options_open);
+    });
+}
+
+#[gpui::test]
 async fn options_keep_changes_only_on_save(cx: &mut TestAppContext) {
     let (shell, mut window) = open(cx).await;
     shell.update_in(&mut window, |shell, window, cx| {

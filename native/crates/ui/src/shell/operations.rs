@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls::{Octicon, metrics, octicon};
 use desktop_core::{
     CherryPickDestination, HistoryEdit, LocalAction, MergeRelation, OperationDetails,
     OperationStep, Reference, ReplayKind,
@@ -373,6 +374,228 @@ impl Shell {
     }
 
     /// The footer line of the choose-branch dialog, in Desktop's wording.
+    /// Desktop's DropdownSelectButton in the merge dialog: the chosen operation runs from the
+    /// wide part, and the arrow opens the list of operations to switch between.
+    pub(super) fn merge_operation_button(
+        &self,
+        overlay: Overlay,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let action = self.dialog_action(overlay, cx);
+        let (id, label, enabled) = action.as_ref().map_or(
+            ("confirm-local-action", "Create a merge commit", false),
+            |action| (action.id, action.label, action.enabled),
+        );
+        let run = action.map(|action| action.run);
+        let divider = colors.button_text.opacity(0.3);
+        div()
+            .id("merge-operation")
+            .relative()
+            .flex()
+            .flex_row()
+            .w_full()
+            .child(
+                crate::controls::primary_button(
+                    id,
+                    label,
+                    enabled,
+                    colors,
+                    cx.listener(move |this, _, window, cx| {
+                        if let Some(run) = run {
+                            run(this, window, cx);
+                        }
+                    }),
+                )
+                .flex_1()
+                .min_w_0()
+                .justify_center()
+                .rounded_r_none(),
+            )
+            .child(
+                crate::controls::primary_button_frame(
+                    "merge-options",
+                    "Merge options",
+                    !self.quitting,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.dialog.merge_options_open = !this.dialog.merge_options_open;
+                        cx.notify();
+                    }),
+                )
+                .aria_expanded(self.dialog.merge_options_open)
+                // Assistive technology opens and closes the menu by expanding the button.
+                .on_a11y_action(gpui::accesskit::Action::Expand, {
+                    let shell = cx.weak_entity();
+                    move |_, _, cx| {
+                        shell
+                            .update(cx, |this, cx| {
+                                this.dialog.merge_options_open = true;
+                                cx.notify();
+                            })
+                            .ok();
+                    }
+                })
+                .on_a11y_action(gpui::accesskit::Action::Collapse, {
+                    let shell = cx.weak_entity();
+                    move |_, _, cx| {
+                        shell
+                            .update(cx, |this, cx| {
+                                this.dialog.merge_options_open = false;
+                                cx.notify();
+                            })
+                            .ok();
+                    }
+                })
+                .flex_none()
+                .w(px(30.))
+                .justify_center()
+                .rounded_l_none()
+                .border_l_1()
+                .border_color(divider)
+                .child(octicon(Octicon::TRIANGLE_DOWN, colors.button_text).size(px(12.))),
+            )
+            .children(self.merge_options_menu(overlay, colors, cx))
+            .into_any_element()
+    }
+
+    fn merge_options_menu(
+        &self,
+        overlay: Overlay,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !self.dialog.merge_options_open {
+            return None;
+        }
+        // Desktop's getMergeOptions.
+        let options = [
+            (
+                Overlay::MergeBranches,
+                "Create a merge commit",
+                "The commits from the selected branch will be added to the current branch via a merge commit.",
+            ),
+            (
+                Overlay::SquashBranches,
+                "Squash and merge",
+                "The commits in the selected branch will be combined into one commit in the current branch.",
+            ),
+            (
+                Overlay::RebaseBranches,
+                "Rebase",
+                "The commits from the selected branch will be rebased and added to the current branch.",
+            ),
+        ];
+        let menu = div()
+            .id("merge-options-menu")
+            .role(Role::Menu)
+            .aria_label("Merge options")
+            .occlude()
+            .w(px(380.))
+            .py_1()
+            .flex()
+            .flex_col()
+            .rounded(px(metrics::BUTTON_RADIUS))
+            .border_1()
+            .border_color(colors.border_strong)
+            .bg(colors.background)
+            .text_color(colors.text)
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.dialog.merge_options_open = false;
+                cx.notify();
+            }))
+            .children(options.into_iter().enumerate().map(
+                |(index, (target, label, description))| {
+                    let checked = target == overlay;
+                    div()
+                        .id(("merge-option", index))
+                        .role(Role::MenuItemRadio)
+                        .aria_label(label)
+                        .aria_toggled(if checked {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                        .flex()
+                        .gap_2()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .focusable()
+                        .tab_stop(true)
+                        .cursor_pointer()
+                        .focus(|row| row.bg(colors.hover))
+                        .hover(|row| row.bg(colors.hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.switch_merge_operation(target, window, cx)
+                        }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(16.))
+                                .when(checked, |el| el.child(octicon(Octicon::CHECK, colors.text))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child(gpui::Text::new_inaccessible(label.into())),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(metrics::FONT_SIZE_SM))
+                                        .text_color(colors.muted)
+                                        .whitespace_normal()
+                                        .child(gpui::Text::new_inaccessible(description.into())),
+                                ),
+                        )
+                },
+            ));
+        // Under the button's right end, as Desktop's options list opens.
+        Some(
+            div()
+                .absolute()
+                .right_0()
+                .bottom(px(-4.))
+                .child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .anchor(gpui::Anchor::TopRight)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu),
+                    )
+                    .with_priority(2),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Switches the merge dialog to another operation, as Desktop's DropdownSelectButton
+    /// does, keeping the chosen branch and recomputing its status.
+    pub(super) fn switch_merge_operation(
+        &mut self,
+        target: Overlay,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog.merge_options_open = false;
+        if self.overlay == Some(target) {
+            cx.notify();
+            return;
+        }
+        let chosen = self.dialog.merge_choice.take().map(|choice| choice.name);
+        self.overlay = Some(target);
+        if let Some(name) = chosen {
+            self.choose_merge_branch(&name, window, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn merge_choice_status(&self, overlay: Overlay) -> Option<(String, bool)> {
         let choice = self.dialog.merge_choice.as_ref()?;
         let current = self.current_branch_label();

@@ -36,6 +36,8 @@ pub(super) struct DialogState {
     pub(super) identity_settings: Option<Result<desktop_core::CommitIdentity, String>>,
     /// The branch chosen in the merge, squash or rebase dialog, with its comparison.
     pub(super) merge_choice: Option<super::operations::MergeChoice>,
+    /// The merge dialog's operation menu (Desktop's DropdownSelectButton) is open.
+    pub(super) merge_options_open: bool,
 }
 
 impl Drop for DialogState {

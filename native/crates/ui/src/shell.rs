@@ -1192,6 +1192,7 @@ impl Shell {
         }
         self.overlay = Some(overlay);
         self.dialog.merge_choice = None;
+        self.dialog.merge_options_open = false;
         if overlay != Overlay::RowMenu {
             self.dialog.row_menu = None;
         }

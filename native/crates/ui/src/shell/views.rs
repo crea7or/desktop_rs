@@ -257,6 +257,10 @@ impl Shell {
             Overlay::About => self.about_view(colors),
         };
         let primary = self.dialog_primary(overlay, colors, cx);
+        let merge_operation = matches!(
+            overlay,
+            Overlay::MergeBranches | Overlay::SquashBranches | Overlay::RebaseBranches
+        );
         let dismiss_only = primary.is_none() || primary_free(overlay);
         let width = match overlay {
             Overlay::PullRequests => 680.,
@@ -452,10 +456,12 @@ impl Shell {
                         .p(px(20.))
                         .border_t_1()
                         .border_color(colors.border)
+                        // Desktop's merge dialog stacks the status over one full-width
+                        // DropdownSelectButton, with no Cancel.
+                        .when(merge_operation, |footer| footer.flex_col().items_stretch())
                         .when_some(
                             self.merge_choice_status(overlay),
                             |footer, (status, ready)| {
-                                // Desktop's merge status sits left of the buttons.
                                 footer.child(
                                     div()
                                         .id("merge-status")
@@ -480,22 +486,26 @@ impl Shell {
                                 )
                             },
                         )
-                        .children(primary)
-                        .child(
-                            button(
-                                "dialog-close",
-                                if dismiss_only { "Close" } else { "Cancel" },
-                                !self.quitting,
-                                colors,
-                                cx.listener(|this, _, window, cx| {
-                                    this.policy.resolve(false);
-                                    this.dismiss(window, cx);
-                                }),
+                        .when(merge_operation, |footer| {
+                            footer.child(self.merge_operation_button(overlay, colors, cx))
+                        })
+                        .when(!merge_operation, |footer| {
+                            footer.children(primary).child(
+                                button(
+                                    "dialog-close",
+                                    if dismiss_only { "Close" } else { "Cancel" },
+                                    !self.quitting,
+                                    colors,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.policy.resolve(false);
+                                        this.dismiss(window, cx);
+                                    }),
+                                )
+                                .flex_none()
+                                .min_w(px(DIALOG_BUTTON_MIN_WIDTH))
+                                .justify_center(),
                             )
-                            .flex_none()
-                            .min_w(px(DIALOG_BUTTON_MIN_WIDTH))
-                            .justify_center(),
-                        ),
+                        }),
                 ),
         };
         // A menu of the menu bar leaves the bar uncovered, so the pointer can move across the
@@ -3152,10 +3162,10 @@ const DIALOG_BUTTON_MIN_WIDTH: f32 = 120.;
 
 /// A dialog's default action; see [`Shell::dialog_action`].
 pub(super) struct DialogAction {
-    id: &'static str,
+    pub(super) id: &'static str,
     pub(super) label: &'static str,
     pub(super) enabled: bool,
-    run: fn(&mut Shell, &mut Window, &mut Context<Shell>),
+    pub(super) run: fn(&mut Shell, &mut Window, &mut Context<Shell>),
 }
 
 /// A deferred action on the shell, such as a branch context-menu item.

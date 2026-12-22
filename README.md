@@ -1,4 +1,25 @@
-# [GitHub Desktop](https://desktop.github.com)
+# Desktop Native
+
+> [!IMPORTANT]
+> **This repository is an unofficial port of [GitHub Desktop](https://github.com/desktop/desktop)**
+> from Electron to Rust and [GPUI](https://www.gpui.rs/). It is not made, endorsed or
+> supported by GitHub. Please report problems with the port here, at
+> [crea7or/desktop_rs](https://github.com/crea7or/desktop_rs/issues), not to the GitHub Desktop
+> project.
+
+- **The port** lives in [`native/`](native/). See [`native/README.md`](native/README.md) to
+  build and run it.
+- **The original Electron application** is kept in [`app/`](app/) as the reference
+  the port is checked against. It comes from
+  [desktop/desktop](https://github.com/desktop/desktop) and keeps its
+  [MIT license](LICENSE).
+
+The rest of this page is GitHub Desktop's own README, kept for reference. Its download links,
+release channels and support routes are for the original application, not for this port.
+
+---
+
+## About the original GitHub Desktop
 
 [GitHub Desktop](https://desktop.github.com/) is an open-source [Electron](https://www.electronjs.org/)-based
 GitHub app. It is written in [TypeScript](https://www.typescriptlang.org) and

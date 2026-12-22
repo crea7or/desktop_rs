@@ -122,21 +122,27 @@ impl Shell {
                 div()
                     .id("about-description")
                     .text_color(colors.muted)
-                    .child(text!("A native port of GitHub Desktop.")),
+                    .child(text!("An unofficial native port of GitHub Desktop.")),
             )
             .child(
                 div()
                     .flex()
                     .gap_3()
+                    // The port's own repository first, then the application it ports.
+                    .child(link(
+                        "about-port",
+                        "Desktop Native on GitHub",
+                        "https://github.com/crea7or/desktop_rs",
+                    ))
+                    .child(link(
+                        "about-upstream",
+                        "Original GitHub Desktop",
+                        "https://github.com/desktop/desktop",
+                    ))
                     .child(link(
                         "about-user-guides",
                         "User guides",
                         "https://docs.github.com/en/desktop",
-                    ))
-                    .child(link(
-                        "about-upstream",
-                        "GitHub Desktop on GitHub",
-                        "https://github.com/desktop/desktop",
                     )),
             )
             .into_any_element()

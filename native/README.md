@@ -1,5 +1,7 @@
 # Desktop Native preview
 
+Desktop Native is an unofficial Rust and GPUI port of [GitHub Desktop](https://github.com/desktop/desktop). It is not made, endorsed or supported by GitHub. The port's repository is [crea7or/desktop_rs](https://github.com/crea7or/desktop_rs).
+
 The Rust and GPUI preview runs beside the reference Desktop application. Open Folder accepts a local Git working tree or subfolder. The repository selector reopens saved working trees. The active repository refreshes after external changes or when the window regains focus. Changes displays Git status and file diffs. History shows up to 100 commits per page and the selected commit's changed paths. Use Previous page and Next page to navigate. History returns to page one when HEAD changes. The branch toolbar lists refs and offers switching to eligible local branches.
 
 Install Git 2.48 or newer. The preview checks an explicit `--git` override, the planned bundled Git path under `resources/git`, and absolute PATH entries in that order. Use `open [folder]`, a positional folder or `--open <folder>` to open a repository. A second invocation forwards to the existing native profile. Relative paths resolve in the invoking directory. Use `clone [-b branch] <url or owner/name>` to populate the clone review form.

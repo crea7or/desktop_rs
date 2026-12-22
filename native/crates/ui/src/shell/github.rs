@@ -2000,15 +2000,10 @@ impl Shell {
                             let current = self.is_current_pull(pull, state);
                             // Desktop's pull request row: title (dimmed for drafts), then
                             // "#N opened … by author".
-                            let opened = pull.created_at.as_deref().map(|when| {
-                                crate::time::display(
-                                    when,
-                                    matches!(
-                                        self.settings.value(desktop_core::Key::AbsoluteDates),
-                                        desktop_core::Value::Toggle(true)
-                                    ),
-                                )
-                            });
+                            let opened = pull
+                                .created_at
+                                .as_deref()
+                                .map(|when| crate::time::display(when, self.date_style()));
                             let subtitle = match &opened {
                                 Some(when) => format!("#{number} opened {when} by {}", pull.author),
                                 None => format!("#{number} by {}", pull.author),

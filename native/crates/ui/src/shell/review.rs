@@ -48,7 +48,7 @@ pub(super) struct ReviewState {
     rows: Arc<[Row]>,
     highlights: Arc<Highlights>,
     max_columns: usize,
-    included: BTreeSet<LineId>,
+    pub(super) included: BTreeSet<LineId>,
     include_anchor: Option<LineId>,
     /// A drag across the line gutter: where it started, whether it includes, and the
     /// inclusion before it began.
@@ -58,10 +58,8 @@ pub(super) struct ReviewState {
     matches: Vec<usize>,
     current_match: usize,
     scroll: UniformListScrollHandle,
-    notice: Option<&'static str>,
-    line_totals: (usize, usize),
+    pub(super) notice: Option<&'static str>,
     pub(super) options_open: bool,
-    file_actions_open: bool,
     find_open: bool,
     /// Where Desktop's diff context menu was opened, while it is open.
     pub(super) menu_at: Option<gpui::Point<gpui::Pixels>>,
@@ -89,6 +87,13 @@ impl ReviewState {
         if let Some((_, token)) = self.pending.take() {
             token.cancel();
         }
+    }
+
+    /// The loaded diff, when its lines can be chosen.
+    pub(super) fn selectable(&self) -> Option<Arc<DiffReview>> {
+        self.ready()
+            .filter(|review| review.selection_unavailable.is_none())
+            .cloned()
     }
 
     fn ready(&self) -> Option<&Arc<DiffReview>> {
@@ -303,18 +308,8 @@ impl Shell {
                     if a.document.raw() == b.document.raw() && a.selection_unavailable == b.selection_unavailable
                         && a.images == b.images);
                 if !unchanged {
-                    shell.review.line_totals = result.as_ref().map_or((0, 0), |review| {
-                        review.document.files.iter()
-                            .flat_map(|file| &file.hunks)
-                            .flat_map(|hunk| &hunk.lines)
-                            .fold((0, 0), |(added, removed), line| match line.kind {
-                                Kind::Added => (added + 1, removed),
-                                Kind::Removed => (added, removed + 1),
-                                Kind::Context => (added, removed),
-                            })
-                    });
                     shell.review.highlights = highlights;
-                    shell.review.notice = (!shell.review.included.is_empty()).then_some("The diff changed. Review line inclusion again.");
+                    shell.review.notice = None;
                     shell.review.included.clear();
                     shell.review.include_anchor = None;
                     shell.review.text_rows = None;
@@ -323,6 +318,9 @@ impl Shell {
                 shell.review.result = Some(result);
                 shell.review.stale = false;
                 shell.review.pending.take();
+                if !unchanged {
+                    shell.seed_review_inclusion();
+                }
                 if !unchanged {
                     shell.review.images.set_sources(images);
                     shell.compose_review_image(shell.review.images.amount, window, cx);
@@ -458,6 +456,7 @@ impl Shell {
             }
         }
         self.review.include_anchor = Some(id);
+        self.sync_review_inclusion();
         cx.notify();
     }
 
@@ -508,32 +507,26 @@ impl Shell {
         }
         if included != self.review.included {
             self.review.included = included;
+            self.sync_review_inclusion();
             cx.notify();
         }
         self.review.include_anchor = Some(anchor);
     }
 
-    fn include_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
-        let Some(review) = self
-            .review
-            .ready()
-            .filter(|review| review.selection_unavailable.is_none())
-            .cloned()
-        else {
+    /// Desktop's hunk handle: includes a run of changed lines, or excludes it when every
+    /// line of it is already included.
+    pub(super) fn include_run(&mut self, ids: &[LineId], cx: &mut Context<Self>) {
+        if self.review.selectable().is_none() {
             return;
-        };
-        let ids: Vec<_> = review
-            .document
-            .changed_lines()
-            .filter(|id| id.file == file && id.hunk == hunk)
-            .collect();
+        }
         if ids.iter().all(|id| self.review.included.contains(id)) {
             for id in ids {
-                self.review.included.remove(&id);
+                self.review.included.remove(id);
             }
         } else {
-            self.review.included.extend(ids);
+            self.review.included.extend(ids.iter().copied());
         }
+        self.sync_review_inclusion();
         cx.notify();
     }
 

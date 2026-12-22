@@ -50,6 +50,12 @@ impl Shell {
             // Desktop lists pull requests in the same foldout, under its second tab.
             Overlay::PullRequests => Some((px(branch_left), toolbar_top, px(480.))),
             Overlay::SyncActions => Some((px(sync_left), toolbar_top, px(210.))),
+            // Desktop's filter options popover, under the button left of the changes filter.
+            Overlay::ChangeListOptions => Some((
+                px(8.),
+                toolbar_top + px(metrics::TAB_BAR_HEIGHT + 8. + metrics::CONTROL_HEIGHT + 4.),
+                px(260.),
+            )),
             Overlay::RowMenu => self.row_menu.as_ref().map(|menu| {
                 let position = menu.position;
                 let max_top = (viewport.height - px(350.)).max(px(0.));
@@ -1556,6 +1562,10 @@ impl Shell {
                         ),
                     )
                     .when(
+                        repositories && self.services.repositories.is_some(),
+                        |row| row.child(self.add_repository_button(colors, cx)),
+                    )
+                    .when(
                         overlay == Overlay::Branches && self.inspection().is_some(),
                         |row| {
                             row.child(button(
@@ -1575,55 +1585,6 @@ impl Shell {
                     .border_color(colors.border)
                     .when(foldout, |list| list.flex_1().min_h_0().overflow_y_scroll())
                     .when(!foldout, |list| list.border_b_1()),
-            )
-            .when(
-                repositories && self.services.repositories.is_some(),
-                |panel| {
-                    let enabled =
-                        self.local_task.is_none() && !self.quitting && self.folder_prompt.is_none();
-                    panel.child(
-                        footer("picker-repository-actions")
-                            .child(
-                                button(
-                                    "picker-open-folder",
-                                    "Add existing…",
-                                    enabled,
-                                    colors,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.dismiss(window, cx);
-                                        this.run(Command::Browse, window, cx);
-                                    }),
-                                )
-                                .aria_label("Open folder…"),
-                            )
-                            .child(
-                                button(
-                                    "picker-create-repository",
-                                    "Create new…",
-                                    enabled,
-                                    colors,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.open_create_local(window, cx)
-                                    }),
-                                )
-                                .aria_label("Create repository…"),
-                            )
-                            .when(cfg!(windows), |actions| {
-                                actions.child(
-                                    button(
-                                        "picker-clone-repository",
-                                        "Clone…",
-                                        enabled,
-                                        colors,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.open_clone_local(window, cx)
-                                        }),
-                                    )
-                                    .aria_label("Clone repository…"),
-                                )
-                            }),
-                    )
-                },
             )
             .when(
                 overlay == Overlay::Branches && self.inspection().is_some(),
@@ -1754,7 +1715,7 @@ impl Shell {
                     && !(self.services.capabilities.external_tools
                         && matches!(key, Key::CustomEditor | Key::CustomShell))
             })
-            .map(|key| {
+            .map(|key| (key, {
                 let setting = key.setting();
                 let value = self.settings.value(key);
                 let available = setting.available(self.services.capabilities)
@@ -1822,69 +1783,51 @@ impl Shell {
                                 ),
                         )
                         .into_any_element(),
-                    Value::TabSize(current) => {
-                        // Desktop's Appearance tab picks the diff tab size from a Select.
-                        let open = self.open_select == Some(key);
-                        let shell = cx.weak_entity();
-                        let toggle: crate::controls::SelectToggle =
-                            std::rc::Rc::new(move |_, cx| {
-                                shell
-                                    .update(cx, |this, cx| {
-                                        this.open_select =
-                                            (this.open_select != Some(key)).then_some(key);
-                                        cx.notify();
-                                    })
-                                    .ok();
-                            });
-                        let options = desktop_core::TAB_SIZES.map(|size| {
-                            crate::controls::plain_button_frame(
-                                id(&format!("-{size}")),
-                                format!("{}: {size}", setting.label),
-                                available,
-                                colors,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.open_select = None;
-                                    this.set_preference(key, Value::TabSize(size), window, cx)
-                                }),
-                            )
-                            .role(Role::ListBoxOption)
-                            .aria_selected(current == size)
-                            .w_full()
-                            .min_h(px(24.))
-                            .px_2()
-                            .border_0()
-                            .rounded_none()
-                            .hover(|s| s.bg(colors.hover))
-                            .child(
-                                div().w(px(16.)).flex_none().when(current == size, |mark| {
-                                    mark.child(octicon(Octicon::CHECK, colors.text))
-                                }),
-                            )
-                            .child(gpui::Text::new_inaccessible(size.to_string().into()))
-                            .into_any_element()
-                        });
-                        field(setting.label, colors)
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex()
-                                    .child(crate::controls::select_box(
-                                        id("-select"),
-                                        setting.label,
-                                        current.to_string(),
-                                        open,
-                                        available,
-                                        colors,
-                                        toggle,
-                                    ))
-                                    .when(open, |select| {
-                                        select.child(crate::controls::select_options(
-                                            colors, options,
-                                        ))
-                                    }),
-                            )
-                            .into_any_element()
-                    }
+                    // Desktop's Appearance tab picks these from Selects.
+                    Value::TabSize(_) => self.preference_select(
+                        key,
+                        setting.label,
+                        &value,
+                        desktop_core::TAB_SIZES
+                            .map(|size| (Value::TabSize(size), size.to_string()))
+                            .to_vec(),
+                        available,
+                        colors,
+                        cx,
+                    ),
+                    Value::Date(_) => self.preference_select(
+                        key,
+                        setting.label,
+                        &value,
+                        desktop_core::DateFormat::ALL
+                            .map(|format| (Value::Date(format), crate::time::example_date(format)))
+                            .to_vec(),
+                        available,
+                        colors,
+                        cx,
+                    ),
+                    Value::Time(_) => self.preference_select(
+                        key,
+                        setting.label,
+                        &value,
+                        desktop_core::TimeFormat::ALL
+                            .map(|format| (Value::Time(format), crate::time::example_time(format)))
+                            .to_vec(),
+                        available,
+                        colors,
+                        cx,
+                    ),
+                    Value::Number(_) => self.preference_select(
+                        key,
+                        setting.label,
+                        &value,
+                        desktop_core::NumberFormat::ALL
+                            .map(|format| (Value::Number(format), format.example()))
+                            .to_vec(),
+                        available,
+                        colors,
+                        cx,
+                    ),
                     Value::Strategy(current) => field(setting.label, colors)
                         .child(
                             div()
@@ -1925,6 +1868,27 @@ impl Shell {
                     Value::Text(_) => field(setting.label, colors)
                         .child(muted("Unavailable on this system."))
                         .into_any_element(),
+                }
+            }))
+            .map(|(key, element)| {
+                // Desktop heads its date, time and number settings "Formatting".
+                if key == Key::DateFormat {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("formatting-heading")
+                                .role(Role::Heading)
+                                .aria_level(3)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(text!("Formatting")),
+                        )
+                        .child(element)
+                        .into_any_element()
+                } else {
+                    element
                 }
             });
         let heading = |label: &'static str| {
@@ -2366,6 +2330,241 @@ impl Shell {
         self.services.github.is_some()
             && self.inspection().is_some()
             && self.active_remote_facts().is_none_or(|facts| facts.github)
+    }
+
+    /// Desktop's `Select` for a stored preference: the current choice in a box, and the
+    /// choices in a list under it while open.
+    #[allow(clippy::too_many_arguments)]
+    fn preference_select(
+        &self,
+        key: Key,
+        label: &'static str,
+        current: &Value,
+        choices: Vec<(Value, String)>,
+        available: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let open = self.open_select == Some(key);
+        let shell = cx.weak_entity();
+        let toggle: crate::controls::SelectToggle = std::rc::Rc::new(move |_, cx| {
+            shell
+                .update(cx, |this, cx| {
+                    this.open_select = (this.open_select != Some(key)).then_some(key);
+                    cx.notify();
+                })
+                .ok();
+        });
+        let shown = choices
+            .iter()
+            .find(|(value, _)| value == current)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
+        let options = choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, (value, text))| {
+                let selected = &value == current;
+                crate::controls::plain_button_frame(
+                    ElementId::Name(format!("pref-{key:?}-{index}").into()),
+                    format!("{label}: {text}"),
+                    available,
+                    colors,
+                    cx.listener(move |this, _, window, cx| {
+                        this.open_select = None;
+                        this.set_preference(key, value.clone(), window, cx)
+                    }),
+                )
+                .role(Role::ListBoxOption)
+                .aria_selected(selected)
+                .w_full()
+                .min_h(px(24.))
+                .px_2()
+                .border_0()
+                .rounded_none()
+                .hover(|s| s.bg(colors.hover))
+                .child(div().w(px(16.)).flex_none().when(selected, |mark| {
+                    mark.child(octicon(Octicon::CHECK, colors.text))
+                }))
+                .child(gpui::Text::new_inaccessible(text.into()))
+                .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        crate::controls::field(label, colors)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .child(crate::controls::select_box(
+                        ElementId::Name(format!("pref-{key:?}-select").into()),
+                        label,
+                        shown,
+                        open,
+                        available,
+                        colors,
+                        toggle,
+                    ))
+                    .when(open, |select| {
+                        select.child(crate::controls::select_options(colors, options))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// The date and time patterns for absolute dates, when Appearance prefers them.
+    pub(super) fn date_style(&self) -> Option<crate::time::DateStyle> {
+        if self.settings.value(Key::AbsoluteDates) != Value::Toggle(true) {
+            return None;
+        }
+        let Value::Date(date) = self.settings.value(Key::DateFormat) else {
+            return None;
+        };
+        let Value::Time(time) = self.settings.value(Key::TimeFormat) else {
+            return None;
+        };
+        Some((date, time))
+    }
+
+    /// A count written in Appearance's number format, as Desktop's `formatNumber` does.
+    pub(super) fn format_count(&self, value: usize) -> String {
+        match self.settings.value(Key::NumberFormat) {
+            Value::Number(format) => format.count(value as u64),
+            _ => value.to_string(),
+        }
+    }
+
+    /// Desktop's Add button beside the repository filter: a caret button whose menu clones,
+    /// creates or adds a repository.
+    fn add_repository_button(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
+        let enabled = self.local_task.is_none() && !self.quitting && self.folder_prompt.is_none();
+        let open = self.add_repository_menu;
+        let toggle = |open: bool| {
+            move |this: &mut Self, cx: &mut Context<Self>| {
+                if this.add_repository_menu != open {
+                    this.add_repository_menu = open;
+                    cx.notify();
+                }
+            }
+        };
+        let item = |id: &'static str, label: &'static str, action: ShellAction| {
+            crate::controls::menu_item(
+                id,
+                label,
+                enabled,
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.add_repository_menu = false;
+                    action(this, window, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let mut clone_item = None;
+        if cfg!(windows) {
+            clone_item = Some(item(
+                "picker-clone-repository",
+                "Clone repository…",
+                Box::new(|this, window, cx| this.open_clone_local(window, cx)),
+            ));
+        }
+        let menu = div()
+            .id("add-repository-menu")
+            .role(Role::Menu)
+            .aria_label("Add")
+            .occlude()
+            .w(px(220.))
+            .py_1()
+            .flex()
+            .flex_col()
+            .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+            .border_1()
+            .border_color(colors.border_strong)
+            .bg(colors.background)
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                this.add_repository_menu = false;
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.add_repository_menu = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .children(clone_item)
+            .child(item(
+                "picker-create-repository",
+                "Create new repository…",
+                Box::new(|this, window, cx| this.open_create_local(window, cx)),
+            ))
+            .child(item(
+                "picker-open-folder",
+                "Add existing repository…",
+                Box::new(|this, window, cx| {
+                    this.dismiss(window, cx);
+                    this.run(Command::Browse, window, cx);
+                }),
+            ));
+        let expand = toggle(true);
+        let collapse = toggle(false);
+        let shell = cx.weak_entity();
+        let shell_collapse = cx.weak_entity();
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                crate::controls::plain_button_frame(
+                    "add-repository",
+                    "Add",
+                    enabled,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.add_repository_menu = !this.add_repository_menu;
+                        cx.notify();
+                    }),
+                )
+                .aria_expanded(open)
+                .on_a11y_action(gpui::accesskit::Action::Expand, move |_, _, cx| {
+                    shell.update(cx, |this, cx| expand(this, cx)).ok();
+                })
+                .on_a11y_action(gpui::accesskit::Action::Collapse, move |_, _, cx| {
+                    shell_collapse
+                        .update(cx, |this, cx| collapse(this, cx))
+                        .ok();
+                })
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(crate::controls::metrics::CONTROL_HEIGHT))
+                .px(px(10.))
+                .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
+                .border_1()
+                .border_color(colors.border_strong)
+                .bg(colors.surface)
+                .when(enabled, |button| button.hover(|s| s.bg(colors.hover)))
+                .child(gpui::Text::new_inaccessible("Add".into()))
+                .child(octicon(Octicon::TRIANGLE_DOWN, colors.text).size(px(12.))),
+            )
+            // The menu hangs from the button's bottom-right corner, as Desktop's does.
+            .when(open, |anchor| {
+                anchor.child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top(px(crate::controls::metrics::CONTROL_HEIGHT + 2.))
+                        .child(
+                            gpui::deferred(
+                                gpui::anchored()
+                                    .anchor(gpui::Anchor::TopRight)
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(menu),
+                            )
+                            .with_priority(1),
+                        ),
+                )
+            })
+            .into_any_element()
     }
 
     pub(super) fn active_remote_facts(&self) -> Option<RemoteFacts> {

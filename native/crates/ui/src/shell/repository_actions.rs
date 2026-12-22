@@ -153,6 +153,30 @@ impl Shell {
                 )
                 .into_any_element(),
             ),
+            // Desktop offers to publish the whole repository while it has no remote.
+            (Some(_), _)
+                if status.head.is_some()
+                    && self.services.github.is_some()
+                    && self.active_remote_facts().is_some_and(|facts| !facts.any) =>
+            {
+                Some(
+                    suggested_action(
+                        "suggested-publish-repository",
+                        "Publish your repository to GitHub".into(),
+                        Some("This repository is currently only available on your local machine. By publishing it on GitHub you can share it, and collaborate with others.".into()),
+                        format!(
+                            "Always available in the toolbar for local repositories or {}",
+                            shortcut("Ctrl+P", "⌘P")
+                        ),
+                        "Publish repository",
+                        true,
+                        active,
+                        colors,
+                        cx.listener(|shell, _, window, cx| shell.open_github_publication(window, cx)),
+                    )
+                    .into_any_element(),
+                )
+            }
             (Some(branch), _) if status.upstream.is_none() && status.head.is_some() => Some(
                 suggested_action(
                     "suggested-publish-branch",

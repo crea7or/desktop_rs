@@ -113,6 +113,19 @@ impl ChangesState {
         }
     }
 
+    /// How many changes one filter option matches on its own, as Desktop's filter options
+    /// show beside each choice.
+    pub fn count(&self, changes: &[Change], filter: ChangeFilter) -> usize {
+        changes
+            .iter()
+            .filter(|change| match filter {
+                ChangeFilter::Included => self.includes(change),
+                ChangeFilter::Excluded => !self.includes(change),
+                status => file_status(change) == Some(status),
+            })
+            .count()
+    }
+
     pub fn matches(&self, change: &Change, lower_query: &str) -> bool {
         let matches_path = lower_query.is_empty()
             || change.path.to_string().to_lowercase().contains(lower_query)

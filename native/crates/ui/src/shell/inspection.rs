@@ -1,5 +1,5 @@
 use super::*;
-use crate::controls::{change_status_icon, checkbox, metrics, path_label};
+use crate::controls::{Octicon, change_status_icon, checkbox, metrics, octicon, path_label};
 use desktop_core::{
     ChangeFilter, Commit, ComparisonSide, ConflictSide, DiffQuery, GitPath, HistoryPage,
     HistoryReadError, Inspection,
@@ -66,6 +66,8 @@ impl InspectionLists {
 #[derive(Clone)]
 enum RowMenuTarget {
     Changes,
+    /// Desktop's menu on the changes list header: discard or stash everything.
+    ChangesHeader,
     Commits,
     HistoryFile(GitPath),
 }
@@ -79,6 +81,7 @@ impl RowMenu {
     pub(super) fn title(&self) -> &'static str {
         match self.target {
             RowMenuTarget::Changes => "Changed file actions",
+            RowMenuTarget::ChangesHeader => "Changes actions",
             RowMenuTarget::Commits => "Commit actions",
             RowMenuTarget::HistoryFile(_) => "Committed file actions",
         }
@@ -279,9 +282,11 @@ impl Shell {
     }
 
     fn toggle_selected_change_inclusion(&mut self, changes: &[Change], cx: &mut Context<Self>) {
-        let include = changes.iter().any(|change| !self.changes.includes(change));
+        let include = changes
+            .iter()
+            .any(|change| !self.changes.includes(change) || self.has_partial(&change.path));
         for change in changes {
-            self.changes.include(change.path.clone(), include);
+            self.set_change_inclusion(change.path.clone(), include);
         }
         cx.notify();
     }
@@ -311,6 +316,41 @@ impl Shell {
         let active = self.local_task.is_none() && self.folder_prompt.is_none() && !self.quitting;
         let panel = div().flex().flex_col().min_w_0();
         match &menu.target {
+            RowMenuTarget::ChangesHeader => {
+                let has_changes = !inspection.status.changes.is_empty();
+                let clean_state = inspection.operation.is_none();
+                panel
+                    .when(cfg!(windows), |panel| {
+                        panel.child(self.inspection_action(
+                            "discard-all-changes",
+                            "Discard all changes…",
+                            active && has_changes && clean_state,
+                            colors,
+                            cx.listener(|this, _, window, cx| {
+                                let source = if this.inspection().is_some_and(|inspection| {
+                                    inspection.status.changes.iter().any(Change::is_staged)
+                                }) {
+                                    desktop_core::DiscardSource::Head
+                                } else {
+                                    desktop_core::DiscardSource::Index
+                                };
+                                this.dismiss_row_menu(window, cx);
+                                this.preview_discard_files(source, true, window, cx);
+                            }),
+                        ))
+                    })
+                    .child(self.inspection_action(
+                        "stash-all-changes",
+                        "Stash all changes…",
+                        active && has_changes && clean_state && inspection.status.branch.is_some(),
+                        colors,
+                        cx.listener(|this, _, window, cx| {
+                            this.dismiss_row_menu(window, cx);
+                            this.open_local_tools(window, cx);
+                        }),
+                    ))
+                    .into_any_element()
+            }
             RowMenuTarget::Changes => {
                 if let Some(change) = inspection
                     .status
@@ -1380,11 +1420,11 @@ impl Shell {
             && self.local_task.is_none();
         let (sidebar, detail) = match self.tab {
             Tab::Changes => {
-                let (files, actions) = self.change_view(inspection, active, colors, cx);
+                let files = self.change_view(inspection, active, colors, cx);
                 let review = if inspection.status.changes.is_empty() {
                     self.no_changes_view(inspection, active, colors, cx)
                 } else {
-                    self.review_view(active, colors, cx, actions)
+                    self.review_view(active, colors, cx)
                 };
                 let sidebar = div()
                     .flex()
@@ -1642,7 +1682,7 @@ impl Shell {
         active: bool,
         colors: Palette,
         cx: &Context<Self>,
-    ) -> (gpui::AnyElement, Option<gpui::AnyElement>) {
+    ) -> gpui::AnyElement {
         let changes = &inspection.status.changes;
         let query = self.changes_filter.read(cx).value();
         let view = self.changes.visible(changes, &query);
@@ -1651,16 +1691,19 @@ impl Shell {
         let selected = self.changes.focused.clone();
         let count = filtered.len();
         let total = changes.len();
-        let focused = filtered
-            .iter()
-            .map(|index| &changes[*index])
-            .find(|change| selected.as_ref() == Some(&change.path));
         let highlighted = self.changes.highlighted.clone();
         let included: Arc<[bool]> = filtered
             .iter()
             .map(|index| self.changes.includes(&changes[*index]))
             .collect();
-        let all_included = count > 0 && included.iter().all(|included| *included);
+        // Paths with only some lines chosen show Desktop's mixed box.
+        let partial_rows: Vec<bool> = filtered
+            .iter()
+            .map(|index| self.has_partial(&changes[*index].path))
+            .collect();
+        let all_included = count > 0
+            && included.iter().all(|included| *included)
+            && !partial_rows.iter().any(|partial| *partial);
         let inclusion = if all_included {
             ("✓", Toggled::True)
         } else if included.iter().any(|included| *included) {
@@ -1693,11 +1736,15 @@ impl Shell {
                                 let label = format!("{} · {}", change.description(), path);
                                 let check_path = path.clone();
                                 let check_weak = weak.clone();
-                                let checked = included[row];
+                                // Desktop's mixed box: only some lines go into the commit.
+                                let partial = included[row] && partial_rows[row];
+                                let checked = included[row] && !partial;
                                 let inclusion = checkbox(
                                     ("include-change", index),
                                     format!("Include {path} in commit"),
-                                    if checked {
+                                    if partial {
+                                        Toggled::Mixed
+                                    } else if checked {
                                         Toggled::True
                                     } else {
                                         Toggled::False
@@ -1709,7 +1756,10 @@ impl Shell {
                                             if this.overlay.is_none()
                                                 && this.command_enabled(Command::Changes)
                                             {
-                                                this.changes.include(check_path.clone(), !checked);
+                                                this.set_change_inclusion(
+                                                    check_path.clone(),
+                                                    !checked,
+                                                );
                                                 cx.notify();
                                             }
                                         });
@@ -1793,23 +1843,48 @@ impl Shell {
                 .track_scroll(&self.inspection_lists.change_scroll)
                 .size_full(),
             );
-        let files = div()
+        div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .gap_1()
             .p_2()
-            .child(
-                Input::new(&self.changes_filter)
-                    .aria_label("Filter changed paths")
-                    .disabled(!active),
-            )
+            // Desktop's filter row: the filter options button, then the path filter.
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .gap_1()
+                    .child(self.change_filter_button(active, colors, cx))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.changes_filter)
+                                .aria_label("Filter changed paths")
+                                .disabled(!active),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("changes-header")
+                    .flex()
+                    .items_center()
                     .gap_2()
+                    // Desktop's header menu: discard or stash all changes.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                            if this.can_navigate_inspection(Tab::Changes) {
+                                this.show_row_menu(
+                                    RowMenuTarget::ChangesHeader,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }),
+                    )
                     .child(checkbox(
                         "include-visible",
                         "Include visible files in commit",
@@ -1824,7 +1899,7 @@ impl Shell {
                                     .visible(&inspection.status.changes, &filter)
                                     .rows
                                 {
-                                    this.changes.include(
+                                    this.set_change_inclusion(
                                         inspection.status.changes[row].path.clone(),
                                         !all_included,
                                     );
@@ -1839,26 +1914,16 @@ impl Shell {
                             .min_w_0()
                             .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
                             .text_color(colors.muted)
-                            .child(text!(if total == 1 && count == 1 {
-                                "1 changed file".into()
-                            } else if count == total {
-                                format!("{total} changed files")
-                            } else {
-                                format!("{count} of {total} changed files")
+                            .child(text!({
+                                let number = |value: usize| self.format_count(value);
+                                if total == 1 && count == 1 {
+                                    "1 changed file".into()
+                                } else if count == total {
+                                    format!("{} changed files", number(total))
+                                } else {
+                                    format!("{} of {} changed files", number(count), number(total))
+                                }
                             })),
-                    )
-                    .child(
-                        button(
-                            "change-list-options",
-                            "…",
-                            active,
-                            colors,
-                            cx.listener(|this, _, window, cx| {
-                                this.open(Overlay::ChangeListOptions, window, cx)
-                            }),
-                        )
-                        .flex_none()
-                        .aria_label("Change list options"),
                     ),
             )
             .when(hidden_included > 0, |panel| {
@@ -1873,10 +1938,7 @@ impl Shell {
                 panel.child(text!("No paths match."))
             })
             .when(count > 0, |panel| panel.child(list))
-            .into_any_element();
-        let actions =
-            focused.map(|change| self.change_file_actions(inspection, change, active, colors, cx));
-        (files, actions)
+            .into_any_element()
     }
 
     fn inspection_action(
@@ -2138,6 +2200,94 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Desktop's filter options button: a filter icon and a caret, with a dot while any
+    /// option applies.
+    fn change_filter_button(
+        &self,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let applied = self.changes.filters.len();
+        let expanded = self.overlay == Some(Overlay::ChangeListOptions);
+        let label = if applied > 0 {
+            format!("Filter Options ({applied} applied)")
+        } else {
+            "Filter Options".to_owned()
+        };
+        crate::controls::plain_button_frame(
+            "change-filter-options",
+            label.clone(),
+            active,
+            colors,
+            cx.listener(|this, _, window, cx| {
+                if this.overlay == Some(Overlay::ChangeListOptions) {
+                    this.dismiss(window, cx);
+                } else {
+                    this.open(Overlay::ChangeListOptions, window, cx);
+                }
+            }),
+        )
+        .aria_expanded(expanded)
+        // Screen readers open and close the popover with Expand and Collapse.
+        .on_a11y_action(gpui::accesskit::Action::Expand, {
+            let shell = cx.weak_entity();
+            move |_, window, cx| {
+                shell
+                    .update(cx, |this, cx| {
+                        if this.overlay.is_none() {
+                            this.open(Overlay::ChangeListOptions, window, cx);
+                        }
+                    })
+                    .ok();
+            }
+        })
+        .on_a11y_action(gpui::accesskit::Action::Collapse, {
+            let shell = cx.weak_entity();
+            move |_, window, cx| {
+                shell
+                    .update(cx, |this, cx| {
+                        if this.overlay == Some(Overlay::ChangeListOptions) {
+                            this.dismiss(window, cx);
+                        }
+                    })
+                    .ok();
+            }
+        })
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .h(px(metrics::CONTROL_HEIGHT))
+        .px(px(6.))
+        .rounded(px(metrics::BUTTON_RADIUS))
+        .border_1()
+        .border_color(colors.border_strong)
+        .bg(colors.surface)
+        .when(active, |button| button.hover(|s| s.bg(colors.hover)))
+        .child(
+            div()
+                .relative()
+                .child(octicon(Octicon::FILTER, colors.text))
+                .when(applied > 0, |icon| {
+                    icon.child(
+                        div()
+                            .absolute()
+                            .top(px(-2.))
+                            .right(px(-3.))
+                            .size(px(7.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(colors.surface)
+                            .bg(colors.accent),
+                    )
+                }),
+        )
+        .child(octicon(Octicon::TRIANGLE_DOWN, colors.text).size(px(12.)))
+    }
+
+    /// Desktop's Filter Options popover: a header with a close button, one checkbox per
+    /// option with how many files it matches, and Clear filters while any applies.
     pub(super) fn change_list_options(
         &self,
         colors: Palette,
@@ -2146,93 +2296,101 @@ impl Shell {
         let Some(inspection) = self.inspection() else {
             return div().into_any_element();
         };
+        let changes = &inspection.status.changes;
         let active = self.local_task.is_none() && !self.quitting;
+        let options = [
+            (
+                "filter-included",
+                "Included in commit",
+                ChangeFilter::Included,
+            ),
+            (
+                "filter-excluded",
+                "Excluded from commit",
+                ChangeFilter::Excluded,
+            ),
+            ("filter-new", "New files", ChangeFilter::New),
+            ("filter-modified", "Modified files", ChangeFilter::Modified),
+            ("filter-deleted", "Deleted files", ChangeFilter::Deleted),
+        ];
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.change_filters(
-                !self.changes_filter.read(cx).value().is_empty(),
-                active,
-                colors,
-                cx,
-            ))
-            .when(
-                cfg!(windows) && !inspection.status.changes.is_empty(),
-                |panel| {
-                    panel.child(button(
-                        "discard-all-changes",
-                        "Discard all changes…",
-                        active && inspection.operation.is_none(),
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("change-filters-heading")
+                            .flex_1()
+                            .role(Role::Heading)
+                            .aria_level(3)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(text!("Filter Options")),
+                    )
+                    .child(
+                        crate::controls::icon_button(
+                            "close-change-filters",
+                            "Close",
+                            Octicon::X,
+                            true,
+                            false,
+                            colors,
+                            cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                        )
+                        .size(px(22.)),
+                    ),
+            )
+            .children(options.map(|(id, label, filter)| {
+                let on = self.changes.filters.contains(&filter);
+                let label = format!("{label} ({})", self.changes.count(changes, filter));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(checkbox(
+                        id,
+                        label.clone(),
+                        if on { Toggled::True } else { Toggled::False },
+                        active,
                         colors,
-                        cx.listener(|this, _, window, cx| {
-                            let source = if this.inspection().is_some_and(|inspection| {
-                                inspection.status.changes.iter().any(Change::is_staged)
-                            }) {
-                                desktop_core::DiscardSource::Head
-                            } else {
-                                desktop_core::DiscardSource::Index
-                            };
-                            this.dismiss(window, cx);
-                            this.preview_discard_files(source, true, window, cx);
+                        cx.listener(move |this, _, _, cx| {
+                            if this.overlay == Some(Overlay::ChangeListOptions) && !this.quitting {
+                                if !this.changes.filters.remove(&filter) {
+                                    this.changes.filters.insert(filter);
+                                }
+                                cx.notify();
+                            }
                         }),
                     ))
-                },
-            )
-            .into_any_element()
-    }
-
-    fn change_filters(
-        &self,
-        has_query: bool,
-        active: bool,
-        colors: Palette,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let mut row = div().flex().flex_wrap().gap_1();
-        for (id, label, filter) in [
-            ("filter-new", "New", ChangeFilter::New),
-            ("filter-modified", "Modified", ChangeFilter::Modified),
-            ("filter-deleted", "Deleted", ChangeFilter::Deleted),
-            ("filter-included", "Included", ChangeFilter::Included),
-            ("filter-excluded", "Excluded", ChangeFilter::Excluded),
-        ] {
-            let on = self.changes.filters.contains(&filter);
-            row = row.child(
-                button(
-                    id,
-                    label,
-                    active,
-                    colors,
-                    cx.listener(move |this, _, _, cx| {
-                        if this.overlay == Some(Overlay::ChangeListOptions) && !this.quitting {
-                            if !this.changes.filters.remove(&filter) {
-                                this.changes.filters.insert(filter);
-                            }
-                            cx.notify();
-                        }
-                    }),
+                    .child(gpui::Text::new_inaccessible(label.into()))
+            }))
+            .when(!self.changes.filters.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(colors.border)
+                        .child(button(
+                            "clear-change-filters",
+                            "Clear filters",
+                            active,
+                            colors,
+                            cx.listener(|this, _, _, cx| {
+                                if this.overlay == Some(Overlay::ChangeListOptions)
+                                    && !this.quitting
+                                {
+                                    this.changes.filters.clear();
+                                    cx.notify();
+                                }
+                            }),
+                        )),
                 )
-                .when(on, |button| button.border_color(colors.accent))
-                .aria_toggled(if on { Toggled::True } else { Toggled::False }),
-            );
-        }
-        row.when(has_query || !self.changes.filters.is_empty(), |row| {
-            row.child(button(
-                "clear-change-filters",
-                "Clear filters",
-                active,
-                colors,
-                cx.listener(|this, _, window, cx| {
-                    if this.overlay == Some(Overlay::ChangeListOptions) && !this.quitting {
-                        this.changes.filters.clear();
-                        this.changes_filter
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        cx.notify();
-                    }
-                }),
-            ))
-        })
+            })
+            .into_any_element()
     }
 
     fn history_view(
@@ -2349,10 +2507,7 @@ impl Shell {
                         .iter()
                         .filter_map(|(id, image)| Some((*id, image.clone()?)))
                         .collect();
-                    let absolute_dates = matches!(
-                        self.settings.value(Key::AbsoluteDates),
-                        Value::Toggle(true)
-                    );
+                    let absolute_dates = self.date_style();
                     move |range, window, cx| {
                         // Desktop loads the next batch when the last rows come into view.
                         if wants_more && range.end + 20 >= count {
@@ -2798,10 +2953,7 @@ impl Shell {
                     .when(expanded, |panel| {
                         let start = commit.id.clone();
                         let detach = commit.id.clone();
-                        let when = crate::time::display(
-                            &commit.authored_at,
-                            matches!(self.settings.value(Key::AbsoluteDates), Value::Toggle(true)),
-                        );
+                        let when = crate::time::display(&commit.authored_at, self.date_style());
                         panel.child(
                             div().flex().flex_col().gap_1()
                                 .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
@@ -3043,7 +3195,7 @@ impl Shell {
                                     ),
                             )
                         })
-                        .child(self.review_view(active, colors, cx, None)),
+                        .child(self.review_view(active, colors, cx)),
                 )
             });
         let commits = div()

@@ -270,6 +270,7 @@ impl Shell {
                             .filter(|review| review.selection_unavailable.is_none())
                         {
                             this.review.included = review.document.changed_lines().collect();
+                            this.sync_review_inclusion();
                             cx.notify();
                         }
                     }),
@@ -281,6 +282,7 @@ impl Shell {
                     colors,
                     cx.listener(|this, _, _, cx| {
                         this.review.included.clear();
+                        this.sync_review_inclusion();
                         cx.notify();
                     }),
                 ));
@@ -297,21 +299,13 @@ impl Shell {
                 ));
             }
             let selected = active && !self.review.included.is_empty();
-            controls = controls
-                .child(button(
-                    "commit-diff-lines",
-                    "Use selected lines for commit",
-                    selected,
-                    colors,
-                    cx.listener(|this, _, _, cx| this.use_selected_lines(cx)),
-                ))
-                .child(button(
-                    "discard-diff-lines",
-                    "Discard selected lines…",
-                    selected,
-                    colors,
-                    cx.listener(|this, _, window, cx| this.confirm_discard_lines(window, cx)),
-                ));
+            controls = controls.child(button(
+                "discard-diff-lines",
+                "Discard selected lines…",
+                selected,
+                colors,
+                cx.listener(|this, _, window, cx| this.confirm_discard_lines(window, cx)),
+            ));
         }
         let interactive = review.selection_unavailable.is_none();
         div()
@@ -435,7 +429,6 @@ impl Shell {
         active: bool,
         colors: Palette,
         cx: &Context<Self>,
-        file_actions: Option<gpui::AnyElement>,
     ) -> gpui::AnyElement {
         let panel = div()
             .id("file-review")
@@ -497,121 +490,48 @@ impl Shell {
             _ => None,
         };
         let ready = self.review.ready();
-        let (added, removed) = self.review.line_totals;
-        let mut panel = panel
-            .child(
-                div()
-                    .id("diff-header")
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_none()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                                    .truncate()
-                                    .child(text!(query.path().to_string())),
-                            )
-                            .when_some(ready, |name, review| {
-                                name.child(
-                                    div()
-                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                                        .text_color(colors.muted)
-                                        .truncate()
-                                        .child(text!(review.basis)),
-                                )
-                            }),
-                    )
-                    .when(ready.is_some() && added + removed > 0, |header| {
-                        header.child(
-                            div()
-                                .id("diff-line-totals")
-                                .role(Role::Group)
-                                .aria_label(format!(
-                                    "{added} {}, {removed} {}",
-                                    if added == 1 { "addition" } else { "additions" },
-                                    if removed == 1 {
-                                        "deletion"
-                                    } else {
-                                        "deletions"
-                                    },
-                                ))
-                                .flex_none()
-                                .flex()
-                                .gap_1()
-                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                                .child(
-                                    div()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .text_color(colors.status_new)
-                                        .child(format!("+{added}")),
-                                )
-                                .child(
-                                    div()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .text_color(colors.status_deleted)
-                                        .child(format!("−{removed}")),
-                                ),
-                        )
-                    })
-                    .when(ready.is_some(), |header| {
-                        header
-                            .child(crate::controls::icon_button(
-                                "show-diff-find",
-                                "Find in diff (Ctrl+F)",
-                                crate::controls::Octicon::SEARCH,
-                                active
-                                    && !self.review.rows.is_empty()
-                                    && ready.is_some_and(|review| review.images.is_none()),
-                                self.review.find_open,
-                                colors,
-                                cx.listener(|this, _, window, cx| this.show_diff_find(window, cx)),
-                            ))
-                            .child(self.diff_options_button(active, colors, cx))
-                    })
-                    .when(file_actions.is_some(), |header| {
-                        header.child(
-                            button(
-                                "show-file-actions",
-                                "File actions…",
-                                active,
-                                colors,
-                                cx.listener(|this, _, _, cx| {
-                                    this.review.file_actions_open = !this.review.file_actions_open;
-                                    cx.notify();
-                                }),
-                            )
-                            .when(self.review.file_actions_open, |button| {
-                                button.border_color(colors.accent)
-                            }),
-                        )
-                    })
-                    .when(self.tab == Tab::History, |header| {
-                        header.child(button(
-                            "close-history-diff",
-                            "Close diff",
-                            active,
-                            colors,
-                            cx.listener(|this, _, _, cx| {
-                                this.clear_review();
-                                cx.notify();
-                            }),
-                        ))
-                    }),
-            )
-            .when_some(
-                file_actions.filter(|_| self.review.file_actions_open),
-                |panel, actions| panel.child(actions),
-            );
+        let status_change = match query {
+            DiffQuery::Worktree { change, .. } | DiffQuery::Staged { change, .. } => Some(change),
+            _ => None,
+        };
+        // Desktop's diff header: the path, the diff options, and the file's status.
+        let mut panel = panel.child(
+            div()
+                .id("diff-header")
+                .flex()
+                .items_center()
+                .gap_2()
+                .flex_none()
+                .pb_2()
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .truncate()
+                        .child(text!(query.path().to_string())),
+                )
+                .when(ready.is_some(), |header| {
+                    header.child(self.diff_options_button(active, colors, cx))
+                })
+                .when_some(status_change, |header, change| {
+                    header.child(crate::controls::change_status_icon(change, colors))
+                })
+                .when(self.tab == Tab::History, |header| {
+                    header.child(button(
+                        "close-history-diff",
+                        "Close diff",
+                        active,
+                        colors,
+                        cx.listener(|this, _, _, cx| {
+                            this.clear_review();
+                            cx.notify();
+                        }),
+                    ))
+                }),
+        );
         if let Some([_, commit, modified, untracked]) = submodule {
             let mut details = vec!["Submodule"];
             if commit == b'C' {
@@ -784,8 +704,49 @@ impl Shell {
         }
         let mode = self.review_options();
         let eligible = review.selection_unavailable.is_none() && !mode.hide_whitespace;
-        // Two 50px line-number columns, or one per side in split view.
-        let gutter_width: f32 = if mode.split { 50. } else { 100. };
+        // Two 50px line-number columns, or one per side in split view, after Desktop's
+        // hunk handle when lines can be chosen.
+        let handle_width: f32 = if eligible { 20. } else { 0. };
+        let gutter_width: f32 = handle_width + if mode.split { 50. } else { 100. };
+        // Desktop's hunk handle spans each run of changed rows: the run of every row, and
+        // the lines of every run.
+        let (row_runs, run_lines) = {
+            let mut row_runs: Vec<Option<(usize, bool)>> =
+                Vec::with_capacity(self.review.rows.len());
+            let mut run_lines: Vec<Vec<LineId>> = Vec::new();
+            let mut previous = false;
+            for row in self.review.rows.iter() {
+                let changed: Vec<LineId> = match row {
+                    Row::Lines { left, right } => (*left)
+                        .into_iter()
+                        .chain(right.filter(|id| Some(*id) != *left))
+                        .filter(|id| {
+                            review
+                                .document
+                                .line(*id)
+                                .is_some_and(|line| line.kind != Kind::Context)
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                if changed.is_empty() {
+                    previous = false;
+                    row_runs.push(None);
+                } else {
+                    let first = !previous;
+                    if first {
+                        run_lines.push(Vec::new());
+                    }
+                    let run = run_lines.len() - 1;
+                    run_lines[run].extend(changed);
+                    row_runs.push(Some((run, first)));
+                    previous = true;
+                }
+            }
+            let row_runs: Arc<[Option<(usize, bool)>]> = row_runs.into();
+            let run_lines: Arc<[Vec<LineId>]> = run_lines.into();
+            (row_runs, run_lines)
+        };
         let rows = Arc::clone(&self.review.rows);
         let count = rows.len();
         let weak = cx.weak_entity();
@@ -964,28 +925,6 @@ impl Shell {
                                                             ),
                                                         ),
                                                     )
-                                                    .when(eligible, |row| {
-                                                        row.child(
-                                                            button(
-                                                                ("diff-hunk-selection", index),
-                                                                "Toggle hunk inclusion",
-                                                                active,
-                                                                colors,
-                                                                move |_, _, cx| {
-                                                                    let _ = weak.update(
-                                                                        cx,
-                                                                        |shell, cx| {
-                                                                            shell.include_hunk(
-                                                                                file, hunk, cx,
-                                                                            )
-                                                                        },
-                                                                    );
-                                                                },
-                                                            )
-                                                            .py_0()
-                                                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM)),
-                                                        )
-                                                    })
                                             }
                                             Row::Fold { count, .. } => {
                                                 let fold_weak = weak.clone();
@@ -1145,7 +1084,9 @@ impl Shell {
                                                             Kind::Removed => colors.diff_delete_gutter,
                                                             Kind::Context => colors.diff_gutter,
                                                         };
-                                                        let gutter = |number: String, selected: bool| {
+                                                        // Desktop marks an included line with
+                                                        // a check before its numbers.
+                                                        let gutter = |number: String, selected: bool, check: bool| {
                                                             div()
                                                                 .w(px(50.))
                                                                 .h_full()
@@ -1153,7 +1094,17 @@ impl Shell {
                                                                 .items_center()
                                                                 .justify_end()
                                                                 .flex_none()
+                                                                .pl(px(6.))
                                                                 .pr_2()
+                                                                .when(check, |gutter| {
+                                                                    gutter.justify_between().child(
+                                                                        crate::controls::octicon(
+                                                                            crate::controls::Octicon::CHECK,
+                                                                            colors.diff_selected_text,
+                                                                        )
+                                                                        .size(px(12.)),
+                                                                    )
+                                                                })
                                                                 .truncate()
                                                                 .bg(if selected {
                                                                     colors.diff_selected
@@ -1191,10 +1142,10 @@ impl Shell {
                                                             .flex_none()
                                                             .h_full()
                                                             .when(!mode.split || side == 0, |numbers| {
-                                                                numbers.child(gutter(old, on))
+                                                                numbers.child(gutter(old, on, on))
                                                             })
                                                             .when(!mode.split || side == 1, |numbers| {
-                                                                numbers.child(gutter(new, on))
+                                                                numbers.child(gutter(new, on, on && mode.split))
                                                             });
                                                         if interactive {
                                                             // Desktop's line gutter is the inclusion
@@ -1340,6 +1291,20 @@ impl Shell {
                                                     }
                                                     pane
                                                 };
+                                                let style = if eligible {
+                                                    style.child(hunk_handle(
+                                                        index,
+                                                        row_runs[index].map(|(run, first)| {
+                                                            (Arc::clone(&run_lines), run, first)
+                                                        }),
+                                                        &included,
+                                                        active,
+                                                        colors,
+                                                        weak.clone(),
+                                                    ))
+                                                } else {
+                                                    style
+                                                };
                                                 if mode.split {
                                                     style
                                                         .child(pane(*left, 0))
@@ -1360,4 +1325,84 @@ impl Shell {
             )
             .into_any_element()
     }
+}
+
+/// Every run's lines, the run of this row, and whether this row starts it.
+type HunkRun = (Arc<[Vec<LineId>]>, usize, bool);
+
+/// Desktop's hunk handle: a column beside the line numbers, blue while any line of its run
+/// is included, whose first row shows a check (all included) or a dash (some), and which
+/// includes or excludes the whole run when pressed.
+fn hunk_handle(
+    index: usize,
+    run: Option<HunkRun>,
+    included: &BTreeSet<LineId>,
+    active: bool,
+    colors: Palette,
+    weak: gpui::WeakEntity<Shell>,
+) -> gpui::AnyElement {
+    let frame = div().w(px(20.)).h_full().flex_none();
+    let Some((runs, run, first)) = run else {
+        return frame.into_any_element();
+    };
+    let lines = &runs[run];
+    let chosen = lines.iter().filter(|id| included.contains(id)).count();
+    let any = chosen > 0;
+    let all = chosen == lines.len();
+    let press = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+        let _ = weak.update(cx, |shell, cx| shell.include_run(&runs[run], cx));
+    };
+    crate::controls::plain_button_frame(
+        ("diff-hunk-handle", index),
+        if first {
+            "Include these lines in commit"
+        } else {
+            ""
+        },
+        active,
+        colors,
+        press,
+    )
+    .when(first, |handle| {
+        handle
+            .aria_toggled(if all {
+                Toggled::True
+            } else if any {
+                Toggled::Mixed
+            } else {
+                Toggled::False
+            })
+            .role(Role::CheckBox)
+    })
+    .w(px(20.))
+    .h_full()
+    .min_h(px(0.))
+    .flex_none()
+    .p_0()
+    .gap_0()
+    .justify_center()
+    .border_0()
+    .border_r_1()
+    .border_color(colors.border)
+    .rounded_none()
+    .bg(if any {
+        colors.diff_selected
+    } else {
+        colors.diff_gutter
+    })
+    .hover(|style| style.bg(colors.accent))
+    .when(first && any, |handle| {
+        handle.child(
+            crate::controls::octicon(
+                if all {
+                    crate::controls::Octicon::CHECK
+                } else {
+                    crate::controls::Octicon::DASH
+                },
+                colors.diff_selected_text,
+            )
+            .size(px(12.)),
+        )
+    })
+    .into_any_element()
 }

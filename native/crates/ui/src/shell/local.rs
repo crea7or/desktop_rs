@@ -998,27 +998,6 @@ impl Shell {
                         }),
                     ))
             })
-            .when_some(
-                self.active.and_then(|id| self.local_partials.get(&id)),
-                |panel, selections| {
-                    panel
-                        .child(text!(format!(
-                            "{} selected lines across {} files",
-                            selections
-                                .iter()
-                                .map(|selection| selection.lines.len())
-                                .sum::<usize>(),
-                            selections.len()
-                        )))
-                        .child(button(
-                            "clear-partial-commit",
-                            "Use whole files again",
-                            active,
-                            colors,
-                            cx.listener(|this, _, _, cx| this.clear_commit_lines(cx)),
-                        ))
-                },
-            )
             .when(self.services.assisted.is_some(), |form| {
                 form.child(button(
                     "assisted-commit",
@@ -1851,23 +1830,93 @@ impl Shell {
         }
     }
 
-    pub(super) fn use_selected_lines(&mut self, cx: &mut Context<Self>) {
-        if let (Some(id), Some(selection)) = (self.active, self.review.partial_selection()) {
-            let path = selection.query.path().to_string();
-            let partials = self.local_partials.entry(id).or_default();
-            partials.retain(|prior| prior.query.path() != selection.query.path());
-            partials.push(selection);
-            self.notice = Some(format!("The next commit includes only the chosen lines for {path} if that path is included.").into());
-            cx.notify();
+    /// Desktop's file checkbox: including or excluding a path takes every line of it, and
+    /// a diff showing that path follows.
+    pub(super) fn set_change_inclusion(&mut self, path: desktop_core::GitPath, include: bool) {
+        self.changes.include(path.clone(), include);
+        self.forget_partial(&path);
+        if self.review.query.as_ref().is_some_and(|query| {
+            matches!(query, DiffQuery::Worktree { .. }) && query.path() == &path
+        }) {
+            self.seed_review_inclusion();
         }
     }
 
-    pub(super) fn clear_commit_lines(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.active {
-            self.local_partials.remove(&id);
-            self.notice = Some("The next commit uses whole-file inclusion again.".into());
-            cx.notify();
+    fn forget_partial(&mut self, path: &desktop_core::GitPath) {
+        if let Some(id) = self.active
+            && let Some(partials) = self.local_partials.get_mut(&id)
+        {
+            partials.retain(|prior| prior.query.path() != path);
+            if partials.is_empty() {
+                self.local_partials.remove(&id);
+            }
         }
+    }
+
+    /// The diff's line inclusion as Desktop shows it: the file's chosen lines, every
+    /// changed line of an included file, or none.
+    pub(super) fn seed_review_inclusion(&mut self) {
+        let Some(DiffQuery::Worktree { change, .. }) = self.review.query.clone() else {
+            return;
+        };
+        let Some(review) = self.review.selectable() else {
+            return;
+        };
+        let partial = self
+            .active
+            .and_then(|id| self.local_partials.get(&id))
+            .and_then(|partials| {
+                partials
+                    .iter()
+                    .find(|partial| partial.query.path() == &change.path)
+            })
+            .map(|partial| {
+                (partial.reviewed_patch == review.document.raw()).then(|| partial.lines.clone())
+            });
+        let included = match partial {
+            Some(Some(lines)) => lines,
+            Some(None) => {
+                // The file changed since its lines were chosen: Desktop starts over with
+                // the whole file.
+                self.forget_partial(&change.path);
+                self.review.notice = Some("The diff changed. Review line inclusion again.");
+                review.document.changed_lines().collect()
+            }
+            None if self.changes.includes(&change) => review.document.changed_lines().collect(),
+            None => Default::default(),
+        };
+        self.review.included = included;
+    }
+
+    /// Desktop commits what the diff gutter shows: a file with every line included is
+    /// included whole, one with none is excluded, and any other keeps its chosen lines.
+    pub(super) fn sync_review_inclusion(&mut self) {
+        let Some(DiffQuery::Worktree { change, .. }) = self.review.query.clone() else {
+            return;
+        };
+        let Some(review) = self.review.selectable() else {
+            return;
+        };
+        self.forget_partial(&change.path);
+        let included = &self.review.included;
+        self.changes
+            .include(change.path.clone(), !included.is_empty());
+        if !included.is_empty()
+            && review
+                .document
+                .changed_lines()
+                .any(|line| !included.contains(&line))
+            && let (Some(id), Some(selection)) = (self.active, self.review.partial_selection())
+        {
+            self.local_partials.entry(id).or_default().push(selection);
+        }
+    }
+
+    /// Whether only some lines of the path go into the next commit.
+    pub(super) fn has_partial(&self, path: &desktop_core::GitPath) -> bool {
+        self.active
+            .and_then(|id| self.local_partials.get(&id))
+            .is_some_and(|partials| partials.iter().any(|partial| partial.query.path() == path))
     }
 
     pub(super) fn confirm_discard_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {

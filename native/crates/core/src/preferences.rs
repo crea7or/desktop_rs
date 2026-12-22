@@ -94,6 +94,9 @@ pub enum Value {
     Text(String),
     Theme(Theme),
     Strategy(UncommittedStrategy),
+    Date(crate::DateFormat),
+    Time(crate::TimeFormat),
+    Number(crate::NumberFormat),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -114,6 +117,9 @@ pub enum Key {
     TabSize,
     AbsoluteDates,
     UnderlineLinks,
+    DateFormat,
+    TimeFormat,
+    NumberFormat,
     CommitLength,
     Spellcheck,
     RepositoryIndicators,
@@ -156,7 +162,10 @@ impl Setting {
         match (&self.default, value) {
             (Value::Toggle(_), Value::Toggle(_))
             | (Value::Theme(_), Value::Theme(_))
-            | (Value::Strategy(_), Value::Strategy(_)) => true,
+            | (Value::Strategy(_), Value::Strategy(_))
+            | (Value::Date(_), Value::Date(_))
+            | (Value::Time(_), Value::Time(_))
+            | (Value::Number(_), Value::Number(_)) => true,
             (Value::TabSize(_), Value::TabSize(n)) => TAB_SIZES.contains(n),
             (Value::Text(_), Value::Text(text)) => text.len() <= 4096 && !text.contains('\0'),
             _ => false,
@@ -165,7 +174,8 @@ impl Setting {
 }
 
 impl Key {
-    pub const ALL: [Self; 29] = [
+    /// Every setting, in the order Preferences lists them.
+    pub const ALL: [Self; 32] = [
         Self::Theme,
         Self::PromptDiscard,
         Self::PromptRemove,
@@ -179,8 +189,12 @@ impl Key {
         Self::PromptWorktreeRemoval,
         Self::PromptMoveToApplications,
         Self::UncommittedStrategy,
-        Self::TabSize,
+        // Desktop's Formatting group, then the rest of Appearance.
+        Self::DateFormat,
+        Self::TimeFormat,
+        Self::NumberFormat,
         Self::AbsoluteDates,
+        Self::TabSize,
         Self::UnderlineLinks,
         Self::CommitLength,
         Self::Spellcheck,
@@ -282,6 +296,27 @@ impl Key {
                 Value::Strategy(crate::UncommittedStrategy::Ask),
             ),
             TabSize => ("Diff tab size", Appearance, Scope::Profile, None, Size(4)),
+            DateFormat => (
+                "Date format",
+                Appearance,
+                Scope::Profile,
+                None,
+                Value::Date(crate::DateFormat::default()),
+            ),
+            TimeFormat => (
+                "Time format",
+                Appearance,
+                Scope::Profile,
+                None,
+                Value::Time(crate::TimeFormat::default()),
+            ),
+            NumberFormat => (
+                "Number format",
+                Appearance,
+                Scope::Profile,
+                None,
+                Value::Number(crate::NumberFormat::default()),
+            ),
             AbsoluteDates => (
                 "Prefer absolute dates over relative",
                 Appearance,

@@ -247,6 +247,8 @@ pub struct Shell {
     row_menu: Option<inspection::RowMenu>,
     /// The branch-foldout row whose extra actions are shown.
     expanded_reference: Option<String>,
+    /// Desktop's Add menu beside the repository filter is open.
+    add_repository_menu: bool,
     /// The repository row whose Desktop context menu is open, and where it opened.
     repository_menu: Option<(RepositoryId, gpui::Point<gpui::Pixels>)>,
     /// Focus for the context menus that open at the pointer, so Escape reaches them.
@@ -599,6 +601,7 @@ impl Shell {
             inspection_lists: inspection::InspectionLists::new(cx),
             row_menu: None,
             expanded_reference: None,
+            add_repository_menu: false,
             repository_menu: None,
             pointer_menu_focus: cx.focus_handle(),
             branch_rename: None,
@@ -1283,6 +1286,7 @@ impl Shell {
         }
         self.overlay = None;
         self.expanded_reference = None;
+        self.add_repository_menu = false;
         self.tutorial_identity_review = None;
         self.github.take();
         self.worktree_list = None;

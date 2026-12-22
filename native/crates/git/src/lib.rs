@@ -810,9 +810,10 @@ impl Git {
             .ok_or(Error::StaleHistoryCursor)?;
         let limit = format!("--max-count={}", HISTORY_LIMIT + 1 + overlap);
         let skip = format!("--skip={skip}");
+        // Git's default order (newest commit date first), as Desktop's `git log` uses; not
+        // `--topo-order`, which lists a whole side branch before newer mainline commits.
         let mut args = vec![
             "log",
-            "--topo-order",
             "--no-decorate",
             "--no-show-signature",
             "--encoding=UTF-8",

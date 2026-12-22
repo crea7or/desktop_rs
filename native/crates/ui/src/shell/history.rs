@@ -999,6 +999,8 @@ impl HistoryView {
         if count == 0 {
             return div().into_any_element();
         }
+        // Drop targets show only during a drag, so they take no room otherwise.
+        let dragging = cx.has_active_drag();
         let selected = self.history.selection.rows.clone();
         let tags = Arc::new(self.tags());
         let can_navigate = active && self.history.task.is_none();
@@ -1033,14 +1035,14 @@ impl HistoryView {
             .aria_label("Commits")
             .track_focus(&self.lists.commits)
             .tab_stop(active)
-            .focus(|style| style.border_1().border_color(colors.accent))
             .on_key_down(cx.listener(Self::commits_key))
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .when(drag_context.is_some(), |list| list.child(
+            // Desktop has no drop row; it appears only while commits are dragged.
+            .when(drag_context.is_some() && dragging, |list| list.child(
                 div().id("history-cherry-pick-drop").flex_none().px_2().py_1()
                     .text_size(px(crate::controls::metrics::FONT_SIZE_SM)).text_color(colors.muted)
                     .role(Role::Group).aria_label("Cherry-pick drop target")
@@ -1148,7 +1150,7 @@ impl HistoryView {
                                 let when = crate::time::display(&commit.authored_at, absolute_dates);
                                 let commit_tags = tags.get(&commit.id).cloned().unwrap_or_default();
                                 let unpushed = !local.is_empty();
-                                let row = crate::controls::plain_button_frame(
+                                let row = crate::controls::row_frame(
                                     ("commit", index),
                                     name,
                                     active,
@@ -1290,9 +1292,11 @@ impl HistoryView {
                                             }),
                                     )
                                 });
-                                div().id(("history-commit-row", index)).w_full().min_w_0().overflow_hidden().flex().flex_col().child(row)
-                                    .when(can_edit_drop, |row| row.child(
-                                        div().id(("reorder-drop", index)).h(px(6.))
+                                // The reorder target lies over the row's lower edge while commits are
+                                // dragged, as Desktop's drop indicator does; rows keep Desktop's 50px.
+                                div().id(("history-commit-row", index)).relative().w_full().min_w_0().overflow_hidden().flex().flex_col().child(row)
+                                    .when(can_edit_drop && dragging, |row| row.child(
+                                        div().id(("reorder-drop", index)).absolute().left_0().right_0().bottom_0().h(px(6.))
                                             .drag_over::<DraggedCommits>(move |style, _, _, _| style.bg(colors.accent.opacity(0.55)))
                                             .on_drop(move |dragged: &DraggedCommits, _, cx| {
                                                 let _ = reorder_weak.update(cx, |this, cx| {
@@ -1724,7 +1728,7 @@ impl HistoryView {
                             // in blue while the list has focus. Copy and compare live in
                             // the row's context menu.
                             let selected_focused = active_path && files_focused;
-                            crate::controls::plain_button_frame(
+                            crate::controls::row_frame(
                                 ("review-history-path", index),
                                 label,
                                 active,

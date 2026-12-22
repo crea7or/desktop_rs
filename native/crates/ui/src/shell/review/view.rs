@@ -438,13 +438,15 @@ impl DiffView {
                         .state
                         .text_rows
                         .as_ref()
-                        .map_or(0, |range| *range.end());
+                        .map(|range| *range.end())
+                        .or(this.state.text_anchor)
+                        .unwrap_or(0);
                     let index = match event.keystroke.key.as_str() {
                         "up" => previous.saturating_sub(1),
                         "down" => (previous + 1).min(count - 1),
                         _ => return,
                     };
-                    this.select_text(index, event.keystroke.modifiers.shift, cx);
+                    this.select_text(index, event.keystroke.modifiers.shift, true, cx);
                     cx.stop_propagation();
                 }),
             );
@@ -844,6 +846,9 @@ impl DiffView {
                     .min_h_0()
                     .min_w_0()
                     .overflow_x_scroll()
+                    // The wheel scrolls the rows; without this GPUI turns it into
+                    // horizontal scrolling of this container once the rows overflow it.
+                    .restrict_scroll_to_axis()
                     .child(
                         div().size_full().min_w(minimum_width).child(
                             uniform_list("file-diff-lines", count, move |range, _, _| {
@@ -1230,7 +1235,7 @@ impl DiffView {
                                                                     .child(glyph),
                                                             )
                                                             .child(
-                                                                crate::controls::plain_button_frame(
+                                                                crate::controls::row_frame(
                                                                     ("diff-text", index * 2 + side),
                                                                     accessible,
                                                                     active,
@@ -1245,6 +1250,7 @@ impl DiffView {
                                                                                     event
                                                                                         .modifiers()
                                                                                         .shift,
+                                                                                    false,
                                                                                     cx,
                                                                                 )
                                                                             },

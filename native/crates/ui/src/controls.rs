@@ -443,6 +443,22 @@ pub(crate) fn button_frame(
 
 /// [`button_frame`] without a hover style, for variants that set their own. GPUI allows
 /// one hover style per element.
+/// A list row's frame: drawn the same whether or not the list takes input, so opening a
+/// menu or dialog does not repaint the list. `click` runs only while `interactive`.
+pub(crate) fn row_frame(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    interactive: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    plain_button_frame(id, label, true, colors, move |event, window, cx| {
+        if interactive {
+            click(event, window, cx);
+        }
+    })
+}
+
 pub(crate) fn plain_button_frame(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

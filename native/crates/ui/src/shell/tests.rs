@@ -472,3 +472,14 @@ async fn welcome_skips_to_configure_git_and_saves_the_global_identity(cx: &mut T
         );
     });
 }
+
+#[gpui::test]
+async fn selecting_a_repository_remembers_it_for_the_next_start(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    let second = crate::demo::registrations()[1].id;
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert_eq!(shell.settings.last_repository, None);
+        shell.load(second, window, cx);
+        assert_eq!(shell.settings.last_repository, Some(second));
+    });
+}

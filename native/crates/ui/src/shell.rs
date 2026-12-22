@@ -739,6 +739,19 @@ impl Shell {
             colors.primary = palette.button;
             colors.primary_hover = palette.button_hover;
             colors.primary_foreground = palette.button_text;
+            // Desktop's tooltip: --tooltip-background-color (gray-900 light, gray-800
+            // dark) with --tooltip-color (gray-100). Tooltips read both the colour and the
+            // token, so both are set.
+            let background: gpui::Hsla = if mode.is_dark() {
+                gpui::rgb(0x2f363d).into()
+            } else {
+                gpui::rgb(0x24292e).into()
+            };
+            let text: gpui::Hsla = gpui::rgb(0xf6f8fa).into();
+            colors.popover = background;
+            colors.popover_foreground = text;
+            theme.tokens.popover = background.into();
+            theme.tokens.popover_foreground = text.into();
         }
         if self.settings.theme() == Theme::HighContrast {
             let palette = Palette::new(true, true);
@@ -748,6 +761,11 @@ impl Shell {
             colors.input = palette.border;
             colors.ring = palette.accent;
             colors.muted_foreground = palette.muted;
+            colors.popover = palette.background;
+            colors.popover_foreground = palette.text;
+            let tokens = &mut gpui_component::Theme::global_mut(cx).tokens;
+            tokens.popover = palette.background.into();
+            tokens.popover_foreground = palette.text.into();
         }
     }
 
@@ -868,6 +886,10 @@ impl Shell {
         self.active = Some(repository);
         self.notice = None;
         self.error = None;
+        if self.settings.last_repository != Some(repository) {
+            self.settings.last_repository = Some(repository);
+            self.queue_save(window, cx);
+        }
         self.read_session(repository, false, window, cx);
     }
 

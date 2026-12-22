@@ -6787,7 +6787,7 @@ fn reviews_canonical_changes_and_applies_selected_patches_only_to_an_isolated_in
 }
 
 #[test]
-fn history_pages_match_topological_order_and_reject_stale_boundaries() {
+fn history_pages_match_git_log_order_and_reject_stale_boundaries() {
     let fixture = Fixture::new();
     let root = fixture.scratch.path().join("paged-history");
     fs::create_dir(&root).unwrap();
@@ -6870,7 +6870,8 @@ fn history_pages_match_topological_order_and_reject_stale_boundaries() {
     assert_eq!(tail.offset, 100);
     assert_eq!(tail.commits.len(), 3);
     assert!(tail.next.is_none());
-    let expected = fixture.run(&root, &["rev-list", "--topo-order", "HEAD"]);
+    // Git's default order, as Desktop shows history.
+    let expected = fixture.run(&root, &["rev-list", "HEAD"]);
     let expected = std::str::from_utf8(&expected)
         .unwrap()
         .lines()

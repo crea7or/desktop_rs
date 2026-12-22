@@ -126,7 +126,8 @@ impl ReviewState {
         {
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             self.text_anchor = Some(index);
-            self.text_rows = Some(index..=index);
+            // Only a highlighted selection stays highlighted; a placed anchor stays plain.
+            self.text_rows = self.text_rows.is_some().then_some(index..=index);
         } else {
             self.text_rows = None;
             self.text_anchor = None;
@@ -611,10 +612,13 @@ impl DiffView {
         self.set_included(included, cx);
     }
 
-    fn select_text(&mut self, index: usize, extend: bool, cx: &mut Context<Self>) {
+    /// Selects rows from the anchor to `index` with `extend` (Shift), or moves the anchor.
+    /// A plain click only places the anchor, as a click places Desktop's caret: no row is
+    /// highlighted until a range is chosen. The keyboard marks the row it moves to.
+    fn select_text(&mut self, index: usize, extend: bool, mark: bool, cx: &mut Context<Self>) {
         let anchor = self.state.text_anchor.filter(|_| extend).unwrap_or(index);
         self.state.text_anchor = Some(anchor);
-        self.state.text_rows = Some(anchor.min(index)..=anchor.max(index));
+        self.state.text_rows = (extend || mark).then(|| anchor.min(index)..=anchor.max(index));
         self.state
             .scroll
             .scroll_to_item(index, ScrollStrategy::Nearest);

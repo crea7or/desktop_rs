@@ -1014,7 +1014,6 @@ impl Shell {
             .aria_label("Changed files")
             .track_focus(&self.inspection_lists.changes)
             .tab_stop(active)
-            .focus(|style| style.border_1().border_color(colors.accent))
             .on_key_down(cx.listener(Self::changes_key))
             .flex_1()
             .min_h(px(36.))
@@ -1066,7 +1065,7 @@ impl Shell {
                                 let menu_path = path.clone();
                                 let menu_weak = weak.clone();
                                 let click_weak = weak.clone();
-                                let review = crate::controls::plain_button_frame(
+                                let review = crate::controls::row_frame(
                                     ("change", index),
                                     label,
                                     active,

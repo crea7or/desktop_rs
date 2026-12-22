@@ -453,6 +453,13 @@ fn run() -> Result<()> {
                 Err(error) => startup_error = Some(error),
             }
         }
+        // Without a folder to open, reopen the repository selected last, as Desktop does,
+        // while it is still registered.
+        if options.open.is_none() {
+            initial = settings
+                .last_repository
+                .filter(|id| registrations.iter().any(|known| known.id == *id));
+        }
         let tool_label = format!(
             "{} · {} · LFS {}",
             tool.version,

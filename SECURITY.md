@@ -1,9 +1,22 @@
-GitHub takes the security of our software products and services seriously, including the open source code repositories managed through our GitHub organizations, such as [GitHub](https://github.com/GitHub).
+# Security policy
 
-If you believe you have found a security vulnerability in this GitHub-owned open source repository, please report it first through [GitHub's bug bounty program on HackerOne](https://hackerone.com/github).
+This policy covers Desktop Native, the unofficial port in [`native/`](native/). GitHub does not
+make or support it, and its bug bounty program does not cover it.
 
-For other security-related concerns or questions, please use [private GitHub Security Advisory reporting](https://github.com/desktop/desktop/security/advisories/new). See [GitHub's private vulnerability reporting documentation](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability) for instructions.
+## Reporting a vulnerability
 
-**Please do not report security vulnerabilities through public GitHub issues, discussions, or pull requests.**
+Do not describe a vulnerability in a public issue, discussion or pull request.
 
-Thanks for helping make GitHub safe for everyone.
+Use [**Report a vulnerability**](https://github.com/crea7or/desktop_rs/security/advisories/new) on
+the repository's Security tab. If that is not available, open an issue that only says you have a
+security report, without any details, and wait for a private way to send it.
+
+Include the version or commit, your Windows version, the steps to reproduce the problem, and what
+an attacker could do with it. Remove tokens and other secrets.
+
+Desktop Native is an early preview. Fixes go to the `development` branch.
+
+## Vulnerabilities in GitHub Desktop
+
+If the problem is also in GitHub Desktop, report it to GitHub under
+[GitHub Desktop's security policy](https://github.com/desktop/desktop/blob/development/SECURITY.md).

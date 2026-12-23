@@ -80,10 +80,9 @@ bundled Git, the per-user install script, and importing a GitHub Desktop profile
 ## Contributing
 
 Open issues and pull requests in
-[crea7or/desktop_rs](https://github.com/crea7or/desktop_rs). Run the checks listed in
-[`native/README.md`](native/README.md#build-on-windows) before sending a change.
-[`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md) and [`docs/`](docs/) are GitHub
-Desktop's own and describe the Electron project.
+[crea7or/desktop_rs](https://github.com/crea7or/desktop_rs). The
+[contributing guide](.github/CONTRIBUTING.md) covers what to include and the checks to run, and
+the [security policy](SECURITY.md) says how to report a vulnerability.
 
 ## License
 

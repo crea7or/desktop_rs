@@ -1,29 +1,31 @@
-name: ⭐ Feature Request
-description: Submit a feature request
+name: Feature request
+description: Something GitHub Desktop has and the port lacks, or an improvement to the port
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for submitting a feature request! This issue tracker is for [GitHub Desktop](https://desktop.github.com). Please search the issue tracker to see if there is an existing issue for the feature you are requesting. If you have a feature request for github.com please visit the [GitHub public feedback discussions repository](https://github.com/github/feedback/discussions).
-  - type: textarea
-    id: the-feature-request
+        This tracker is for Desktop Native, the unofficial Rust port of GitHub Desktop. Suggest new features for GitHub Desktop itself in [its own repository](https://github.com/desktop/desktop/issues).
+
+        The [README](https://github.com/crea7or/desktop_rs#what-works) lists what works and what is not ported yet. Search the [open issues](https://github.com/crea7or/desktop_rs/issues) first.
+  - type: dropdown
+    id: kind
     attributes:
-      label: The feature request
-      description:
-        Write a clear and concise description of what the feature or problem is.
+      label: What kind of request is this?
+      options:
+        - GitHub Desktop has this and the port does not
+        - The port does this differently from GitHub Desktop
+        - Something new that GitHub Desktop does not have
     validations:
       required: true
   - type: textarea
-    id: proposed-solution
+    id: request
     attributes:
-      label: Proposed solution
-      description: Share how this will benefit GitHub Desktop and its users.
+      label: The request
+      description: What should the port do, and when would you use it? For a difference, say where to find it in GitHub Desktop.
     validations:
       required: true
   - type: textarea
-    id: additional-context
+    id: more
     attributes:
-      label: Additional context
-      description:
-        Please include any other context, like screenshots or mockups, if
-        applicable.
+      label: Screenshots and other details
+      description: Screenshots of both applications help. Hide private repository names, addresses and tokens.

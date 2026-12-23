@@ -1,28 +1,16 @@
-<!--
-What GitHub Desktop issue does this PR address (for example, #1234)?
-If you have not created an issue for your PR, please search the issue tracker to see if there is an existing issue that aligns with your PR, or open a new issue for discussion.
--->
+<!-- Link the issue if there is one, for example "Closes #12". -->
 
-Closes #[issue number]
+## What changes
 
-## Description
-<!--
-A summary of the changes made along with any other information that would be helpful to a reviewer such as potential tradeoffs or alternative approaches you considered.
--->
--
+<!-- What does this change, and why? For UI work, say how GitHub Desktop behaves. -->
 
-### Screenshots
+## How it was checked
 
-<!--
-If this PR touches the UI layer of the app, please include screenshots or animated gifs to show the changes.
--->
+<!-- The tests you ran and what you tried in the application. Say what you did not check. -->
 
-## Release notes
+- [ ] `cargo fmt`, `./scripts/check-dependencies.ps1`, `cargo clippy` and `cargo test` pass, as listed in `native/README.md`
+- [ ] New third-party code or assets are listed in `native/THIRD-PARTY.md`
 
-<!--
-You can leave this blank if you're not sure.
-If you don't believe this PR needs to be mentioned in the release notes, write "Notes: no-notes".
-Rules for writing release notes can be found in the [Writing Release Notes](docs/process/writing-release-notes.md) document.
--->
+## Screenshots
 
-Notes:
+<!-- For UI changes, the port before and after, and GitHub Desktop if it helps. Otherwise remove this section. -->

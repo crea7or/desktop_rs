@@ -240,14 +240,16 @@ pub(super) struct HistoryContext {
     pub(super) github: Option<Arc<dyn desktop_core::GitHubService>>,
     /// The repository on GitHub, when its preferred remote is there.
     pub(super) github_repository: Option<desktop_core::GitHubRepository>,
+    /// Whether that has been found out yet.
+    pub(super) github_repository_known: bool,
     /// Authors' pictures may be looked up on GitHub by email address.
     pub(super) author_avatars: bool,
     pub(super) colors: Palette,
     pub(super) date_style: Option<crate::time::DateStyle>,
     /// The sidebar's width, where keyboard-opened menus appear.
     pub(super) sidebar: f32,
-    /// The commit author's GitHub user id, whose avatar the commit form shows.
-    pub(super) author_user: Option<u64>,
+    /// The next commit's author, whose avatar the commit form shows.
+    pub(super) author_email: Option<String>,
     pub(super) current_branch: String,
 }
 
@@ -350,11 +352,12 @@ impl HistoryView {
                 service: None,
                 github: None,
                 github_repository: None,
+                github_repository_known: false,
                 author_avatars: false,
                 colors: Palette::new(false, false),
                 date_style: None,
                 sidebar: 0.,
-                author_user: None,
+                author_email: None,
                 current_branch: String::new(),
             },
         }
@@ -376,13 +379,23 @@ impl HistoryView {
         self.context.date_style
     }
 
-    /// A cached commit-list avatar by GitHub user id.
-    pub(super) fn avatar(&self, user: u64) -> Option<Arc<gpui::RenderImage>> {
-        self.history
-            .avatars
-            .get(&format!("{AVATARS}/u/{user}"))
-            .cloned()
-            .flatten()
+    /// The picture of the next commit's author, once read.
+    pub(super) fn own_avatar(&self) -> Option<Arc<gpui::RenderImage>> {
+        let (_, url) = self.own_avatar_source()?;
+        self.history.avatars.get(&url).cloned().flatten()
+    }
+
+    /// Waits for the remotes to be read: until then an Enterprise repository looks like one
+    /// that is not on GitHub, and its author's address must not go to GitHub.com.
+    fn own_avatar_source(&self) -> Option<(String, String)> {
+        if !self.context.github_repository_known {
+            return None;
+        }
+        own_avatar_source(
+            self.context.author_email.as_deref()?,
+            self.context.author_avatars,
+            self.context.github_repository.as_ref(),
+        )
     }
 
     /// Where the picture for `email` is read, under this repository and preference.
@@ -803,10 +816,7 @@ impl HistoryView {
         let Some(service) = self.context.github.clone() else {
             return;
         };
-        let author = self
-            .context
-            .author_user
-            .map(|id| (GITHUB.to_owned(), format!("{AVATARS}/u/{id}")));
+        let author = self.own_avatar_source();
         let history = if self.context.tab == Tab::History {
             self.current_history()
         } else {
@@ -2360,16 +2370,18 @@ impl Shell {
                 as Arc<dyn desktop_core::RepositoryReads>),
             github: self.services.github.clone(),
             github_repository: self.github_repository.clone(),
+            github_repository_known: self.github_repository_known,
             author_avatars: self.settings.value(desktop_core::Key::AuthorAvatars)
                 == desktop_core::Value::Toggle(true),
             colors: colors.unwrap_or_else(|| self.history.read(cx).context.colors),
             date_style: self.date_style(),
             sidebar: self.settings.sidebar as f32,
-            author_user: self
+            author_email: self
                 .commit_author
                 .as_ref()
+                .filter(|(id, _)| Some(*id) == self.active)
                 .and_then(|(_, person)| person.as_ref())
-                .and_then(|person| noreply_user(&person.email)),
+                .map(|person| person.email.clone()),
             current_branch: self.current_branch_label(),
         }
     }
@@ -2670,9 +2682,43 @@ pub(super) fn avatar_source(
     Some((repository.origin.clone(), url))
 }
 
+/// [`avatar_source`] for the user's own address, which GitHub.com is asked about when the
+/// repository is not on GitHub, as Desktop does. Other people's addresses are not sent there.
+fn own_avatar_source(
+    email: &str,
+    by_email: bool,
+    repository: Option<&desktop_core::GitHubRepository>,
+) -> Option<(String, String)> {
+    let dotcom = desktop_core::GitHubRepository {
+        origin: GITHUB.into(),
+        owner: String::new(),
+        name: String::new(),
+    };
+    avatar_source(email, by_email, Some(repository.unwrap_or(&dotcom)))
+}
+
 #[cfg(test)]
 mod avatar_tests {
-    use super::avatar_source;
+    use super::{avatar_source, own_avatar_source};
+
+    #[test]
+    fn the_commit_author_has_a_picture_in_any_repository() {
+        let url = |by_email| own_avatar_source("mona@example.com", by_email, None).map(|s| s.1);
+        assert_eq!(
+            url(true),
+            Some("https://avatars.githubusercontent.com/u/e?email=mona%40example.com".into())
+        );
+        assert_eq!(url(false), None);
+        let enterprise = desktop_core::GitHubRepository {
+            origin: "https://git.example.com".into(),
+            owner: "o".into(),
+            name: "r".into(),
+        };
+        assert_eq!(
+            own_avatar_source("mona@example.com", true, Some(&enterprise)).map(|s| s.0),
+            Some("https://git.example.com".into())
+        );
+    }
 
     #[test]
     fn avatar_sources_follow_the_host_and_the_preference() {

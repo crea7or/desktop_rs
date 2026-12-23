@@ -514,8 +514,7 @@ impl Shell {
             .and_then(|(_, person)| person.clone());
         let author_image = author
             .as_ref()
-            .and_then(|person| super::inspection::noreply_user(&person.email))
-            .and_then(|user| self.history.read(cx).avatar(user));
+            .and_then(|_| self.history.read(cx).own_avatar());
         let label = self.commit_button_label(cx);
         CommitFormContext {
             active,

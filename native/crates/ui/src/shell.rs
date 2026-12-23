@@ -287,6 +287,8 @@ pub struct Shell {
     /// The active repository's GitHub repository, from its preferred remote, once read:
     /// History links `#N` to its pull requests and shows its authors' pictures.
     github_repository: Option<desktop_core::GitHubRepository>,
+    /// The remotes were read, so no `github_repository` means it is not on GitHub.
+    github_repository_known: bool,
     /// Where the first repository read and diff are recorded, until both are.
     startup_log: Option<(StartupSink, Vec<&'static str>)>,
     local_task: Option<Task<()>>,
@@ -605,6 +607,7 @@ impl Shell {
             commit,
             inactive_drafts: HashMap::new(),
             github_repository: None,
+            github_repository_known: false,
             startup_log: None,
             local_task: None,
             sync_operation: None,
@@ -982,6 +985,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.github_repository = None;
+        self.github_repository_known = false;
         let (Some(github), Some(registration)) = (
             self.services.github.clone(),
             self.registration(repository).cloned(),
@@ -998,7 +1002,7 @@ impl Shell {
                 .as_deref()
                 .and_then(|upstream| upstream.split_once('/'))
                 .map_or("origin", |(name, _)| name);
-            inventory
+            let found = inventory
                 .remotes
                 .iter()
                 .filter_map(|entry| {
@@ -1008,13 +1012,15 @@ impl Shell {
                     github.identify_remote(&entry.name, address)
                 })
                 .min_by_key(|remote| (remote.name != preferred, remote.name.clone()))
-                .map(|remote| remote.repository)
+                .map(|remote| remote.repository);
+            Some(found)
         });
         cx.spawn_in(window, async move |weak, cx| {
             let found = worker.await;
             let _ = weak.update(cx, |shell, cx| {
                 if shell.active == Some(repository) {
-                    shell.github_repository = found;
+                    shell.github_repository_known = found.is_some();
+                    shell.github_repository = found.flatten();
                     cx.notify();
                 }
             });

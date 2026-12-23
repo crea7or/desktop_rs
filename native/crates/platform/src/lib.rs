@@ -161,6 +161,12 @@ impl Owner {
     }
 }
 
+/// Whether the desktop's settings allow animations in application windows; `None` where they
+/// can't be read.
+pub fn animations_enabled() -> Option<bool> {
+    host::animations_enabled()
+}
+
 pub fn is_remote_session() -> Option<bool> {
     host::is_remote_session()
 }

@@ -215,10 +215,9 @@ impl Shell {
     fn ignored_files_view(&self, colors: Palette) -> gpui::AnyElement {
         let panel = div().flex().flex_col().gap_2();
         let panel = match &self.ignore.original {
-            None => panel.child(status(
+            None => panel.child(crate::controls::loading(
                 "ignore-loading",
                 "Reading .gitignore…",
-                false,
                 colors,
             )),
             Some(Err(message)) => panel.child(status("ignore-error", message.clone(), true, colors)),

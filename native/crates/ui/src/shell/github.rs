@@ -1492,10 +1492,9 @@ impl Shell {
                     panel.child(status("github-error", error, true, colors))
                 })
                 .when(loading, |panel| {
-                    panel.child(status(
+                    panel.child(crate::controls::loading(
                         "github-loading",
                         "Loading from GitHub…",
-                        false,
                         colors,
                     ))
                 })
@@ -1820,10 +1819,9 @@ impl Shell {
                 panel.child(self.github_account_view(state.account_origin(), state, colors, cx));
         }
         if loading {
-            panel = panel.child(status(
+            panel = panel.child(crate::controls::loading(
                 "github-loading",
                 "Loading from GitHub…",
-                false,
                 colors,
             ));
         }

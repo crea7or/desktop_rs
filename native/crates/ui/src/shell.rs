@@ -92,6 +92,17 @@ enum Tab {
     History,
 }
 
+/// Local work that Desktop shows in the control that started it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RunningWork {
+    /// Checking the remote before a synchronization is offered.
+    ReviewingSync(desktop_core::SyncKind),
+    Committing,
+    /// Checking out the named branch.
+    SwitchingTo(String),
+    Reverting,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Overlay {
     Menu,
@@ -132,6 +143,23 @@ enum Overlay {
     Error,
     Quit,
     About,
+}
+
+impl Overlay {
+    /// Menus and foldouts, which open at a control; every other overlay is a dialog.
+    fn is_popup(self) -> bool {
+        matches!(
+            self,
+            Self::Menu
+                | Self::Repositories
+                | Self::Worktrees
+                | Self::Branches
+                | Self::PullRequests
+                | Self::SyncActions
+                | Self::ChangeListOptions
+                | Self::RowMenu
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -262,6 +290,10 @@ pub struct Shell {
     startup_log: Option<(StartupSink, Vec<&'static str>)>,
     local_task: Option<Task<()>>,
     sync_operation: Option<(desktop_core::SyncKind, CancelToken)>,
+    /// What `local_task` does, when a control shows it.
+    running: Option<RunningWork>,
+    /// The background fetch that is contacting the remote right now.
+    background_transfer: Option<CancelToken>,
     clone_cancel: Option<CancelToken>,
     commit_publication: Option<CancelToken>,
     transfer_watch: Option<Task<()>>,
@@ -576,6 +608,8 @@ impl Shell {
             startup_log: None,
             local_task: None,
             sync_operation: None,
+            running: None,
+            background_transfer: None,
             clone_cancel: None,
             commit_publication: None,
             transfer_watch: None,
@@ -1428,11 +1462,11 @@ impl Shell {
         match self.session.state() {
             SessionState::Loading(_) => div()
                 .p_5()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(gpui_component::spinner::Spinner::new())
-                .child(status("busy", "Loading repository…", false, colors))
+                .child(crate::controls::loading(
+                    "busy",
+                    "Loading repository…",
+                    colors,
+                ))
                 .into_any_element(),
             SessionState::Missing(_) => self.missing_view(colors, cx),
             SessionState::Failed(_, _) => div()
@@ -1449,10 +1483,9 @@ impl Shell {
                 // Sessions load with their inspection; show the wait until one arrives.
                 div()
                     .p_5()
-                    .child(status(
+                    .child(crate::controls::loading(
                         "loading-inspection",
                         "Loading repository…",
-                        false,
                         colors,
                     ))
                     .into_any_element()

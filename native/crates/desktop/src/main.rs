@@ -629,6 +629,7 @@ fn run() -> Result<()> {
     app.with_assets(assets).run(move |cx| {
         cx.set_app_identity(app_identity, "Desktop Native");
         gpui_component_init(cx);
+        follow_animation_setting(cx);
         let bounds = desktop_ui::restored_bounds(settings.window, cx);
         // Desktop draws its own title bar on Windows and Linux and keeps the system one on macOS.
         let titlebar = TitlebarOptions {
@@ -673,7 +674,13 @@ fn run() -> Result<()> {
             };
             cx.update(|cx| cx.activate(true));
             let mut pending = std::collections::VecDeque::from_iter(initial_action);
+            let mut passes = 0u32;
             loop {
+                // The setting can change while the app runs; about once a second is soon enough.
+                passes = passes.wrapping_add(1);
+                if passes.is_multiple_of(25) {
+                    cx.update(follow_animation_setting);
+                }
                 if pending.len() < 8 && let Some(activation) = owner.poll() && !pending.contains(&activation) {
                     startup.event(if activation == Activation::ShowWindow { "activation_show_window" } else { "activation_received" });
                     pending.push_back(activation);
@@ -745,4 +752,9 @@ fn main() {
         }
         std::process::exit(1);
     }
+}
+
+/// Shows everything at rest when the system's settings turn animations off.
+fn follow_animation_setting(cx: &mut gpui::App) {
+    cx.set_reduce_motion(desktop_platform::animations_enabled() == Some(false));
 }

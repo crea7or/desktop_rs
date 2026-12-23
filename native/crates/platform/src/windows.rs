@@ -34,7 +34,9 @@ use windows_sys::Win32::{
         },
         Threading::{GetCurrentProcess, OpenProcessToken},
     },
-    UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION},
+    UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_REMOTESESSION, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    },
 };
 
 fn wide(text: &str) -> Vec<u16> {
@@ -292,6 +294,16 @@ pub fn forward(address: Address, activation: Activation) -> Result<()> {
         bail!("The native profile owner returned an invalid activation response");
     }
     Ok(())
+}
+
+/// Windows' "Animation effects" setting.
+pub fn animations_enabled() -> Option<bool> {
+    let mut enabled = 0i32;
+    // SPI_GETCLIENTAREAANIMATION writes one BOOL.
+    let read = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+    };
+    (read != 0).then_some(enabled != 0)
 }
 
 pub fn is_remote_session() -> Option<bool> {

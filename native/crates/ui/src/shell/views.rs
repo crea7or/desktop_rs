@@ -11,6 +11,8 @@ const BRANCH_WIDTH: f32 = 230.;
 /// A toolbar button clipped to its icon: 10px padding, the 16px icon, 10px padding.
 const TOOLBAR_ICON_ONLY: f32 = 36.;
 
+use crate::motion::{self, AnimationExt as _, Motion};
+
 impl Shell {
     fn overlay(
         &self,
@@ -522,13 +524,34 @@ impl Shell {
         // A menu of the menu bar leaves the bar uncovered, so the pointer can move across the
         // other menus and the window can still be dragged by its caption.
         let below_title_bar = overlay == Overlay::Menu && super::title_bar::TITLE_BAR;
-        // Desktop's --overlay-background-color, behind dialogs and toolbar foldouts.
-        let dim = gpui::black().opacity(if self.is_dark(window) { 0.5 } else { 0.4 });
+        let dim = self.overlay_background(window);
         // Desktop dims everything under the toolbar while a toolbar foldout is open.
         let foldout = matches!(
             overlay,
             Overlay::Repositories | Overlay::Worktrees | Overlay::Branches | Overlay::PullRequests
         );
+        // Desktop zooms a dialog in from three quarters of its size. Here it rises into place
+        // on the same curve while it fades in.
+        let frame = if is_popup {
+            frame.into_any_element()
+        } else {
+            const ZOOM: Motion = Motion::new(250, motion::EASE_OUT_BACK);
+            const FADE: Motion = Motion::new(100, motion::EASE_IN);
+            const RISE: f32 = 24.;
+            frame
+                .relative()
+                .with_animation(
+                    ("dialog-enter", overlay as usize),
+                    gpui::Animation::new(ZOOM.total()),
+                    |frame, done| {
+                        let time = ZOOM.total().mul_f32(done);
+                        frame
+                            .top(px(RISE * (1. - ZOOM.at(time))))
+                            .opacity(FADE.at(time))
+                    },
+                )
+                .into_any_element()
+        };
         div()
             .id("overlay")
             .absolute()
@@ -542,9 +565,7 @@ impl Shell {
             .when(!below_title_bar, |layer| layer.size_full())
             .flex()
             .occlude()
-            .when(!is_popup, |layer| {
-                layer.items_center().justify_center().bg(dim)
-            })
+            .when(!is_popup, |layer| layer.items_center().justify_center())
             .when(is_popup, |layer| {
                 layer.child(
                     div()
@@ -576,6 +597,49 @@ impl Shell {
             })
             .child(frame)
             .into_any_element()
+    }
+
+    /// Desktop's `--overlay-background-color`, behind dialogs and toolbar foldouts.
+    fn overlay_background(&self, window: &Window) -> gpui::Hsla {
+        gpui::black().opacity(if self.is_dark(window) { 0.5 } else { 0.4 })
+    }
+
+    /// The dimmed window behind a dialog, which fades with it but stays from one dialog to
+    /// the next.
+    fn dialog_backdrop(&self, window: &Window) -> impl IntoElement + use<> {
+        const FADE: Motion = Motion::new(100, motion::EASE_IN);
+        let background = self.overlay_background(window);
+        let backdrop = move || {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(background)
+                .into_any_element()
+        };
+        motion::presence(
+            "dialog-backdrop",
+            self.overlay
+                .filter(|overlay| !overlay.is_popup())
+                .map(|_| ((), backdrop())),
+            FADE.total(),
+            FADE.total(),
+            move |_| backdrop(),
+            |backdrop, phase| {
+                let opacity = match phase {
+                    motion::Phase::Entering(time) => FADE.at(time),
+                    motion::Phase::Leaving(time) => 1. - FADE.at(time),
+                };
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .opacity(opacity)
+                    .child(backdrop)
+            },
+        )
     }
 
     /// The default action of a dialog: shown first in its footer, and run by Enter.
@@ -2954,6 +3018,19 @@ impl Render for Shell {
                         .map(
                             |(id, icon, title, value, label, command, overlay, width)| {
                                 let expanded = self.overlay == Some(overlay);
+                                // Desktop names the branch being checked out.
+                                let switching = match self.running_work() {
+                                    Some(RunningWork::SwitchingTo(branch))
+                                        if overlay == Overlay::Branches =>
+                                    {
+                                        Some(branch.as_str())
+                                    }
+                                    _ => None,
+                                };
+                                let (title, value, label) = switching
+                                    .map_or((title, value, label), |branch| {
+                                        ("Switching to branch", branch, branch)
+                                    });
                                 toolbar_button(
                                     id,
                                     icon,
@@ -2961,6 +3038,7 @@ impl Render for Shell {
                                     value,
                                     !has_overlay && self.command_enabled(command),
                                     expanded,
+                                    switching.map(|_| 0.),
                                     colors,
                                     cx.listener(move |this, _, window, cx| {
                                         this.run(command, window, cx)
@@ -3020,98 +3098,125 @@ impl Render for Shell {
                     )))
                 },
             )
-            .when_some(self.notice.clone(), |el, notice| {
-                let kind = crate::controls::AppBannerKind::of_notice(
-                    &notice,
-                    self.success_notice.as_ref() == Some(&notice),
-                );
-                let dismiss = (kind != crate::controls::AppBannerKind::Progress).then(|| {
-                    Box::new(cx.listener(|this, _, _, cx| {
-                        this.notice = None;
-                        cx.notify();
-                    })) as crate::controls::AppBannerDismiss
-                });
-                el.child(
-                    crate::controls::app_banner("notice", kind, notice, colors, dismiss)
-                        .when_some(self.assisted_apply_cancel.as_ref(), |row, token| {
-                            row.child(button(
-                                "cancel-assisted-apply",
-                                "Cancel assisted commits",
-                                !token.is_cancelled(),
-                                colors,
-                                cx.listener(|shell, _, _, cx| {
-                                    if let Some(token) = &shell.assisted_apply_cancel {
-                                        token.cancel();
-                                        shell.notice = Some("Cancelling assisted commits…".into());
-                                        cx.notify();
-                                    }
-                                }),
-                            ))
-                        })
-                        .when_some(
-                            self.clone_cancel
-                                .as_ref()
-                                .and_then(|token| token.transfer_progress()),
-                            |row, (_, percent)| {
-                                row.child(
-                                    crate::controls::progress_bar(
-                                        "clone-progress",
-                                        percent,
-                                        colors,
-                                    )
-                                    .w(px(160.)),
-                                )
-                            },
-                        )
-                        .when_some(self.clone_cancel.as_ref(), |row, token| {
-                            row.child(button(
-                                "cancel-clone",
-                                "Cancel clone",
-                                !token.is_cancelled(),
-                                colors,
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(token) = &this.clone_cancel {
-                                        token.cancel();
-                                        this.notice = Some("Cancelling clone…".into());
-                                        cx.notify();
-                                    }
-                                }),
-                            ))
-                        })
-                        .when_some(
-                            self.commit_publication
-                                .as_ref()
-                                .filter(|token| token.transfer_progress().is_some()),
-                            |row, token| {
+            .child(crate::controls::banner_transition(
+                "notice-transition",
+                self.shown_notice().cloned().map(|notice| {
+                    let message = notice.clone();
+                    let kind = crate::controls::AppBannerKind::of_notice(
+                        &notice,
+                        self.success_notice.as_ref() == Some(&notice),
+                    );
+                    let dismiss = (kind != crate::controls::AppBannerKind::Progress).then(|| {
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        })) as crate::controls::AppBannerDismiss
+                    });
+                    let banner =
+                        crate::controls::app_banner("notice", kind, notice, colors, dismiss)
+                            .when_some(self.assisted_apply_cancel.as_ref(), |row, token| {
                                 row.child(button(
-                                    "cancel-after-commit",
-                                    "Cancel automatic push",
+                                    "cancel-assisted-apply",
+                                    "Cancel assisted commits",
                                     !token.is_cancelled(),
                                     colors,
-                                    cx.listener(|this, _, _, cx| {
-                                        if let Some(token) = &this.commit_publication {
+                                    cx.listener(|shell, _, _, cx| {
+                                        if let Some(token) = &shell.assisted_apply_cancel {
                                             token.cancel();
-                                            this.notice = Some("Cancelling automatic push…".into());
+                                            shell.notice =
+                                                Some("Cancelling assisted commits…".into());
                                             cx.notify();
                                         }
                                     }),
                                 ))
-                            },
-                        ),
-                )
-            })
-            .when_some(self.error.clone(), |el, error| {
-                el.child(crate::controls::app_banner(
-                    "error-banner",
-                    crate::controls::AppBannerKind::Error,
-                    error,
-                    colors,
-                    Some(Box::new(cx.listener(|this, _, _, cx| {
-                        this.error = None;
-                        cx.notify();
-                    }))),
-                ))
-            })
+                            })
+                            .when_some(
+                                self.clone_cancel
+                                    .as_ref()
+                                    .and_then(|token| token.transfer_progress()),
+                                |row, progress| {
+                                    row.child(
+                                        crate::controls::progress_bar(
+                                            "clone-progress",
+                                            remotes::clone_percent(progress),
+                                            colors,
+                                        )
+                                        .w(px(160.)),
+                                    )
+                                },
+                            )
+                            .when(
+                                self.clone_cancel
+                                    .as_ref()
+                                    .is_some_and(|token| token.transfer_progress().is_none()),
+                                |row| {
+                                    row.child(
+                                        crate::controls::indeterminate_progress_bar(
+                                            "clone-progress",
+                                            "Starting to clone",
+                                            colors,
+                                        )
+                                        .w(px(160.)),
+                                    )
+                                },
+                            )
+                            .when_some(self.clone_cancel.as_ref(), |row, token| {
+                                row.child(button(
+                                    "cancel-clone",
+                                    "Cancel clone",
+                                    !token.is_cancelled(),
+                                    colors,
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(token) = &this.clone_cancel {
+                                            token.cancel();
+                                            this.notice = Some("Cancelling clone…".into());
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                            })
+                            .when_some(
+                                self.commit_publication
+                                    .as_ref()
+                                    .filter(|token| token.transfer_progress().is_some()),
+                                |row, token| {
+                                    row.child(button(
+                                        "cancel-after-commit",
+                                        "Cancel automatic push",
+                                        !token.is_cancelled(),
+                                        colors,
+                                        cx.listener(|this, _, _, cx| {
+                                            if let Some(token) = &this.commit_publication {
+                                                token.cancel();
+                                                this.notice =
+                                                    Some("Cancelling automatic push…".into());
+                                                cx.notify();
+                                            }
+                                        }),
+                                    ))
+                                },
+                            );
+                    (message, banner.into_any_element())
+                }),
+                colors,
+            ))
+            .child(crate::controls::banner_transition(
+                "error-transition",
+                self.error.clone().map(|error| {
+                    let banner = crate::controls::app_banner(
+                        "error-banner",
+                        crate::controls::AppBannerKind::Error,
+                        error.clone(),
+                        colors,
+                        Some(Box::new(cx.listener(|this, _, _, cx| {
+                            this.error = None;
+                            cx.notify();
+                        }))),
+                    );
+                    (error, banner.into_any_element())
+                }),
+                colors,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -3154,6 +3259,7 @@ impl Render for Shell {
                             .child(self.content(colors, window, cx)),
                     ),
             )
+            .child(self.dialog_backdrop(window))
             .when_some(self.overlay, |el, overlay| {
                 el.child(self.overlay(overlay, colors, window, cx))
             })

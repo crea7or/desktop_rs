@@ -136,6 +136,10 @@ pub fn forward(Address(path): Address, activation: Activation) -> Result<()> {
     Ok(())
 }
 
+pub fn animations_enabled() -> Option<bool> {
+    None
+}
+
 pub fn is_remote_session() -> Option<bool> {
     None
 }

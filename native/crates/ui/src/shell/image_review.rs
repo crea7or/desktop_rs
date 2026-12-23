@@ -338,13 +338,10 @@ impl review::DiffView {
                 Some(Err(error)) => {
                     status("image-comparison-error", error.clone(), true, colors).into_any_element()
                 }
-                None => status(
-                    "image-loading",
-                    "Preparing image comparison…",
-                    false,
-                    colors,
-                )
-                .into_any_element(),
+                None => {
+                    crate::controls::loading("image-loading", "Preparing image comparison…", colors)
+                        .into_any_element()
+                }
             }
         };
         Some(

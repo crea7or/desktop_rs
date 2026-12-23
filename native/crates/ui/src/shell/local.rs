@@ -195,10 +195,9 @@ impl Shell {
         use desktop_core::CommitIdentity;
         let panel = div().flex().flex_col().gap_2();
         match &self.dialog.identity_settings {
-            None => panel.child(status(
+            None => panel.child(crate::controls::loading(
                 "identity-loading",
                 "Loading commit identity…",
-                false,
                 colors,
             )),
             Some(Err(error)) => panel.child(status("identity-error", error.clone(), true, colors)),
@@ -302,7 +301,7 @@ impl Shell {
     pub(super) fn recovery_view(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         let panel = div().flex().flex_col().gap_2();
         match &self.dialog.recovery_review {
-            None => panel.child(status("recovery-loading", "Checking Git state…", false, colors)),
+            None => panel.child(crate::controls::loading("recovery-loading", "Checking Git state…", colors)),
             Some(Err(error)) => panel.child(status("recovery-error", error.clone(), true, colors)),
             Some(Ok(review)) => {
                 let format_tip = |tip: &Option<ObjectId>| tip.as_ref().map_or("No commits".to_owned(), |oid| oid.short().to_owned());
@@ -679,7 +678,8 @@ impl Shell {
             .inspection()
             .and_then(|inspection| inspection.status.branch.as_deref())
             .filter(|branch| {
-                label.starts_with("Commit ") && label.ends_with(&format!(" to {branch}"))
+                (label.starts_with("Commit ") || label.starts_with("Committing "))
+                    && label.ends_with(&format!(" to {branch}"))
             })
             .map_or(0, str::len);
         (label, strong)
@@ -689,24 +689,26 @@ impl Shell {
         let branch = self
             .inspection()
             .and_then(|inspection| inspection.status.branch.as_deref());
-        if matches!(self.settings.value(Key::ReviewCommits), Value::Toggle(true)) {
+        let committing = self.running_work() == Some(&RunningWork::Committing);
+        if !committing && matches!(self.settings.value(Key::ReviewCommits), Value::Toggle(true)) {
             return match (self.draft(cx).amend, branch) {
                 (true, _) => "Review amend…".into(),
                 (false, Some(branch)) => format!("Review commit to {branch}…"),
                 (false, None) => "Review commit…".into(),
             };
         }
-        let busy = self.activity().busy();
         if self.draft(cx).amend {
-            return if busy {
+            return if committing {
                 "Amending last commit…"
             } else {
                 "Amend last commit"
             }
             .into();
         }
-        if busy {
-            return "Committing…".into();
+        if committing {
+            return branch.map_or("Committing…".into(), |branch| {
+                format!("Committing to {branch}")
+            });
         }
         let files = self.inspection().map_or(0, |inspection| {
             inspection
@@ -1304,6 +1306,22 @@ impl Shell {
         self.dismiss(window, cx);
         self.assisted_apply_cancel = assisted.as_ref().map(|_| cancel.clone());
         self.sync_operation = operation.map(|kind| (kind, cancel.clone()));
+        self.running = match &request.action {
+            LocalAction::Commit(_) => Some(RunningWork::Committing),
+            LocalAction::SwitchBranch { branch, .. } | LocalAction::StashAndSwitch(branch) => {
+                Some(RunningWork::SwitchingTo(
+                    branch
+                        .name
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(&branch.name)
+                        .to_owned(),
+                ))
+            }
+            LocalAction::Replay(review) if review.kind == desktop_core::ReplayKind::Revert => {
+                Some(RunningWork::Reverting)
+            }
+            _ => None,
+        };
         self.commit_publication = can_publish.then(|| cancel.clone());
         if operation.is_some() || can_publish {
             self.watch_transfer(cancel.clone(), window, cx);
@@ -1421,6 +1439,7 @@ impl Shell {
                 shell.commit_author = None;
                 shell.assisted_apply_cancel.take();
                 shell.sync_operation.take();
+                shell.running.take();
                 shell.commit_publication.take();
                 shell.transfer_watch.take();
                 shell.finish_credential_prompt(window, cx);
@@ -1992,10 +2011,9 @@ impl Shell {
             ));
         match &listing.files {
             None => {
-                panel = panel.child(status(
+                panel = panel.child(crate::controls::loading(
                     "stash-loading",
                     "Loading stashed files…",
-                    false,
                     colors,
                 ))
             }

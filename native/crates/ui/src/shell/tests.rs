@@ -68,6 +68,8 @@ async fn open_at(
         .update(|cx| {
             crate::init_components(cx);
             bindings(cx);
+            // Tests see everything at rest; `motion` and the tests of an animation turn it on.
+            cx.set_reduce_motion(true);
             cx.open_window(Default::default(), move |window, cx| {
                 let demo = Arc::new(crate::demo::DemoRepositories::new(false));
                 let mut settings = Preferences::default();
@@ -618,4 +620,139 @@ fn a_new_repository_stays_directly_inside_its_parent() {
         assert!(existing(name).is_err(), "{name}");
     }
     assert!(repository_destination("relative", "tools", false).is_err());
+}
+
+/// Draws frames `millis` apart until none is asked for, and returns how many there were.
+fn settle(window: &mut VisualTestContext, millis: u64) -> usize {
+    for frames in 0..200 {
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(millis));
+        if window.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+            return frames;
+        }
+        window.run_until_parked();
+    }
+    panic!("the window never comes to rest");
+}
+
+#[gpui::test]
+async fn running_sync_is_named_and_weighted(cx: &mut TestAppContext) {
+    use desktop_core::{SyncKind, TransferStage};
+    let part = |kind, stage, percent| remotes::transfer_fraction(kind, Some((stage, percent)));
+    assert_eq!(remotes::transfer_fraction(SyncKind::Fetch, None), 0.);
+    for (kind, stages) in [
+        (
+            SyncKind::Fetch,
+            &[
+                TransferStage::Counting,
+                TransferStage::Compressing,
+                TransferStage::Receiving,
+                TransferStage::Resolving,
+            ][..],
+        ),
+        (
+            SyncKind::Pull,
+            &[
+                TransferStage::Compressing,
+                TransferStage::Receiving,
+                TransferStage::Resolving,
+                TransferStage::CheckingOut,
+            ],
+        ),
+        (
+            SyncKind::Push,
+            &[
+                TransferStage::Counting,
+                TransferStage::Compressing,
+                TransferStage::Sending,
+                TransferStage::Resolving,
+            ],
+        ),
+    ] {
+        // The fill only moves forward through a transfer, and ends full.
+        let seen: Vec<f32> = stages
+            .iter()
+            .flat_map(|stage| [0, 50, 100].map(|percent| part(kind, *stage, percent)))
+            .collect();
+        assert!(
+            seen.windows(2).all(|pair| pair[0] <= pair[1] + 0.0001),
+            "{seen:?}"
+        );
+        assert!((seen.last().unwrap() - 1.).abs() < 0.0001);
+    }
+
+    assert_eq!(remotes::clone_percent((TransferStage::Receiving, 50)), 40);
+    assert_eq!(
+        remotes::clone_percent((TransferStage::CheckingOut, 100)),
+        100
+    );
+
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.load(RepositoryId(1), window, cx)
+    });
+    window.run_until_parked();
+    window.update(|_, cx| cx.set_reduce_motion(false));
+    settle(&mut window, 100);
+    shell.update(&mut window, |shell, cx| {
+        shell.local_task = Some(Task::ready(()));
+        shell.running = Some(RunningWork::ReviewingSync(SyncKind::Fetch));
+        assert_eq!(
+            shell.running_work(),
+            Some(&RunningWork::ReviewingSync(SyncKind::Fetch))
+        );
+        // The button reports progress; the strip under the toolbar only what follows it.
+        for (notice, shown) in [
+            ("Checking remote and branch…", false),
+            ("Receiving objects… 45%", false),
+            ("Fetched 1 branch from origin.", true),
+        ] {
+            shell.notice = Some(notice.into());
+            assert_eq!(shell.shown_notice().is_some(), shown, "{notice}");
+        }
+        cx.notify();
+    });
+    window.run_until_parked();
+    // The icon turns in the painted scene, so waiting on a remote draws no frames.
+    assert!(settle(&mut window, 100) <= 10);
+    shell.update(&mut window, |shell, _| {
+        // Work that ended is never shown, even if its name is still there.
+        shell.local_task = None;
+        assert_eq!(shell.running_work(), None);
+    });
+}
+
+#[gpui::test]
+async fn dialogs_fade_in_and_come_to_rest(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    window.update(|_, cx| cx.set_reduce_motion(false));
+    settle(&mut window, 100);
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.open(Overlay::About, window, cx)
+    });
+    window.run_until_parked();
+    let frames = settle(&mut window, 50);
+    assert!((5..=8).contains(&frames), "{frames} frames over 250ms");
+    shell.update_in(&mut window, |shell, window, cx| shell.dismiss(window, cx));
+    window.run_until_parked();
+    // The backdrop outlives the dialog for its 100ms.
+    assert!((1..=4).contains(&settle(&mut window, 50)));
+}
+
+#[gpui::test]
+async fn welcome_slides_out_before_the_app_shows(cx: &mut TestAppContext) {
+    let (shell, mut window) = open_at(cx, Onboarding::Identity).await;
+    window.update(|_, cx| cx.set_reduce_motion(false));
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.welcome_step(Onboarding::Ready, window, cx);
+        assert_eq!(shell.settings.onboarding, Onboarding::Identity);
+    });
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(260));
+    window.run_until_parked();
+    shell.update(&mut window, |shell, _| {
+        assert_eq!(shell.settings.onboarding, Onboarding::Ready);
+    });
 }

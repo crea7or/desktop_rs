@@ -124,31 +124,77 @@ pub(super) fn avatar_users(commit: &desktop_core::Commit) -> Vec<(String, String
 }
 
 /// Desktop's AvatarStack: up to three 16px avatars, each overlapping the previous by 11px,
-/// with a ring in the background it sits on.
+/// with a ring in the background it sits on. Under the pointer they spread out and show the
+/// rest.
 pub(super) fn avatar_stack(
+    id: impl Into<ElementId>,
     people: &[(String, String)],
     ring: gpui::Hsla,
     image: impl Fn(usize, &str) -> Option<Arc<gpui::RenderImage>>,
-) -> gpui::Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .children(
-            people
-                .iter()
-                .take(3)
-                .enumerate()
-                .map(|(position, (name, email))| {
-                    div()
-                        .flex_none()
-                        .rounded_full()
-                        .when(position > 0, |avatar| {
-                            avatar.ml(px(-11.)).border_1().border_color(ring)
-                        })
-                        .child(author_avatar(name, email, 16., image(position, email)))
-                }),
-        )
+) -> AvatarStack {
+    AvatarStack {
+        id: id.into(),
+        avatars: people
+            .iter()
+            .enumerate()
+            .map(|(position, (name, email))| {
+                author_avatar(name, email, 16., image(position, email))
+            })
+            .collect(),
+        ring,
+    }
+}
+
+#[derive(IntoElement)]
+pub(super) struct AvatarStack {
+    id: ElementId,
+    avatars: Vec<gpui::AnyElement>,
+    ring: gpui::Hsla,
+}
+
+impl gpui::RenderOnce for AvatarStack {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use crate::motion::{self, Motion};
+        const SPREAD: Motion = Motion::new(100, motion::EASE_IN_OUT);
+        const OVERLAP: f32 = -11.;
+        const GAP: f32 = 3.;
+        let Self { id, avatars, ring } = self;
+        let stack = div().flex().flex_none().items_center();
+        // A single avatar, as most commits have, has nothing to spread.
+        if avatars.len() < 2 {
+            return stack.children(avatars).into_any_element();
+        }
+        let (hovered, on_hover) = motion::hovered(id.clone(), window, cx);
+        let spread = if hovered { 1. } else { 0. };
+        div()
+            .id(id)
+            .flex_none()
+            .on_hover(on_hover)
+            .child(motion::follow(
+                "spread",
+                spread,
+                spread,
+                SPREAD,
+                move |spread| {
+                    let shown = if spread > 0. { avatars.len() } else { 3 };
+                    stack.children(avatars.into_iter().take(shown).enumerate().map(
+                        |(position, avatar)| {
+                            div()
+                                .flex_none()
+                                .rounded_full()
+                                .when(position > 0, |frame| {
+                                    frame
+                                        .ml(px(OVERLAP + (GAP - OVERLAP) * spread))
+                                        .border_1()
+                                        .border_color(ring)
+                                })
+                                .child(avatar)
+                        },
+                    ))
+                },
+            ))
+            .into_any_element()
+    }
 }
 
 /// Desktop's CommitAttribution: one name, two names, or how many people.
@@ -761,7 +807,7 @@ impl Shell {
                     .min_h_0()
                     .child(files)
                     .child(self.commit_form_view())
-                    .children(self.undo_commit_bar(inspection, active, colors, cx))
+                    .child(self.undo_commit_bar(inspection, active, colors, cx))
                     .into_any_element();
                 (sidebar, review)
             }

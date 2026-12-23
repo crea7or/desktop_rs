@@ -747,6 +747,66 @@ impl Shell {
         }));
     }
 
+    /// Redraws while a background fetch's progress moves.
+    pub(super) fn watch_background_transfer(
+        &self,
+        transfer: CancelToken,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |weak, cx| {
+            let mut previous = None;
+            loop {
+                executor.timer(std::time::Duration::from_millis(150)).await;
+                let progress = transfer.transfer_progress();
+                let current = weak.update(cx, |shell, cx| {
+                    if progress != previous {
+                        cx.notify();
+                    }
+                    shell.background_transfer.is_some()
+                });
+                previous = progress;
+                if transfer.is_cancelled() || !matches!(current, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// What `local_task` is doing, when a control shows it.
+    pub(super) fn running_work(&self) -> Option<&RunningWork> {
+        self.running.as_ref().filter(|_| self.local_task.is_some())
+    }
+
+    /// The synchronization the toolbar button shows, with its last reported progress.
+    fn running_sync(&self) -> Option<(SyncKind, Option<(desktop_core::TransferStage, u8)>)> {
+        if let Some((kind, token)) = &self.sync_operation {
+            return Some((*kind, token.transfer_progress()));
+        }
+        if let Some(RunningWork::ReviewingSync(kind)) = self.running_work() {
+            return Some((*kind, None));
+        }
+        self.background_transfer
+            .as_ref()
+            .map(|token| (SyncKind::Fetch, token.transfer_progress()))
+    }
+
+    /// The message under the toolbar. While the sync button shows how a synchronization goes,
+    /// a second report would only move the window's content down, so it waits for the end.
+    pub(super) fn shown_notice(&self) -> Option<&SharedString> {
+        let on_button = match (&self.sync_operation, self.running_work()) {
+            (Some((_, token)), _) => !token.is_cancelled(),
+            (None, Some(RunningWork::ReviewingSync(_) | RunningWork::Reverting)) => true,
+            _ => false,
+        };
+        self.notice.as_ref().filter(|notice| {
+            use crate::controls::AppBannerKind;
+            !(on_button && AppBannerKind::of_notice(notice, false) == AppBannerKind::Progress)
+        })
+    }
+
     pub(super) fn sync_controls(
         &self,
         enabled: bool,
@@ -775,6 +835,7 @@ impl Shell {
                     "Publish this repository to GitHub",
                     active,
                     false,
+                    None,
                     colors,
                     cx.listener(|this, _, window, cx| this.open_github_publication(window, cx)),
                 ))
@@ -813,10 +874,7 @@ impl Shell {
         let (ahead, behind) = inspection.status.divergence.unwrap_or((0, 0));
         // While a transfer runs Desktop names it ("Pushing origin"), shows the Git stage
         // below, and fills the button from the left as it progresses.
-        let running = self
-            .sync_operation
-            .as_ref()
-            .map(|(running, token)| (*running, token.transfer_progress()));
+        let running = self.running_sync();
         let (title, last_fetched) = match running {
             Some((running, progress)) => {
                 let verb = match running {
@@ -834,7 +892,7 @@ impl Shell {
                         format!("{} {percent}%", stage.label())
                     }
                     Some((stage, _)) => stage.label().to_owned(),
-                    None => "Starting…".to_owned(),
+                    None => "Hang on…".to_owned(),
                 };
                 let title = if verb == "Publishing" {
                     "Publishing branch".to_owned()
@@ -845,9 +903,14 @@ impl Shell {
             }
             None => (title, last_fetched),
         };
-        let fill = running
-            .and_then(|(_, progress)| progress)
-            .map(|(_, percent)| f32::from(percent.min(100)) / 100.);
+        let busy = running.map(|(kind, progress)| transfer_fraction(kind, progress));
+        // Desktop puts its revert progress in place of this button.
+        let (title, last_fetched, busy) = match self.running_work() {
+            Some(RunningWork::Reverting) => {
+                ("Reverting…".to_owned(), "Hang on…".to_owned(), Some(0.))
+            }
+            _ => (title, last_fetched, busy),
+        };
         let tracking = match (&inspection.status.upstream, inspection.status.divergence) {
             (Some(upstream), Some((0, 0))) => format!("Up to date with {upstream}"),
             (Some(_), Some((ahead, 0))) => format!("{ahead} ahead"),
@@ -883,12 +946,13 @@ impl Shell {
                     &last_fetched,
                     active,
                     false,
+                    busy,
                     colors,
                     cx.listener(move |this, _, window, cx| {
                         this.preview_sync(kind, None, window, cx);
                     }),
                 )
-                .when(ahead > 0 || behind > 0, |button| {
+                .when(busy.is_none() && (ahead > 0 || behind > 0), |button| {
                     button.child(
                         div()
                             .id("ahead-behind")
@@ -913,22 +977,23 @@ impl Shell {
                             }),
                     )
                 })
-                .relative()
-                .when_some(fill, |button, fill| {
-                    button.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(gpui::relative(fill))
-                            .bg(colors.accent.opacity(0.25)),
-                    )
-                })
                 .aria_description(tracking)
                 .w(px(230.))
                 .flex_shrink(1.),
             )
+            // Desktop tells screen readers which transfer runs, in a live region off the screen.
+            .children(busy.map(|_| {
+                div()
+                    .absolute()
+                    .size_0()
+                    .overflow_hidden()
+                    .child(crate::controls::status(
+                        "sync-status",
+                        title.clone(),
+                        false,
+                        colors,
+                    ))
+            }))
             .child(
                 crate::controls::plain_button_frame(
                     "sync-actions",
@@ -1069,6 +1134,7 @@ impl Shell {
             self.dismiss(window, cx);
         }
         self.notice = Some("Checking remote and branch…".into());
+        self.running = Some(RunningWork::ReviewingSync(kind));
         let tutorial = self
             .settings
             .github_tutorial
@@ -1110,6 +1176,7 @@ impl Shell {
             let (registration, expected, result) = worker.await;
             let _ = weak.update_in(cx, |shell, window, cx| {
                 shell.local_task.take();
+                shell.running.take();
                 if shell.active != Some(registration.id) || shell.quitting {
                     return;
                 }
@@ -1242,10 +1309,9 @@ impl Shell {
             }
             None => {
                 return panel
-                    .child(status(
+                    .child(crate::controls::loading(
                         "remotes-loading",
                         "Reading remote configuration…",
-                        false,
                         colors,
                     ))
                     .into_any_element();
@@ -1572,3 +1638,55 @@ impl Shell {
 }
 
 type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+
+/// How much of a transfer is done, from 0 to 1, with the weights of Desktop's progress parsers
+/// (`app/src/lib/progress`). Git's stages each count to 100%, so on their own they would send
+/// the button's fill back to the start.
+pub(super) fn transfer_fraction(
+    kind: SyncKind,
+    progress: Option<(desktop_core::TransferStage, u8)>,
+) -> f32 {
+    use desktop_core::TransferStage::*;
+    let steps: &[_] = match kind {
+        SyncKind::Fetch | SyncKind::FetchPrune => {
+            &[(Compressing, 0.1), (Receiving, 0.7), (Resolving, 0.2)]
+        }
+        SyncKind::Pull => &[
+            (Compressing, 0.1),
+            (Receiving, 0.7),
+            (Resolving, 0.15),
+            (CheckingOut, 0.15),
+        ],
+        SyncKind::Push | SyncKind::PushTo | SyncKind::ForcePush => {
+            &[(Compressing, 0.2), (Sending, 0.7), (Resolving, 0.1)]
+        }
+    };
+    weighted(steps, progress)
+}
+
+/// [`transfer_fraction`] for a clone, in percent.
+pub(super) fn clone_percent(progress: (desktop_core::TransferStage, u8)) -> u8 {
+    use desktop_core::TransferStage::*;
+    let steps = [
+        (Compressing, 0.1),
+        (Receiving, 0.6),
+        (Resolving, 0.1),
+        (CheckingOut, 0.2),
+    ];
+    (weighted(&steps, Some(progress)) * 100.).round() as u8
+}
+
+fn weighted(
+    steps: &[(desktop_core::TransferStage, f32)],
+    progress: Option<(desktop_core::TransferStage, u8)>,
+) -> f32 {
+    let Some((stage, percent)) = progress else {
+        return 0.;
+    };
+    let Some(step) = steps.iter().position(|(known, _)| *known == stage) else {
+        return 0.;
+    };
+    let total: f32 = steps.iter().map(|(_, weight)| weight).sum();
+    let before: f32 = steps[..step].iter().map(|(_, weight)| weight).sum();
+    (before + steps[step].1 * f32::from(percent.min(100)) / 100.) / total
+}

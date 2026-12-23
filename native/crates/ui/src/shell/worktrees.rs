@@ -37,10 +37,9 @@ impl Shell {
         let panel = div().flex().flex_col().gap_2();
         let Some(result) = &self.dialog.worktree_list else {
             return panel
-                .child(status(
+                .child(crate::controls::loading(
                     "worktrees-loading",
                     "Reading linked worktrees…",
-                    false,
                     colors,
                 ))
                 .into_any_element();

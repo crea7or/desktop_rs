@@ -2,6 +2,7 @@
 //! Git, which saves the global author identity. Ported from `app/src/ui/welcome`.
 
 use super::*;
+use crate::motion::{self, AnimationExt as _, Motion};
 use desktop_core::{GitHubService, GitHubSignIn};
 
 const DOT_COM: &str = "https://github.com";
@@ -16,7 +17,12 @@ pub(super) struct Welcome {
     /// The global identity as Configure Git read it, so only a change is saved.
     saved: Option<(String, String)>,
     saving: bool,
+    /// The flow is over and its halves are sliding out of the window.
+    exiting: bool,
 }
+
+/// Desktop's `#welcome.exiting`.
+const EXIT: Motion = Motion::new(250, motion::EASE_IN_OUT);
 
 impl Welcome {
     fn cancel(&mut self) {
@@ -36,15 +42,36 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.welcome.exiting {
+            return;
+        }
         self.welcome.cancel();
         self.welcome.error = None;
+        if next == Onboarding::Ready && !cx.reduce_motion() {
+            self.welcome.exiting = true;
+            let exit = cx.background_executor().timer(EXIT.total());
+            cx.spawn_in(window, async move |shell, cx| {
+                exit.await;
+                let _ = shell.update_in(cx, |shell, window, cx| shell.leave_welcome(window, cx));
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
         if next == Onboarding::Ready {
-            for field in &self.onboarding_identity {
-                field.update(cx, |field, cx| field.set_value("", window, cx));
-            }
-            self.welcome.saved = None;
+            self.leave_welcome(window, cx);
+            return;
         }
         self.change_step(next, window, cx);
+    }
+
+    fn leave_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.welcome.exiting = false;
+        for field in &self.onboarding_identity {
+            field.update(cx, |field, cx| field.set_value("", window, cx));
+        }
+        self.welcome.saved = None;
+        self.change_step(Onboarding::Ready, window, cx);
     }
 
     /// Configure Git starts from the global identity, as Desktop's does.
@@ -187,7 +214,19 @@ impl Shell {
     }
 
     pub(super) fn welcome(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
-        let usable = self.overlay.is_none() && !self.quitting;
+        let exiting = self.welcome.exiting;
+        let usable = self.overlay.is_none() && !self.quitting && !exiting;
+        // Moves one half of the window out to its side.
+        let slide = move |half: gpui::Div, id: &'static str, direction: f32| {
+            if !exiting {
+                return half.into_any_element();
+            }
+            half.with_animation(id, gpui::Animation::new(EXIT.total()), move |half, done| {
+                let out = EXIT.at(EXIT.total().mul_f32(done));
+                half.left(gpui::relative(direction * out))
+            })
+            .into_any_element()
+        };
         let (heading, content) = match self.settings.onboarding {
             Onboarding::Ready => return div().into_any_element(),
             Onboarding::Identity => ("Configure Git", self.configure_git(usable, colors, cx)),
@@ -202,8 +241,9 @@ impl Shell {
         div()
             .id("onboarding")
             .size_full()
+            .overflow_hidden()
             .flex()
-            .child(
+            .child(slide(
                 div()
                     .relative()
                     .w(gpui::relative(0.6))
@@ -247,9 +287,12 @@ impl Shell {
                             )
                             .child(content),
                     ),
-            )
-            .child(
+                "welcome-left-exit",
+                -1.,
+            ))
+            .child(slide(
                 div()
+                    .relative()
                     .flex_1()
                     .h_full()
                     .overflow_hidden()
@@ -261,7 +304,9 @@ impl Shell {
                             .size_full()
                             .object_fit(gpui::ObjectFit::Cover),
                     ),
-            )
+                "welcome-right-exit",
+                1.,
+            ))
             .into_any_element()
     }
 

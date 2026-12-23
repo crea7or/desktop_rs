@@ -623,8 +623,28 @@ impl DiffView {
             panel = panel.child(sides);
         }
         if self.state.stale {
+            // Desktop shows this only once a diff has taken a moment, so that moving through
+            // files doesn't flicker.
+            use crate::motion::{self, AnimationExt as _, Motion};
+            const SLOW: Motion = Motion::new(100, motion::EASE_IN).after(150);
             return panel
-                .child(status("diff-loading", "Loading file diff…", false, colors))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(crate::controls::loading(
+                            "diff-loading",
+                            "Loading file diff…",
+                            colors,
+                        ))
+                        .with_animation(
+                            "diff-loading-slow",
+                            gpui::Animation::new(SLOW.total()),
+                            |view, done| view.opacity(SLOW.at(SLOW.total().mul_f32(done))),
+                        ),
+                )
                 .into_any_element();
         }
         let review = match &self.state.result {

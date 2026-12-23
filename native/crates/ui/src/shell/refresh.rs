@@ -169,7 +169,7 @@ impl Shell {
         let service = Arc::clone(&access.service);
         let executor = cx.background_executor().clone();
         let cancel = CancelToken::default();
-        let worker_cancel = cancel.clone();
+        let mut worker_cancel = cancel.clone();
         let task = cx.spawn_in(window, async move |weak, cx| {
             loop {
                 executor.timer(Duration::from_secs(300)).await;
@@ -188,12 +188,31 @@ impl Shell {
                 }
                 let service = service.clone();
                 let registration = registration.clone();
-                let cancel = worker_cancel.clone();
+                // Each fetch reports its own progress, which the toolbar button shows.
+                let cancel = CancelToken::tracking_background_transfer();
+                let shown = weak.update_in(cx, |shell, window, cx| {
+                    let Some((_, current)) = &mut shell.background_fetch else {
+                        return false;
+                    };
+                    *current = cancel.clone();
+                    shell.background_transfer = Some(cancel.clone());
+                    shell.watch_background_transfer(cancel.clone(), window, cx);
+                    cx.notify();
+                    true
+                });
+                if !matches!(shown, Ok(true)) {
+                    break;
+                }
+                worker_cancel = cancel.clone();
                 let result = cx
                     .background_spawn(
                         async move { service.background_fetch(&registration, &cancel) },
                     )
                     .await;
+                let _ = weak.update(cx, |shell, cx| {
+                    shell.background_transfer.take();
+                    cx.notify();
+                });
                 if matches!(
                     result,
                     Some(
@@ -216,6 +235,7 @@ impl Shell {
         if let Some((_, cancel)) = self.background_fetch.take() {
             cancel.cancel();
         }
+        self.background_transfer = None;
     }
 
     fn monitor(

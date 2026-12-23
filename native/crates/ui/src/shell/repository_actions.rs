@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::controls::{Octicon, octicon};
+use crate::motion::{self, Motion};
 use desktop_core::{GitHubPage, Inspection, SyncKind, ToolLaunch};
 use gpui::Div;
 
@@ -128,7 +129,7 @@ impl Shell {
                 .iter()
                 .any(|stash| stash.desktop_marker.as_deref() == Some(*branch))
         });
-        let primary: Option<gpui::AnyElement> = match (&status.branch, status.divergence) {
+        let primary: Option<gpui::Stateful<Div>> = match (&status.branch, status.divergence) {
             (Some(_), _) if stash.is_some() => Some(
                 suggested_action(
                     "suggested-view-stash",
@@ -140,8 +141,7 @@ impl Shell {
                     active,
                     colors,
                     cx.listener(|shell, _, window, cx| shell.open(Overlay::Stashes, window, cx)),
-                )
-                .into_any_element(),
+                ),
             ),
             // Desktop offers to publish the whole repository while it has no remote.
             (Some(_), _)
@@ -163,8 +163,7 @@ impl Shell {
                         active,
                         colors,
                         cx.listener(|shell, _, window, cx| shell.open_github_publication(window, cx)),
-                    )
-                    .into_any_element(),
+                    ),
                 )
             }
             (Some(branch), _) if status.upstream.is_none() && status.head.is_some() => Some(
@@ -182,8 +181,7 @@ impl Shell {
                     active,
                     colors,
                     cx.listener(|shell, _, window, cx| shell.shortcut_sync(SyncKind::Push, window, cx)),
-                )
-                .into_any_element(),
+                ),
             ),
             (Some(branch), Some((_, behind))) if behind > 0 => Some(
                 suggested_action(
@@ -206,8 +204,7 @@ impl Shell {
                     active,
                     colors,
                     cx.listener(|shell, _, window, cx| shell.shortcut_sync(SyncKind::Pull, window, cx)),
-                )
-                .into_any_element(),
+                ),
             ),
             (Some(_), Some((ahead, 0))) if ahead > 0 => Some(
                 suggested_action(
@@ -230,8 +227,7 @@ impl Shell {
                     active,
                     colors,
                     cx.listener(|shell, _, window, cx| shell.shortcut_sync(SyncKind::Push, window, cx)),
-                )
-                .into_any_element(),
+                ),
             ),
             _ => None,
         };
@@ -363,7 +359,22 @@ impl Shell {
                             ),
                     )
                     .when_some(primary, |content, action| {
-                        content.child(group("suggested-primary", vec![action]))
+                        // Desktop's `replace` transition, when the next step changes.
+                        const SLIDE: Motion = Motion::new(250, motion::EASE_OUT_BACK);
+                        const FADE: Motion = Motion::new(200, motion::EASE_IN);
+                        let key = gpui::Element::id(&action).expect("suggestions have an id");
+                        let group = group("suggested-primary", vec![action.into_any_element()]);
+                        content.child(motion::replaced(
+                            "suggested-primary-replaced",
+                            key,
+                            SLIDE.total(),
+                            move |time| {
+                                group
+                                    .relative()
+                                    .left(gpui::relative(SLIDE.at(time) - 1.))
+                                    .opacity(FADE.at(time))
+                            },
+                        ))
                     })
                     .child(group("suggested-secondary", secondary)),
             )

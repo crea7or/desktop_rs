@@ -1289,7 +1289,7 @@ impl HistoryView {
                                         .child(content)
                                 };
                                 let people = avatar_users(commit);
-                                let avatar = avatar_stack(&people, colors.background, |_, email| {
+                                let avatar = avatar_stack(("avatars", index), &people, colors.background, |_, email| {
                                     avatar_source(email, avatar_rule.0, avatar_rule.1.as_ref())
                                         .and_then(|(_, url)| avatars.get(&url).cloned())
                                 });
@@ -1472,10 +1472,9 @@ impl HistoryView {
             .gap_1()
             .child(list)
             .when(self.history.task.is_some(), |panel| {
-                panel.child(status(
+                panel.child(crate::controls::loading(
                     "history-loading",
                     "Loading more commits…",
-                    false,
                     colors,
                 ))
             })
@@ -1587,16 +1586,21 @@ impl HistoryView {
                     .as_ref()
                     .filter(|(id, _)| id == &commit.id)
                     .map(|(_, image)| image.clone());
-                let people_avatars = avatar_stack(&people, colors.background, |position, email| {
-                    (position == 0)
-                        .then(|| author_image.clone())
-                        .flatten()
-                        .or_else(|| {
-                            self.avatar_source(email).and_then(|(_, url)| {
-                                self.history.avatars.get(&url).cloned().flatten()
+                let people_avatars = avatar_stack(
+                    "commit-avatars",
+                    &people,
+                    colors.background,
+                    |position, email| {
+                        (position == 0)
+                            .then(|| author_image.clone())
+                            .flatten()
+                            .or_else(|| {
+                                self.avatar_source(email).and_then(|(_, url)| {
+                                    self.history.avatars.get(&url).cloned().flatten()
+                                })
                             })
-                        })
-                });
+                    },
+                );
                 let meta = |id: &'static str| {
                     div()
                         .id(id)
@@ -1871,10 +1875,9 @@ impl HistoryView {
             .child(match &self.commit_paths {
                 None => div()
                     .p(px(10.))
-                    .child(status(
+                    .child(crate::controls::loading(
                         "loading-commit-paths",
                         "Loading changed files…",
-                        false,
                         colors,
                     ))
                     .into_any_element(),
@@ -2244,10 +2247,9 @@ impl HistoryView {
             .gap_2()
             .child(field)
             .when(comparison.task.is_some(), |panel| {
-                panel.child(status(
+                panel.child(crate::controls::loading(
                     "loading-comparison",
                     "Comparing branches…",
-                    false,
                     colors,
                 ))
             })

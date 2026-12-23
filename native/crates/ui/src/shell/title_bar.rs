@@ -258,30 +258,74 @@ fn window_controls(light: bool, window: &Window) -> impl IntoElement {
             } else {
                 gpui::rgb(0xffffff)
             };
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label)
-                // Above the caption's drag area, so the hit test finds the control.
-                .occlude()
-                .window_control_area(area)
-                .group(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(45.))
-                .h_full()
-                .hover(|style| style.bg(hover))
-                .active(|style| style.bg(active))
-                .child(
-                    gpui::svg()
-                        .path(format!(
-                            "{}{glyph}.svg",
-                            crate::controls::WINDOW_CONTROL_PREFIX
-                        ))
-                        .size(px(10.))
-                        .text_color(rest)
-                        .group_hover(id, move |style| style.text_color(hover_text)),
-                )
+            WindowControl {
+                id,
+                label,
+                glyph,
+                area,
+                rest: rest.into(),
+                hover: hover.into(),
+                active: active.into(),
+                hover_text: hover_text.into(),
+            }
         }))
+}
+
+/// One window button. Its background fades in and out as Desktop's does, but a press shows at
+/// once.
+#[derive(IntoElement)]
+struct WindowControl {
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    area: gpui::WindowControlArea,
+    rest: gpui::Hsla,
+    hover: gpui::Hsla,
+    active: gpui::Hsla,
+    hover_text: gpui::Hsla,
+}
+
+impl gpui::RenderOnce for WindowControl {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use crate::motion::{self, Motion};
+        const FADE: Motion = Motion::new(250, motion::EASE);
+        let (hovered, on_hover) = motion::hovered(self.id, window, cx);
+        let shade = if hovered { 1. } else { 0. };
+        let hover = self.hover;
+        div()
+            .id(self.id)
+            .role(Role::Button)
+            .aria_label(self.label)
+            // Above the caption's drag area, so the hit test finds the control.
+            .occlude()
+            .window_control_area(self.area)
+            .group(self.id)
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(45.))
+            .h_full()
+            .on_hover(on_hover)
+            .child(motion::follow("shade", shade, shade, FADE, move |shade| {
+                div().absolute().size_full().bg(hover.opacity(shade))
+            }))
+            .child(
+                div()
+                    .id("press")
+                    .absolute()
+                    .size_full()
+                    .group_active(self.id, move |style| style.bg(self.active)),
+            )
+            .child(
+                gpui::svg()
+                    .path(format!(
+                        "{}{}.svg",
+                        crate::controls::WINDOW_CONTROL_PREFIX,
+                        self.glyph
+                    ))
+                    .size(px(10.))
+                    .text_color(if hovered { self.hover_text } else { self.rest }),
+            )
+    }
 }

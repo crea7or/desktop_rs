@@ -10,6 +10,8 @@ use gpui::{
 };
 use std::borrow::Cow;
 
+use crate::motion::{self, AnimationExt as _, Motion};
+
 #[path = "octicons_generated.rs"]
 mod octicons_generated;
 
@@ -385,19 +387,38 @@ pub fn load_asset(path: &str) -> Option<Cow<'static, [u8]>> {
         ));
     }
     let name = path.strip_prefix(Octicon::PREFIX)?.strip_suffix(".svg")?;
+    let flipped = name == Octicon::SYNC_CLOCKWISE.0;
+    let name = if flipped { Octicon::SYNC.0 } else { name };
     let (_, width, height, paths) = octicons_generated::SYMBOLS
         .iter()
         .find(|(symbol, ..)| *symbol == name)?;
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\">"
     );
+    if flipped {
+        svg.push_str(&format!("<g transform=\"matrix(-1 0 0 1 {width} 0)\">"));
+    }
     for data in *paths {
         svg.push_str("<path fill-rule=\"evenodd\" d=\"");
         svg.push_str(data);
         svg.push_str("\"/>");
     }
+    if flipped {
+        svg.push_str("</g>");
+    }
     svg.push_str("</svg>");
     Some(Cow::Owned(svg.into_bytes()))
+}
+
+impl Octicon {
+    /// Desktop's `syncClockwise`: the sync octicon flipped, so that its arrows point the way
+    /// [`spinner`] turns.
+    pub(crate) const SYNC_CLOCKWISE: Self = Self("sync_clockwise");
+}
+
+/// Desktop's `Loading`: the sync icon, turning.
+pub(crate) fn spinner(color: Hsla) -> Svg {
+    motion::spin(octicon(Octicon::SYNC_CLOCKWISE, color))
 }
 
 /// Asset names served by [`load_asset`].
@@ -648,7 +669,7 @@ pub(crate) fn plain_button_frame(
 }
 
 /// Desktop's toolbar dropdown button: icon, small description and bold value, on the
-/// toolbar's own colors. Open dropdowns use the active colors.
+/// toolbar's own colors. Open dropdowns use the active colors. See [`toolbar_frame`] for `busy`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn toolbar_button(
     id: &'static str,
@@ -657,11 +678,12 @@ pub(crate) fn toolbar_button(
     detail: &str,
     enabled: bool,
     expanded: bool,
+    busy: Option<f32>,
     colors: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     toolbar_frame(
-        id, icon, title, detail, false, enabled, expanded, colors, click,
+        id, icon, title, detail, false, enabled, expanded, busy, colors, click,
     )
 }
 
@@ -675,14 +697,18 @@ pub(crate) fn toolbar_action_button(
     detail: &str,
     enabled: bool,
     expanded: bool,
+    busy: Option<f32>,
     colors: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     toolbar_frame(
-        id, icon, title, detail, true, enabled, expanded, colors, click,
+        id, icon, title, detail, true, enabled, expanded, busy, colors, click,
     )
 }
 
+/// While work runs, `busy` is how much of it is done, from 0 to 1. Desktop then turns the sync
+/// icon in place of `icon`, fills the button from the left behind its text, and disables it
+/// without dimming it.
 #[allow(clippy::too_many_arguments)]
 fn toolbar_frame(
     id: &'static str,
@@ -692,6 +718,7 @@ fn toolbar_frame(
     action: bool,
     enabled: bool,
     expanded: bool,
+    busy: Option<f32>,
     colors: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -704,9 +731,11 @@ fn toolbar_frame(
     } else {
         (colors.toolbar_text, colors.toolbar_muted, colors.toolbar)
     };
+    let enabled = enabled && busy.is_none();
     let id = ElementId::from(id);
     div()
         .id(id.clone())
+        .relative()
         .role(Role::Button)
         .accessibility_id(id.to_string())
         .aria_label(SharedString::from(title.to_owned()))
@@ -724,7 +753,20 @@ fn toolbar_frame(
         .border_color(colors.toolbar_border)
         .bg(bg)
         .text_color(fg)
-        .when(!enabled, |el| el.opacity(0.6))
+        .when(!enabled && busy.is_none(), |el| el.opacity(0.6))
+        // `--toolbar-button-progress-color` is the hover color in both of Desktop's themes.
+        .when_some(busy, |el, done| {
+            const FILL: Motion = Motion::new(300, motion::EASE_OUT_QUINT);
+            el.child(motion::follow("progress", 0., done, FILL, move |done| {
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(gpui::relative(done))
+                    .bg(colors.toolbar_hover)
+            }))
+        })
         .when(enabled, |el| {
             el.focusable()
                 .tab_stop(true)
@@ -733,7 +775,10 @@ fn toolbar_frame(
                 .cursor_pointer()
                 .on_click(click)
         })
-        .child(octicon(icon, fg))
+        .child(match busy {
+            Some(_) => spinner(fg),
+            None => octicon(icon, fg),
+        })
         .child(
             div()
                 .flex()
@@ -933,6 +978,57 @@ pub(crate) fn progress_bar(
         .h(px(10.))
         .bg(colors.surface_alt)
         .child(div().h_full().w(gpui::relative(fraction)).bg(colors.text))
+}
+
+/// Desktop's `progress:indeterminate`: slanted stripes that drift right, for work whose
+/// length isn't known yet.
+pub(crate) fn indeterminate_progress_bar(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    colors: Palette,
+) -> Stateful<Div> {
+    // `background-size: 25px`, moving 100px in 5 seconds, so a tile passes in 1.25.
+    const TILE: f32 = 25.;
+    const HEIGHT: f32 = 10.;
+    div()
+        .id(id)
+        .role(Role::ProgressIndicator)
+        .aria_label(label)
+        .flex_none()
+        .h(px(HEIGHT))
+        .overflow_hidden()
+        .bg(colors.surface_alt)
+        .child(div().size_full().with_animation(
+            "drift",
+            gpui::Animation::new(std::time::Duration::from_millis(1250)).repeat(),
+            move |track, done| {
+                track.child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let tiles = (f32::from(bounds.size.width) / TILE).ceil() as i32;
+                            for tile in -1..=tiles {
+                                let left = (tile as f32 + done) * TILE;
+                                let corner = |x: f32, y: f32| {
+                                    bounds.origin + gpui::point(px(left + x), px(y))
+                                };
+                                // The middle third of a 45 degree gradient over the tile.
+                                let mut stripe = gpui::PathBuilder::fill();
+                                stripe.move_to(corner(11.67, 0.));
+                                stripe.line_to(corner(23.33, 0.));
+                                stripe.line_to(corner(13.33, HEIGHT));
+                                stripe.line_to(corner(1.67, HEIGHT));
+                                stripe.close();
+                                if let Ok(stripe) = stripe.build() {
+                                    window.paint_path(stripe, colors.text);
+                                }
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+            },
+        ))
 }
 
 /// Opens or closes a `select_box`'s option list.
@@ -1423,10 +1519,34 @@ pub fn status(
     colors: Palette,
 ) -> Stateful<Div> {
     let message = message.into();
+    status_frame(id, message.clone(), error, colors).child(gpui::Text::new_inaccessible(message))
+}
+
+/// [`status`] for work in progress, behind Desktop's turning sync icon.
+pub(crate) fn loading(
+    id: &'static str,
+    message: impl Into<SharedString>,
+    colors: Palette,
+) -> Stateful<Div> {
+    let message = message.into();
+    status_frame(id, message.clone(), false, colors)
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .child(spinner(colors.muted))
+        .child(div().min_w_0().child(gpui::Text::new_inaccessible(message)))
+}
+
+fn status_frame(
+    id: &'static str,
+    message: SharedString,
+    error: bool,
+    colors: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(if error { Role::Alert } else { Role::Status })
-        .aria_label(message.clone())
+        .aria_label(message)
         .text_color(if error { colors.alert } else { colors.muted })
         .a11y_synthetic_children(move |tree| {
             let node = tree.parent_node();
@@ -1437,7 +1557,6 @@ pub fn status(
             });
             node.set_live_atomic();
         })
-        .child(gpui::Text::new_inaccessible(message))
 }
 
 /// Desktop's banner kinds: a completed action, work in progress, or a failure.
@@ -1453,7 +1572,9 @@ impl AppBannerKind {
     /// Notices ending in an ellipsis describe work still running; a notice that reports a
     /// completed Git action is a success; any other notice is information.
     pub(crate) fn of_notice(message: &str, succeeded: bool) -> Self {
-        if message.trim_end().ends_with('…') {
+        // "Fetching…", or "Receiving objects… 45%".
+        let message = message.trim_end();
+        if message.ends_with('…') || (message.ends_with('%') && message.contains("… ")) {
             Self::Progress
         } else if succeeded {
             Self::Success
@@ -1478,21 +1599,17 @@ pub(crate) fn app_banner(
     let (icon, tint) = match kind {
         AppBannerKind::Success => (Octicon::CHECK_CIRCLE_FILL, colors.status_new),
         AppBannerKind::Info => (Octicon::INFO, colors.accent),
-        AppBannerKind::Progress => (Octicon::SYNC, colors.muted),
+        AppBannerKind::Progress => (Octicon::SYNC_CLOCKWISE, colors.muted),
         AppBannerKind::Error => (Octicon::ALERT, colors.alert),
     };
     let message = message.into();
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .min_h(px(30.))
-        .pl(px(10.))
-        .pr(px(4.))
-        .border_b_1()
-        .border_color(colors.border)
-        .child(octicon(icon, tint).flex_none())
+    let icon = octicon(icon, tint);
+    app_banner_frame(colors)
+        .child(if kind == AppBannerKind::Progress {
+            motion::spin(icon)
+        } else {
+            icon
+        })
         .child(
             status(id, message, kind == AppBannerKind::Error, colors)
                 .flex_1()
@@ -1514,6 +1631,67 @@ pub(crate) fn app_banner(
                 .size(px(22.)),
             )
         })
+}
+
+fn app_banner_frame(colors: Palette) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .min_h(px(APP_BANNER_HEIGHT))
+        .pl(px(10.))
+        .pr(px(4.))
+        .border_b_1()
+        .border_color(colors.border)
+}
+
+/// `$banner-height`.
+const APP_BANNER_HEIGHT: f32 = 30.;
+
+/// Desktop's `banner` transition around an [`app_banner`]: it opens and then its content
+/// fades in, and it fades out and then closes.
+pub(crate) fn banner_transition(
+    id: &'static str,
+    banner: Option<(SharedString, gpui::AnyElement)>,
+    colors: Palette,
+) -> impl IntoElement {
+    use motion::Phase;
+    const OPEN: Motion = Motion::new(300, motion::EASE_IN_OUT);
+    const APPEAR: Motion = Motion::new(200, motion::EASE_IN).after(300);
+    const CLOSE: Motion = Motion::new(225, motion::EASE_IN_OUT).after(175);
+    const FADE: Motion = Motion::new(175, motion::EASE_IN);
+    motion::presence(
+        id,
+        banner,
+        APPEAR.total(),
+        CLOSE.total(),
+        move |message| {
+            app_banner_frame(colors)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .pl(px(metrics::ICON_SIZE + 8.))
+                        .child(gpui::Text::new_inaccessible(message.clone())),
+                )
+                .into_any_element()
+        },
+        |banner, phase| {
+            let (height, opacity) = match phase {
+                Phase::Entering(time) => (OPEN.at(time), APPEAR.at(time)),
+                Phase::Leaving(time) => (1. - CLOSE.at(time), 1. - FADE.at(time)),
+            };
+            div()
+                .flex_none()
+                .when(height < 1., |strip| {
+                    strip.h(px(APP_BANNER_HEIGHT * height)).overflow_hidden()
+                })
+                .opacity(opacity)
+                .child(banner)
+        },
+    )
 }
 
 #[cfg(test)]
@@ -1573,6 +1751,9 @@ mod tests {
         let svg = load_asset(&Octicon::REPO.path()).expect("repo symbol");
         let svg = std::str::from_utf8(&svg).unwrap();
         assert!(svg.starts_with("<svg") && svg.contains("<path") && svg.ends_with("</svg>"));
+        let flipped = load_asset(&Octicon::SYNC_CLOCKWISE.path()).expect("flipped symbol");
+        let flipped = std::str::from_utf8(&flipped).unwrap();
+        assert!(flipped.contains("matrix(-1 0 0 1 16 0)") && flipped.ends_with("</g></svg>"));
         assert!(load_asset("octicons/not-a-symbol.svg").is_none());
         assert!(load_asset("refresh.svg").is_none());
         assert!(load_asset(BRAND_LOGO).is_some_and(|svg| svg.starts_with(b"<svg")));

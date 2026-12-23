@@ -33,6 +33,8 @@ pub(super) struct CommitFormContext {
     pub(super) assisted: Option<bool>,
     /// Whether "Suggest commit message" is offered, and if so whether it is available.
     pub(super) suggestions: Option<bool>,
+    /// The button's commit is running.
+    pub(super) committing: bool,
     pub(super) label: String,
     /// How many of the label's last bytes are bold.
     pub(super) label_strong: usize,
@@ -307,6 +309,9 @@ impl CommitForm {
                 colors,
                 cx.listener(|_, _, _, cx| cx.emit(CommitEvent::Commit)),
             )
+            .when(context.committing, |button| {
+                button.child(crate::controls::spinner(colors.button_text))
+            })
             .child(crate::controls::strong_tail(context.label.clone(), context.label_strong))
             .justify_center()
             .truncate())
@@ -518,6 +523,7 @@ impl Shell {
             suggestions: self
                 .copilot_suggestions_available()
                 .then(|| self.assisted_selection_available()),
+            committing: self.running_work() == Some(&RunningWork::Committing),
             label: label.0,
             label_strong: label.1,
             busy: self.activity().busy(),
@@ -534,74 +540,76 @@ impl Shell {
     }
 
     /// Desktop's undo bar under the commit button: the newest commit that is not on a remote,
-    /// unless a tag points at it, an operation is in progress or the draft amends.
+    /// unless a tag points at it, an operation is in progress or the draft amends. It opens
+    /// and closes as Desktop's does.
     pub(super) fn undo_commit_bar(
         &self,
         inspection: &Inspection,
         active: bool,
         colors: Palette,
         cx: &Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let commit = latest_local_commit(inspection)?;
-        if inspection.operation.is_some() || self.commit.read(cx).draft.amend {
-            return None;
-        }
-        let enabled = active && !self.activity().busy();
-        let when = crate::time::display(&commit.authored_at, None);
-        Some(
-            div()
-                .id("undo-commit")
-                .role(Role::Group)
-                .aria_label("Undo commit")
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .justify_between()
-                .border_t_1()
-                .border_color(colors.border)
-                .bg(colors.surface_alt)
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .py(px(5.))
-                        .pl(px(10.))
-                        .mr(px(5.))
-                        .text_size(px(metrics::FONT_SIZE_SM))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_color(colors.muted)
-                                .child(format!("Committed {when}")),
-                        )
-                        .child(div().truncate().child(commit.summary.clone())),
+    ) -> impl IntoElement + use<> {
+        use crate::motion::{self, Motion, Phase};
+        // `--undo-animation-duration`, over a height the bar never reaches.
+        const OPEN: Motion = Motion::new(500, motion::EASE_IN);
+        const CLOSE: Motion = Motion::new(500, motion::EASE_OUT);
+        const MAX_HEIGHT: f32 = 200.;
+        let shown = latest_local_commit(inspection)
+            .filter(|_| inspection.operation.is_none() && !self.commit.read(cx).draft.amend)
+            .map(|commit| {
+                let enabled = active && !self.activity().busy();
+                let undo = button(
+                    "undo-commit-button",
+                    "Undo",
+                    enabled,
+                    colors,
+                    cx.listener(|shell, _, window, cx| shell.undo_latest_commit(window, cx)),
                 )
-                .child(
-                    div().flex_none().p(px(10.)).pl_0().child(
-                        button(
-                            "undo-commit-button",
-                            "Undo",
-                            enabled,
-                            colors,
-                            cx.listener(|shell, _, window, cx| {
-                                shell.undo_latest_commit(window, cx)
-                            }),
+                .text_size(px(metrics::FONT_SIZE_SM))
+                .px(px(5.))
+                .when(!enabled, |button| {
+                    button.tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(
+                            "Undo is disabled while the repository is being updated",
                         )
-                        .text_size(px(metrics::FONT_SIZE_SM))
-                        .px(px(5.))
-                        .when(!enabled, |button| {
-                            button.tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(
-                                    "Undo is disabled while the repository is being updated",
-                                )
-                                .build(window, cx)
-                            })
-                        }),
-                    ),
+                        .build(window, cx)
+                    })
+                });
+                let when: SharedString = format!(
+                    "Committed {}",
+                    crate::time::display(&commit.authored_at, None)
                 )
-                .into_any_element(),
+                .into();
+                let summary = SharedString::from(commit.summary.clone());
+                let bar = undo_bar(when.clone(), summary.clone(), colors)
+                    .id("undo-commit")
+                    .role(Role::Group)
+                    .aria_label("Undo commit")
+                    .child(div().flex_none().p(px(10.)).pl_0().child(undo))
+                    .into_any_element();
+                ((when, summary), bar)
+            });
+        motion::presence(
+            // Another repository's bar enters anew.
+            SharedString::from(format!("undo-commit-{:?}", self.active)),
+            shown,
+            OPEN.total(),
+            CLOSE.total(),
+            move |(when, summary)| {
+                undo_bar(when.clone(), summary.clone(), colors).into_any_element()
+            },
+            |bar, phase| {
+                let height = match phase {
+                    Phase::Entering(time) => OPEN.at(time),
+                    Phase::Leaving(time) => 1. - CLOSE.at(time),
+                };
+                div()
+                    .flex_none()
+                    .when(height < 1., |frame| {
+                        frame.max_h(px(MAX_HEIGHT * height)).overflow_hidden()
+                    })
+                    .child(bar)
+            },
         )
     }
 
@@ -663,6 +671,33 @@ impl Shell {
             CommitEvent::SuggestMessage => self.open_message_suggestion(window, cx),
         }
     }
+}
+
+/// The undo bar's frame and text.
+fn undo_bar(when: SharedString, summary: SharedString, colors: Palette) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        // As tall with its button as without, so that nothing jumps when the button goes.
+        .min_h(px(metrics::CONTROL_HEIGHT + 20.))
+        .border_t_1()
+        .border_color(colors.border)
+        .bg(colors.surface_alt)
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .py(px(5.))
+                .pl(px(10.))
+                .mr(px(5.))
+                .text_size(px(metrics::FONT_SIZE_SM))
+                .child(div().truncate().text_color(colors.muted).child(when))
+                .child(div().truncate().child(summary)),
+        )
 }
 
 /// The commit Desktop's undo bar offers: HEAD, when it is the newest commit, is not on a

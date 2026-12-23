@@ -447,6 +447,7 @@ fn run() -> Result<()> {
             git,
             store: store.clone(),
             ownership: Default::default(),
+            graphs: Some(desktop_storage::GraphFiles::new(paths.cache.join("graphs"))),
         });
         let mut registrations = registrations;
         #[cfg(all(windows, feature = "notification-fixture"))]

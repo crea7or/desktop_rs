@@ -217,6 +217,8 @@ impl desktop_core::RemoteOperations for DemoRepositories {}
 
 impl desktop_core::AssistedSources for DemoRepositories {}
 
+impl desktop_core::HistoryGraph for DemoRepositories {}
+
 impl RepositoryReads for DemoRepositories {
     fn global_identity(&self, _: &CancelToken) -> Result<(String, String), ServiceError> {
         Ok(self

@@ -591,12 +591,12 @@ pub trait AssistedSources: Send + Sync {
 
 /// Everything a repository offers. Shell holds one and hands surfaces the capability they need.
 pub trait RepositoryService:
-    RepositoryReads + LocalWrites + RemoteOperations + AssistedSources
+    RepositoryReads + LocalWrites + RemoteOperations + AssistedSources + crate::HistoryGraph
 {
 }
 
-impl<T: RepositoryReads + LocalWrites + RemoteOperations + AssistedSources> RepositoryService
-    for T
+impl<T: RepositoryReads + LocalWrites + RemoteOperations + AssistedSources + crate::HistoryGraph>
+    RepositoryService for T
 {
 }
 
@@ -699,6 +699,10 @@ impl ObjectId {
         };
         (bytes.len() == length && bytes.iter().all(u8::is_ascii_hexdigit))
             .then(|| Self(String::from_utf8_lossy(bytes).into_owned()))
+    }
+
+    pub(crate) fn from_hex(text: String) -> Self {
+        Self(text)
     }
 
     pub fn as_str(&self) -> &str {

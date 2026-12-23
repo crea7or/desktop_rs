@@ -1,3 +1,4 @@
+mod graph;
 mod local;
 pub use local::NestedIdentity;
 mod parse;
@@ -19,6 +20,8 @@ use std::{
 };
 
 const HISTORY_LIMIT: usize = 100;
+/// What `parse::commits` reads.
+const COMMIT_FORMAT: &str = "--format=tformat:%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s%x00%b%x00%(trailers:only,unfold,key_value_separator=%x3a%x20)";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -451,20 +454,27 @@ impl Git {
     }
 
     fn refs(&self, worktree: &Worktree, cancel: &CancelToken) -> Result<Vec<Reference>, Error> {
+        self.refs_under(
+            worktree,
+            &["refs/heads", "refs/remotes", "refs/tags"],
+            cancel,
+        )
+    }
+
+    fn refs_under(
+        &self,
+        worktree: &Worktree,
+        prefixes: &[&str],
+        cancel: &CancelToken,
+    ) -> Result<Vec<Reference>, Error> {
+        let mut args = vec![
+            "for-each-ref",
+            "--sort=refname",
+            "--format=%(refname)%00%(objectname)%00%(upstream)%00%(worktreepath)%00%(symref)%00%(objecttype)%00%(*objecttype)%00%(*objectname)%00%(committerdate:unix)%00",
+        ];
+        args.extend(prefixes);
         parse::refs(
-            &self.read(
-                &worktree.root,
-                "refs",
-                &[
-                    "for-each-ref",
-                    "--sort=refname",
-                    "--format=%(refname)%00%(objectname)%00%(upstream)%00%(worktreepath)%00%(symref)%00%(objecttype)%00%(*objecttype)%00%(*objectname)%00%(committerdate:unix)%00",
-                    "refs/heads",
-                    "refs/remotes",
-                    "refs/tags",
-                ],
-                cancel,
-            )?,
+            &self.read(&worktree.root, "refs", &args, cancel)?,
             worktree.object_format,
         )
     }
@@ -828,7 +838,7 @@ impl Git {
             "-z",
             &limit,
             &skip,
-            "--format=tformat:%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s%x00%b%x00%(trailers:only,unfold,key_value_separator=%x3a%x20)",
+            COMMIT_FORMAT,
             "--end-of-options",
             head.as_str(),
         ];
@@ -1135,6 +1145,19 @@ impl Git {
         stdin: Option<Vec<u8>>,
         cancel: &CancelToken,
     ) -> Result<CommandOutput, Error> {
+        self.execute(directory, operation, args, stdin, |spec| {
+            self.process.run(spec, cancel)
+        })
+    }
+
+    fn execute(
+        &self,
+        directory: &Path,
+        operation: &'static str,
+        args: impl IntoIterator<Item = OsString>,
+        stdin: Option<Vec<u8>>,
+        run: impl FnOnce(&CommandSpec) -> Result<CommandOutput, ProcessError>,
+    ) -> Result<CommandOutput, Error> {
         let arguments = [
             "--no-pager",
             "--no-optional-locks",
@@ -1182,7 +1205,7 @@ impl Git {
             ),
         };
         let started = std::time::Instant::now();
-        let result = self.process.run(&spec, cancel);
+        let result = run(&spec);
         let bytes = result.as_ref().map_or(0, |output| output.stdout.len());
         if std::env::var_os("DESKTOP_NATIVE_GIT_TIMINGS").is_some() {
             eprintln!(

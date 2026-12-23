@@ -22,6 +22,8 @@ pub struct GitRepositories {
     pub git: Git,
     pub store: Arc<Mutex<Store>>,
     pub ownership: Ownership,
+    /// Where the branch graphs' commits are kept between runs.
+    pub graphs: Option<desktop_storage::GraphFiles>,
 }
 
 #[derive(Default)]
@@ -512,7 +514,11 @@ impl RepositoryReads for GitRepositories {
             .lock()
             .map_err(|_| "The profile writer is unavailable.".to_owned())?
             .forget(registration)
-            .map_err(failed)
+            .map_err(failed)?;
+        if let (Some(graphs), Some(location)) = (&self.graphs, &registration.location) {
+            graphs.remove(&location.common_identity);
+        }
+        Ok(())
     }
 
     fn set_alias(
@@ -630,6 +636,61 @@ impl RepositoryReads for GitRepositories {
                 .comparison_page(&worktree, range, side, cursor, cancel)
         })
         .map_err(history_error)
+    }
+}
+
+impl desktop_core::HistoryGraph for GitRepositories {
+    fn graph_tips(
+        &self,
+        registration: &Registration,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::GraphTips, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            self.git.graph_tips(&worktree, cancel)
+        })
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn stream_graph(
+        &self,
+        registration: &Registration,
+        from: &[desktop_core::ObjectId],
+        without: &[desktop_core::ObjectId],
+        cancel: &CancelToken,
+        part: &mut (dyn FnMut(desktop_core::GraphPart) -> bool + Send),
+    ) -> Result<(), desktop_core::ServiceError> {
+        // Named commits never change, so the read needs no lease: a long one must not keep the
+        // user from committing or switching branches.
+        let worktree = self.read_worktree(registration, cancel, Ok::<_, Error>)?;
+        self.git
+            .stream_graph(&worktree, from, without, cancel, part)
+            .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn graph_commits(
+        &self,
+        registration: &Registration,
+        ids: &[desktop_core::ObjectId],
+        cancel: &CancelToken,
+    ) -> Result<Vec<Commit>, desktop_core::ServiceError> {
+        self.read_worktree(registration, cancel, |worktree| {
+            self.git.graph_commits(&worktree, ids, cancel)
+        })
+        .map_err(desktop_core::ServiceError::from)
+    }
+
+    fn load_graph(&self, registration: &Registration) -> Option<Vec<u8>> {
+        self.graphs
+            .as_ref()?
+            .load(&registration.location.as_ref()?.common_identity)
+    }
+
+    fn save_graph(&self, registration: &Registration, bytes: &[u8]) {
+        if let (Some(graphs), Some(location)) = (&self.graphs, &registration.location)
+            && let Err(error) = graphs.save(&location.common_identity, bytes)
+        {
+            eprintln!("The branch graph could not be cached: {error}");
+        }
     }
 }
 

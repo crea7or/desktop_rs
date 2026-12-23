@@ -6,7 +6,11 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -25,6 +29,15 @@ impl ProcessExecutor for NativeProcess {
         observe: &mut DiagnosticObserver<'_>,
     ) -> Result<CommandOutput, ProcessError> {
         self.execute(spec, cancel, None, Some(observe))
+    }
+
+    fn run_streaming(
+        &self,
+        spec: &CommandSpec,
+        cancel: &CancelToken,
+        receive: &mut (dyn FnMut(&[u8]) -> bool + Send),
+    ) -> Result<CommandOutput, ProcessError> {
+        stream(spec, cancel, receive)
     }
 
     fn run_with_input_gate(
@@ -57,37 +70,7 @@ impl NativeProcess {
         if cancel.is_cancelled() {
             return Err(ProcessError::Cancelled);
         }
-        let mut command = Command::new(&spec.program);
-        command
-            .current_dir(&spec.directory)
-            .args(&spec.arguments)
-            .stdin(if spec.stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (key, _) in env::vars_os() {
-            if key
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with(spec.strip_environment_prefix)
-            {
-                command.env_remove(key);
-            }
-        }
-        command.envs(spec.environment.iter().map(|(key, value)| (key, value)));
-        configure(&mut command);
-        let mut child = command.spawn().map_err(ProcessError::Spawn)?;
-        let group = match ProcessGroup::attach(&child) {
-            Ok(group) => group,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error.into());
-            }
-        };
+        let (mut child, group) = spawn(spec)?;
         let stdout = child.stdout.take().expect("stdout was piped");
         let stderr = child.stderr.take().expect("stderr was piped");
         let stdin = child.stdin.take();
@@ -170,6 +153,127 @@ impl NativeProcess {
             })
         })
     }
+}
+
+fn spawn(spec: &CommandSpec) -> Result<(Child, ProcessGroup), ProcessError> {
+    let mut command = Command::new(&spec.program);
+    command
+        .current_dir(&spec.directory)
+        .args(&spec.arguments)
+        .stdin(if spec.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, _) in env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with(spec.strip_environment_prefix)
+        {
+            command.env_remove(key);
+        }
+    }
+    command.envs(spec.environment.iter().map(|(key, value)| (key, value)));
+    configure(&mut command);
+    let mut child = command.spawn().map_err(ProcessError::Spawn)?;
+    match ProcessGroup::attach(&child) {
+        Ok(group) => Ok((child, group)),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error.into())
+        }
+    }
+}
+
+fn stream(
+    spec: &CommandSpec,
+    cancel: &CancelToken,
+    receive: &mut (dyn FnMut(&[u8]) -> bool + Send),
+) -> Result<CommandOutput, ProcessError> {
+    if cancel.is_cancelled() {
+        return Err(ProcessError::Cancelled);
+    }
+    let (mut child, group) = spawn(spec)?;
+    let mut stdout = child.stdout.take().expect("stdout was piped");
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let stdin = child.stdin.take();
+    // When the command last wrote; `None` while the receiver is at work.
+    let heard = Mutex::new(Some(Instant::now()));
+    let set_heard = |value| *heard.lock().expect("no holder panics") = value;
+    let enough = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let input = stdin
+            .zip(spec.stdin.as_deref())
+            .map(|(mut pipe, bytes)| scope.spawn(move || pipe.write_all(bytes)));
+        let (set_heard, stop) = (&set_heard, &enough);
+        let output = scope.spawn(move || {
+            let mut buffer = vec![0; 64 * 1024];
+            loop {
+                match stdout.read(&mut buffer) {
+                    Ok(0) => return Ok(()),
+                    Ok(size) => {
+                        set_heard(None);
+                        if cancel.is_cancelled() || !receive(&buffer[..size]) {
+                            stop.store(true, Ordering::Release);
+                            return Ok(());
+                        }
+                        set_heard(Some(Instant::now()));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        });
+        let diagnostics =
+            scope.spawn(|| drain_gated(stderr, spec.diagnostic_limit, false, None, None));
+        let result = loop {
+            if cancel.is_cancelled() {
+                break Err(ProcessError::Cancelled);
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Err(error) => break Err(error.into()),
+                Ok(None) => {}
+            }
+            if enough.load(Ordering::Acquire) {
+                let _ = child.kill();
+                break child.wait().map_err(Into::into);
+            }
+            let silent = heard
+                .lock()
+                .expect("no holder panics")
+                .is_some_and(|heard| heard.elapsed() >= spec.timeout);
+            if silent {
+                break Err(ProcessError::Timeout);
+            }
+            thread::sleep(Duration::from_millis(12));
+        };
+        group.terminate();
+        if result.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let read = output.join().expect("the stream receiver panicked");
+        let stderr = diagnostics.join().expect("stderr drain panicked");
+        let written = input.map(|task| task.join().expect("stdin writer panicked"));
+        let status = result?;
+        read?;
+        if status.success()
+            && let Some(written) = written
+        {
+            written?;
+        }
+        Ok(CommandOutput {
+            status,
+            stdout: Vec::new(),
+            stderr: stderr?.bytes,
+            record_ends: None,
+        })
+    })
 }
 
 struct Capture {
@@ -437,6 +541,16 @@ mod tests {
             out.flush().unwrap();
             std::process::exit(0);
         }
+        if mode == "silent" {
+            println!("one line");
+            thread::sleep(Duration::from_secs(20));
+            std::process::exit(0);
+        }
+        if mode == "endless" {
+            let mut out = io::stdout().lock();
+            while out.write_all(&[b'x'; 4096]).is_ok() {}
+            std::process::exit(0);
+        }
         let mut stdin = Vec::new();
         io::stdin().read_to_end(&mut stdin).unwrap();
         io::stderr().write_all(&vec![b'e'; 128 * 1024]).unwrap();
@@ -556,6 +670,74 @@ mod tests {
             );
         });
         Ok(())
+    }
+
+    #[test]
+    fn streaming_hands_over_output_and_ends_when_told_silent_or_cancelled() {
+        let run = |mode: &str, timeout, receive: &mut (dyn FnMut(&[u8]) -> bool + Send), cancel| {
+            NativeProcess.run_streaming(
+                &CommandSpec {
+                    program: env::current_exe().unwrap(),
+                    directory: env::temp_dir(),
+                    arguments: ["--exact", "process::tests::fixture_child", "--nocapture"]
+                        .into_iter()
+                        .map(Into::into)
+                        .collect(),
+                    stdin: Some(b"input".to_vec()),
+                    environment: vec![("DESKTOP_NATIVE_PROCESS_FIXTURE".into(), mode.into())],
+                    strip_environment_prefix: "GIT_",
+                    timeout,
+                    // Collected output would stop here; streamed output does not.
+                    output_limit: 16,
+                    diagnostic_limit: 1024,
+                    nul_output: false,
+                },
+                cancel,
+                receive,
+            )
+        };
+        let long = Duration::from_secs(15);
+        let never = CancelToken::default();
+        let mut bytes = Vec::new();
+        let output = run(
+            "stream",
+            long,
+            &mut |part| {
+                bytes.extend_from_slice(part);
+                true
+            },
+            &never,
+        )
+        .unwrap();
+        assert_eq!(output.status.code(), Some(7));
+        assert!(bytes.ends_with(b"\0fixture\0input"));
+
+        let started = Instant::now();
+        let mut size = 0;
+        let output = run(
+            "endless",
+            long,
+            &mut |part| {
+                size += part.len();
+                size < 1_000_000
+            },
+            &never,
+        );
+        assert!(output.is_ok() && size >= 1_000_000);
+        let silent = run("silent", Duration::from_millis(700), &mut |_| true, &never);
+        assert!(matches!(silent, Err(ProcessError::Timeout)));
+        let cancel = CancelToken::default();
+        let cancelled = run(
+            "endless",
+            long,
+            &mut |_| {
+                cancel.cancel();
+                true
+            },
+            &cancel,
+        );
+        assert!(matches!(cancelled, Err(ProcessError::Cancelled)));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

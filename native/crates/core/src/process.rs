@@ -64,6 +64,20 @@ pub trait ProcessExecutor: Send + Sync {
         self.run(spec, cancel)
     }
 
+    /// Hands stdout over as it arrives instead of collecting it: `output_limit` does not apply,
+    /// and `timeout` is how long the command may stay silent. Ends the command when `receive`
+    /// returns false.
+    fn run_streaming(
+        &self,
+        spec: &CommandSpec,
+        cancel: &CancelToken,
+        receive: &mut (dyn FnMut(&[u8]) -> bool + Send),
+    ) -> Result<CommandOutput, ProcessError> {
+        let output = self.run(spec, cancel)?;
+        receive(&output.stdout);
+        Ok(output)
+    }
+
     fn run_with_input_gate(
         &self,
         _spec: &CommandSpec,

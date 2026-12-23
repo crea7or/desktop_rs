@@ -1,3 +1,6 @@
+mod graphs;
+pub use graphs::GraphFiles;
+
 use anyhow::{Context, Result, bail};
 use desktop_core::{
     CommitIdentity, GitHubAccount, IdentityPerson, Preferences, Registration, RegistrationLocation,

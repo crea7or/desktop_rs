@@ -38,6 +38,7 @@ fn native_copilot_app_receives_one_reviewed_repository_path() {
         git: Git::new(executable, Arc::new(NativeProcess)),
         store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
         ownership: Ownership::default(),
+        graphs: None,
     };
     let cancel = CancelToken::default();
     let registration = service.open(&repository, &cancel).unwrap();
@@ -149,6 +150,7 @@ fn assisted_batch_applies_reviewed_paths_and_rolls_back_only_owned_history() {
         git: Git::new(executable.clone(), Arc::new(NativeProcess)),
         store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
         ownership: Ownership::default(),
+        graphs: None,
     };
     let token = CancelToken::default();
     let registration = service.open(&repo, &token).unwrap();
@@ -305,6 +307,7 @@ fn assisted_batch_applies_reviewed_paths_and_rolls_back_only_owned_history() {
         git: Git::new(executable.clone(), Arc::new(NativeProcess)),
         store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
         ownership: Ownership::default(),
+        graphs: None,
     };
     let reopened = reopen();
     assert!(matches!(
@@ -668,6 +671,7 @@ fn reclone_replaces_only_a_missing_registration() {
         git: Git::new(executable, Arc::new(NativeProcess)),
         store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
         ownership: Ownership::default(),
+        graphs: None,
     };
     let cancel = CancelToken::default();
     let original = service.open(&repo, &cancel).unwrap();
@@ -742,6 +746,7 @@ fn automatic_push_uses_the_accepted_commit_and_skips_pending_tags() {
         git: Git::new(executable.clone(), Arc::new(NativeProcess)),
         store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
         ownership: Ownership::default(),
+        graphs: None,
     };
     let token = CancelToken::default();
     let registration = repositories.open(&client, &token).unwrap();
@@ -1088,6 +1093,7 @@ fn local_commit_owns_linked_worktrees_but_leaves_unrelated_repositories_availabl
         ),
         store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
         ownership: Ownership::default(),
+        graphs: None,
     };
     let token = CancelToken::default();
     let primary = repositories.open(&main, &token).unwrap();
@@ -1329,6 +1335,7 @@ fn concurrent_reads_share_the_lease_and_finish_together() {
         git: Git::new(executable.clone(), Arc::new(NativeProcess)),
         store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
         ownership: Ownership::default(),
+        graphs: None,
     });
     let registration = service.open(&repo, &CancelToken::default()).unwrap();
 
@@ -1449,6 +1456,7 @@ fn reads_find_the_worktree_under_the_lease() {
         git: Git::new(executable, watch.clone()),
         store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
         ownership: Ownership::default(),
+        graphs: None,
     };
     let cancel = CancelToken::default();
     let registration = service.open(&repo, &cancel).unwrap();
@@ -1475,4 +1483,75 @@ fn reads_find_the_worktree_under_the_lease() {
     assert_eq!(unlocated.first(), Some(&true));
     assert_eq!(unlocated.last(), Some(&false));
     assert_eq!(unlocated.len(), 2 * located.len());
+}
+
+#[test]
+fn linked_worktrees_share_a_branch_graph_whose_read_does_not_block_writes() {
+    use desktop_core::{GraphPhase, GraphRequest, GraphRun, GraphState, GraphView, run_graph};
+    let scratch = tempfile::tempdir().unwrap();
+    let main = scratch.path().join("main");
+    let linked = scratch.path().join("linked");
+    let profile = scratch.path().join("profile");
+    for directory in [&main, &profile] {
+        fs::create_dir(directory).unwrap();
+    }
+    let executable = resolve_git(None, scratch.path()).unwrap().path;
+    let cli = |args: &[&str]| {
+        let output = Command::new(&executable)
+            .current_dir(&main)
+            .args(["-c", "user.name=Mona", "-c", "user.email=mona@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}");
+    };
+    cli(&["init", "-b", "main"]);
+    cli(&["commit", "--allow-empty", "-m", "Base"]);
+    cli(&["commit", "--allow-empty", "-m", "Next"]);
+    cli(&["worktree", "add", "-b", "topic", linked.to_str().unwrap()]);
+    let service = GitRepositories {
+        git: Git::new(executable.clone(), Arc::new(NativeProcess)),
+        store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
+        ownership: Ownership::default(),
+        graphs: Some(desktop_storage::GraphFiles::new(
+            scratch.path().join("graphs"),
+        )),
+    };
+    let cancel = CancelToken::default();
+    let primary = service.open(&main, &cancel).unwrap();
+    let sibling = service.open(&linked, &cancel).unwrap();
+    let group = service
+        .ownership
+        .group(primary.location.as_ref().unwrap().common_identity)
+        .unwrap();
+    let run = |registration: &Registration| {
+        let (mut reads, mut rows) = (0, 0);
+        let phase = run_graph(
+            GraphRun {
+                service: &service,
+                registration,
+                cancel: &cancel,
+                view: &GraphView::default,
+                pause: usize::MAX,
+                publish: &mut |update| {
+                    if update.phase == GraphPhase::Reading && update.reached.is_some() {
+                        // A commit or a checkout can take the repository meanwhile.
+                        assert!(group.try_write().is_ok());
+                        reads += 1;
+                    }
+                    rows = update.layout.map_or(rows, |layout| layout.len());
+                },
+            },
+            &mut GraphState::default(),
+            GraphRequest::Refresh,
+        );
+        assert_eq!(phase, Ok(GraphPhase::Complete));
+        (reads, rows)
+    };
+    assert_eq!(run(&primary), (1, 2));
+    // The sibling reads nothing: the file already has its commits.
+    assert_eq!(run(&sibling), (0, 2));
+    service.forget(&primary).unwrap();
+    assert_eq!(run(&sibling), (1, 2));
 }

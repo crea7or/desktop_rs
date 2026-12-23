@@ -226,6 +226,9 @@ impl Shell {
                                     .always_use_copilot_for_conflicts(source.label())
                             }) {
                                 shell.settings.copilot_conflict_account = None;
+                                if let Some(saved) = &mut shell.saved_preferences {
+                                    saved.copilot_conflict_account = None;
+                                }
                             }
                             shell.settings.active_copilot_account = None;
                             shell.services.assisted = None;

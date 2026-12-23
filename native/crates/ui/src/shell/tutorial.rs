@@ -94,6 +94,7 @@ impl Shell {
         }
         let create = CreateRepository {
             path,
+            title: String::new(),
             branch: "main".into(),
             existing_folder: false,
             readme: true,

@@ -6201,6 +6201,7 @@ fn local_tools_preserve_dirty_files_and_stashes_and_escape_ignore_rules() {
     let cancel = CancelToken::default();
     let request = CreateRepository {
         path: root.clone(),
+        title: String::new(),
         branch: "initial".into(),
         readme: true,
         description: " Notes for the fixture ".into(),
@@ -6229,6 +6230,7 @@ fn local_tools_preserve_dirty_files_and_stashes_and_escape_ignore_rules() {
     fs::write(existing_path.join("README.md"), b"user-owned contents\n").unwrap();
     let mut existing = CreateRepository {
         path: existing_path.clone(),
+        title: String::new(),
         branch: "main".into(),
         existing_folder: true,
         readme: true,
@@ -7291,7 +7293,7 @@ fn missing_history_leaves_status_available_and_retries_after_the_object_returns(
         ["refs/heads/main", "refs/heads/topic"]
     );
     assert_eq!(
-        before.history.local_only,
+        *before.history.local_only,
         [before.history.commits[0].id.clone()].into()
     );
     assert_eq!(before.status.divergence, Some((1, 0)));

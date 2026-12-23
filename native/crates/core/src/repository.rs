@@ -1389,7 +1389,7 @@ pub struct HistoryPage {
     pub commits: Arc<[Commit]>,
     pub offset: usize,
     pub next: Option<HistoryCursor>,
-    pub local_only: std::collections::HashSet<ObjectId>,
+    pub local_only: Arc<std::collections::HashSet<ObjectId>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

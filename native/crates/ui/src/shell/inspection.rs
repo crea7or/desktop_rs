@@ -307,15 +307,16 @@ impl Shell {
                 let can_edit = can_replay && history.comparison.is_none();
                 let reorder_targets: Vec<_> = history
                     .current_history()
-                    .into_iter()
-                    .flat_map(|page| {
-                        page.commits
-                            .iter()
-                            .take(32usize.saturating_sub(page.offset))
+                    .map(|page| {
+                        page.commits()
+                            .take(32usize.saturating_sub(page.offset()))
+                            .filter(|commit| {
+                                !reorder.contains(&commit.id) && commit.parents.len() == 1
+                            })
+                            .map(|commit| (commit.id.clone(), commit.summary.clone()))
+                            .collect()
                     })
-                    .filter(|commit| !reorder.contains(&commit.id) && commit.parents.len() == 1)
-                    .map(|commit| (commit.id.clone(), commit.summary.clone()))
-                    .collect();
+                    .unwrap_or_default();
                 let revert = commits[0].id.clone();
                 panel
                     .child(self.inspection_action(
@@ -374,7 +375,7 @@ impl Shell {
                             && inspection.status.branch.is_some()
                             && commits[0].parents.len() <= 1
                             && inspection.status.changes.iter().all(|change| !change.is_staged())
-                            && history.current_history().is_some_and(|page| page.local_only.contains(id));
+                            && history.current_history().is_some_and(|page| page.is_local(id));
                         let start = id.clone();
                         let detach = id.clone();
                         let reset = id.clone();

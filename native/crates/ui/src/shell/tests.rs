@@ -360,12 +360,22 @@ async fn commits_skip_review_like_desktop_unless_a_safeguard_applies(cx: &mut Te
     };
     let (shell, mut view) = open(cx).await;
     shell.update_in(&mut view, |shell, _, _| {
-        assert!(shell.commits_without_review(&commit(false, false, WorkingIndex::Clean)));
-        assert!(!shell.commits_without_review(&commit(true, false, WorkingIndex::Clean)));
-        assert!(!shell.commits_without_review(&commit(false, true, WorkingIndex::Clean)));
-        assert!(!shell.commits_without_review(&commit(false, false, WorkingIndex::Preserve(None))));
+        assert!(shell.commits_without_review(&commit(false, false, WorkingIndex::Clean), false));
+        assert!(!shell.commits_without_review(&commit(true, false, WorkingIndex::Clean), false));
+        assert!(!shell.commits_without_review(&commit(false, true, WorkingIndex::Clean), false));
+        assert!(
+            !shell
+                .commits_without_review(&commit(false, false, WorkingIndex::Preserve(None)), false)
+        );
+        // Hidden files are confirmed, unless that prompt is off.
+        let plain = commit(false, false, WorkingIndex::Clean);
+        assert!(!shell.commits_without_review(&plain, true));
+        shell
+            .settings
+            .set(Key::PromptFilteredCommit, Value::Toggle(false));
+        assert!(shell.commits_without_review(&plain, true));
         shell.settings.set(Key::ReviewCommits, Value::Toggle(true));
-        assert!(!shell.commits_without_review(&commit(false, false, WorkingIndex::Clean)));
+        assert!(!shell.commits_without_review(&commit(false, false, WorkingIndex::Clean), false));
     });
 }
 
@@ -522,4 +532,90 @@ async fn selecting_a_repository_remembers_it_for_the_next_start(cx: &mut TestApp
         shell.load(second, window, cx);
         assert_eq!(shell.settings.last_repository, Some(second));
     });
+}
+
+#[gpui::test]
+async fn a_filter_reports_the_included_changes_it_hides(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.load(RepositoryId(1), window, cx)
+    });
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert!(shell.hidden_changes(|_| true, cx).is_empty());
+        shell.changes_filter.update(cx, |filter, cx| {
+            filter.set_value("fixture-0001", window, cx)
+        });
+        let hidden = shell.hidden_changes(|_| true, cx);
+        assert_eq!(hidden.len(), crate::demo::CHANGES - 1);
+        assert!(!hidden.contains(&"fixture-0001.txt".to_owned()));
+        // Excluded files are not part of the commit, hidden or not.
+        assert!(shell.hidden_changes(|_| false, cx).is_empty());
+    });
+}
+
+#[gpui::test]
+async fn options_reach_the_profile_only_through_save(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    let saved = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let last = || saved.lock().unwrap().last().cloned();
+    let (key, on) = (Key::ChangesWhitespace, Value::Toggle(true));
+    shell.update_in(&mut window, |shell, window, cx| {
+        let log = Arc::clone(&saved);
+        shell.services.save = Arc::new(move |settings: Preferences| {
+            log.lock().unwrap().push(settings);
+            Ok(())
+        });
+        shell.settings.set(key, Value::Toggle(false));
+        shell.open(Overlay::Preferences, window, cx);
+        shell.set_preference(key, on.clone(), window, cx);
+        shell.settings.sidebar += 10;
+        // What quitting writes while Options is open.
+        shell.queue_save(window, cx);
+    });
+    window.run_until_parked();
+    let written: Preferences = last().unwrap();
+    assert_eq!(written.value(key), Value::Toggle(false));
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert_eq!(shell.settings.sidebar, written.sidebar + 10);
+        // Another dialog over Options drops the preview.
+        shell.open(Overlay::About, window, cx);
+        assert_eq!(shell.settings.value(key), Value::Toggle(false));
+        assert_eq!(shell.settings.sidebar, written.sidebar);
+        shell.dismiss(window, cx);
+        shell.open(Overlay::Preferences, window, cx);
+        shell.set_preference(key, on.clone(), window, cx);
+        shell.confirm_dialog(window, cx);
+    });
+    window.run_until_parked();
+    assert_eq!(last().unwrap().value(key), on);
+}
+
+#[test]
+fn a_new_repository_stays_directly_inside_its_parent() {
+    use super::local::repository_destination;
+    let parent = std::env::temp_dir();
+    let base = parent.to_str().unwrap();
+    let new = |name| repository_destination(base, name, false);
+    let existing = |name| repository_destination(base, name, true);
+    assert_eq!(new("tools"), Ok(parent.join("tools")));
+    assert_eq!(new(""), Ok(parent.clone()));
+    // Desktop's cleaning turns separators and drive colons into dashes.
+    assert_eq!(new("My tools"), Ok(parent.join("My-tools")));
+    assert_eq!(new("../out"), Ok(parent.join("..-out")));
+    assert_eq!(new("C:\\out"), Ok(parent.join("C--out")));
+    assert_eq!(new("/out"), Ok(parent.join("-out")));
+    // An existing folder's name is used as it is, or not at all.
+    assert_eq!(existing("My tools"), Ok(parent.join("My tools")));
+    for name in ["../out", "/out", "a/b", "a/"] {
+        assert!(existing(name).is_err(), "{name}");
+    }
+    for name in [".", "..", "..."] {
+        assert!(new(name).is_err() && existing(name).is_err(), "{name}");
+    }
+    #[cfg(windows)]
+    for name in ["C:\\out", "C:out", "\\out", "\\\\server\\share", "tools."] {
+        assert!(existing(name).is_err(), "{name}");
+    }
+    assert!(repository_destination("relative", "tools", false).is_err());
 }

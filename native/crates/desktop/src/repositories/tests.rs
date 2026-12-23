@@ -1408,3 +1408,71 @@ fn concurrent_reads_share_the_lease_and_finish_together() {
         );
     }
 }
+
+/// Records, for every Git process, whether a writer could have taken the lease meanwhile.
+#[derive(Default)]
+struct WatchLease {
+    lease: Mutex<Option<Arc<RwLock<()>>>>,
+    unprotected: Mutex<Vec<bool>>,
+}
+
+impl ProcessExecutor for WatchLease {
+    fn run(&self, spec: &CommandSpec, cancel: &CancelToken) -> Result<CommandOutput, ProcessError> {
+        if let Some(lease) = self.lease.lock().unwrap().as_ref() {
+            let free = lease.try_write().is_ok();
+            self.unprotected.lock().unwrap().push(free);
+        }
+        NativeProcess.run(spec, cancel)
+    }
+}
+
+#[test]
+fn reads_find_the_worktree_under_the_lease() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let repo = root.join("repository");
+    let profile = root.join("profile");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir(&profile).unwrap();
+    let executable = resolve_git(None, root).unwrap().path;
+    assert!(
+        Command::new(&executable)
+            .current_dir(&repo)
+            .args(["init", "-b", "main"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let watch = Arc::new(WatchLease::default());
+    let service = GitRepositories {
+        git: Git::new(executable, watch.clone()),
+        store: Arc::new(Mutex::new(Store::open(&profile).unwrap())),
+        ownership: Ownership::default(),
+    };
+    let cancel = CancelToken::default();
+    let registration = service.open(&repo, &cancel).unwrap();
+    let common = registration.location.as_ref().unwrap().common_identity;
+    *watch.lease.lock().unwrap() = Some(service.ownership.group(common).unwrap());
+    let read = |registration: &Registration| {
+        watch.unprotected.lock().unwrap().clear();
+        service
+            .read_worktree(registration, &cancel, |_| Ok::<_, Error>(()))
+            .unwrap();
+        watch.unprotected.lock().unwrap().clone()
+    };
+    // The only discovery runs with writers kept out.
+    let located = read(&registration);
+    assert!(
+        !located.is_empty() && !located.contains(&true),
+        "{located:?}"
+    );
+    // Without a saved location the lease is not known yet, so the worktree is found again.
+    let unlocated = read(&Registration {
+        location: None,
+        ..registration
+    });
+    assert_eq!(unlocated.first(), Some(&true));
+    assert_eq!(unlocated.last(), Some(&false));
+    assert_eq!(unlocated.len(), 2 * located.len());
+}

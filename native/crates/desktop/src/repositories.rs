@@ -170,32 +170,33 @@ impl GitRepositories {
         wait: bool,
         read: impl FnOnce(Worktree) -> Result<T, E>,
     ) -> Result<T, E> {
-        let initial = self.known_worktree(registration, cancel)?;
-        let identity = Self::identities(&initial)?;
-        // All linked working trees use the same common-directory lease.
-        let group = self.ownership.group(identity.1)?;
-        let mut waited = false;
+        // All linked working trees use the same common-directory lease. A located registration
+        // names it, so its worktree is discovered once, under the lease, where no writer can
+        // move it. An older registration is discovered first to learn the lease.
+        let (lease, found) = if let Some(location) = &registration.location {
+            (location.common_identity, None)
+        } else {
+            let worktree = self.known_worktree(registration, cancel)?;
+            let identity = Self::identities(&worktree)?;
+            (identity.1, Some((worktree, identity)))
+        };
+        let group = self.ownership.group(lease)?;
         let _reader = loop {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled.into());
             }
             match group.try_read() {
                 Ok(reader) => break reader,
-                Err(TryLockError::WouldBlock) if wait => {
-                    waited = true;
-                    thread::sleep(Duration::from_millis(20))
-                }
+                Err(TryLockError::WouldBlock) if wait => thread::sleep(Duration::from_millis(20)),
                 Err(TryLockError::WouldBlock) => return Err(Error::Busy.into()),
                 Err(TryLockError::Poisoned(_)) => return Err(Error::Unavailable.into()),
             }
         };
-        // A write may have moved or replaced the repository while this read waited for it;
-        // without a wait, discovering again (one Git process) would only repeat the first.
-        if !waited {
-            return read(initial);
-        }
+        // Checks the registration's identities, which hold the lease's.
         let current = self.known_worktree(registration, cancel)?;
-        if current != initial || Self::identities(&current)? != identity {
+        if let Some((worktree, identity)) = found
+            && (current != worktree || Self::identities(&current)? != identity)
+        {
             return Err(Error::RegistrationChanged.into());
         }
         read(current)

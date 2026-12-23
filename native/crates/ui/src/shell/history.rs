@@ -13,8 +13,8 @@ use super::review::DiffView;
 use super::*;
 use crate::controls::status;
 use desktop_core::{
-    BranchComparison, Commit, ComparisonRange, ComparisonSide, DiffQuery, GitPath, HistoryPage,
-    HistoryReadError, Inspection,
+    BranchComparison, Commit, ComparisonRange, ComparisonSide, DiffQuery, GitPath, HistoryCursor,
+    HistoryPage, HistoryReadError, Inspection,
 };
 use gpui::{
     EventEmitter, KeyDownEvent, Modifiers, Point, ScrollHandle, ScrollStrategy,
@@ -56,9 +56,107 @@ impl Render for DraggedCommits {
     }
 }
 
+/// The commits read so far: Git's pages as they arrived. Cloning it, as each frame's list
+/// does, and adding a page share the loaded commits instead of copying them.
+#[derive(Clone)]
+pub(super) struct LoadedHistory {
+    first: HistoryPage,
+    more: Arc<Vec<Arc<HistoryPage>>>,
+}
+
+impl LoadedHistory {
+    fn new(first: HistoryPage) -> Self {
+        Self {
+            first,
+            more: Arc::default(),
+        }
+    }
+
+    fn last(&self) -> &HistoryPage {
+        self.more.last().map_or(&self.first, |page| page)
+    }
+
+    /// Where the first commit is in the whole history.
+    pub(super) fn offset(&self) -> usize {
+        self.first.offset
+    }
+
+    fn end(&self) -> usize {
+        self.last().offset + self.last().commits.len()
+    }
+
+    fn len(&self) -> usize {
+        self.end() - self.offset()
+    }
+
+    fn next(&self) -> Option<&HistoryCursor> {
+        self.last().next.as_ref()
+    }
+
+    /// Adds the page that follows; any other page starts over from it.
+    fn push(&mut self, page: HistoryPage) {
+        if page.offset == self.end() {
+            Arc::make_mut(&mut self.more).push(Arc::new(page));
+        } else {
+            *self = Self::new(page);
+        }
+    }
+
+    /// The page holding a row, and the row's place in it.
+    fn page(&self, row: usize) -> Option<(&HistoryPage, usize)> {
+        if row < self.first.commits.len() {
+            return Some((&self.first, row));
+        }
+        let absolute = self.offset() + row;
+        let index = self
+            .more
+            .partition_point(|page| page.offset <= absolute)
+            .checked_sub(1)?;
+        let page = self.more[index].as_ref();
+        let row = absolute - page.offset;
+        (row < page.commits.len()).then_some((page, row))
+    }
+
+    fn get(&self, row: usize) -> Option<&Commit> {
+        self.page(row).map(|(page, row)| &page.commits[row])
+    }
+
+    /// The commit at a place in the whole history.
+    fn at(&self, absolute: usize) -> Option<&Commit> {
+        self.get(absolute.checked_sub(self.offset())?)
+    }
+
+    fn pages(&self) -> impl Iterator<Item = &HistoryPage> {
+        std::iter::once(&self.first).chain(self.more.iter().map(Arc::as_ref))
+    }
+
+    pub(super) fn commits(&self) -> impl Iterator<Item = &Commit> {
+        self.pages().flat_map(|page| page.commits.iter())
+    }
+
+    /// The row's commit is on no remote branch.
+    fn row_is_local(&self, row: usize) -> bool {
+        self.page(row)
+            .is_some_and(|(page, row)| page.local_only.contains(&page.commits[row].id))
+    }
+
+    pub(super) fn is_local(&self, id: &ObjectId) -> bool {
+        self.pages().any(|page| page.local_only.contains(id))
+    }
+}
+
+/// How many rows have had their authors' avatars asked for, and what that depended on.
+struct AvatarScan {
+    commits: Arc<[Commit]>,
+    emails: bool,
+    repository: Option<desktop_core::GitHubRepository>,
+    rows: usize,
+}
+
 #[derive(Default)]
 pub(super) struct HistoryNavigation {
-    page: Option<HistoryPage>,
+    page: Option<LoadedHistory>,
+    avatar_scan: Option<AvatarScan>,
     error: Option<String>,
     task: Option<(Task<()>, CancelToken)>,
     selection: CommitSelection,
@@ -107,14 +205,6 @@ impl CommitSelection {
             .first()
             .zip(self.rows.last())
             .is_some_and(|(first, last)| last - first + 1 == self.rows.len())
-    }
-}
-
-impl HistoryNavigation {
-    fn commit_at<'a>(&'a self, current: &'a HistoryPage, index: usize) -> Option<&'a Commit> {
-        index
-            .checked_sub(current.offset)
-            .and_then(|row| current.commits.get(row))
     }
 }
 
@@ -311,16 +401,14 @@ impl HistoryView {
 
     /// The selected commits on the current page, newest first.
     pub(super) fn selected_commits(&self) -> Vec<Commit> {
-        self.current_history()
-            .into_iter()
-            .flat_map(|page| {
-                self.history
-                    .selection
-                    .rows
-                    .iter()
-                    .filter_map(|row| self.history.commit_at(page, *row))
-            })
-            .cloned()
+        let Some(page) = self.current_history() else {
+            return Vec::new();
+        };
+        self.history
+            .selection
+            .rows
+            .iter()
+            .filter_map(|row| page.at(*row).cloned())
             .collect()
     }
 
@@ -378,9 +466,8 @@ impl HistoryView {
         }
         let Some(id) = self
             .current_history()
-            .filter(|page| page.offset == 0)
-            .and_then(|page| page.commits.first())
-            .map(|commit| commit.id.clone())
+            .filter(|page| page.offset() == 0)
+            .and_then(|page| page.get(0).map(|commit| commit.id.clone()))
         else {
             return false;
         };
@@ -396,7 +483,7 @@ impl HistoryView {
             .and_then(|inspection| inspection.history_error.clone())
             .filter(|_| self.comparison.is_none());
         let list = match self.current_history().filter(|_| error.is_none()) {
-            Some(page) => self.list_view(page, active, colors, cx),
+            Some(page) => self.list_view(&page, active, colors, cx),
             None => div().into_any_element(),
         };
         // Desktop pads the compare form; the commit list runs edge to edge.
@@ -438,7 +525,7 @@ impl HistoryView {
             .is_some_and(|inspection| inspection.history_error.is_some())
             && self.comparison.is_none();
         match self.current_history().filter(|_| !unavailable) {
-            Some(page) => self.commit_view(page, active, colors, window, cx),
+            Some(page) => self.commit_view(&page, active, colors, window, cx),
             None => div().into_any_element(),
         }
     }
@@ -484,10 +571,10 @@ impl HistoryView {
         let Some(page) = self.current_history() else {
             return;
         };
-        if page.commits.get(row).is_none_or(|commit| &commit.id != id) {
+        if page.get(row).is_none_or(|commit| &commit.id != id) {
             return;
         }
-        let absolute = page.offset + row;
+        let absolute = page.offset() + row;
         if self.history.selection.rows.contains(&absolute) {
             self.history.selection.cursor = Some(absolute);
         } else {
@@ -504,23 +591,25 @@ impl HistoryView {
         let Some(page) = self.current_history() else {
             return;
         };
-        let count = page.commits.len();
+        let count = page.len();
         let current = self
             .history
             .selection
             .cursor
-            .and_then(|row| row.checked_sub(page.offset))
+            .and_then(|row| row.checked_sub(page.offset()))
             .filter(|row| *row < count);
         let key = &event.keystroke;
         if wants_row_menu(event) {
             let row = current.unwrap_or(0);
-            if let Some(commit) = page.commits.get(row) {
+            if let Some(commit) = page.get(row) {
                 let id = commit.id.clone();
                 self.show_commit_menu(row, &id, point(px(18.), px(145.)), window, cx);
             }
-        } else if matches!(key.key.as_str(), "enter" | "space") && count > 0 {
-            let row = current.unwrap_or(0);
-            let id = page.commits[row].id.clone();
+        } else if matches!(key.key.as_str(), "enter" | "space")
+            && let row = current.unwrap_or(0)
+            && let Some(commit) = page.get(row)
+        {
+            let id = commit.id.clone();
             self.select_commit(row, &id, key.modifiers, window, cx);
             self.lists
                 .commit_scroll
@@ -536,10 +625,10 @@ impl HistoryView {
             }
         }) {
             if !key.modifiers.shift && (key.modifiers.control || key.modifiers.platform) {
-                self.history.selection.cursor = Some(page.offset + row);
+                self.history.selection.cursor = Some(page.offset() + row);
                 cx.notify();
-            } else {
-                let id = page.commits[row].id.clone();
+            } else if let Some(commit) = page.get(row) {
+                let id = commit.id.clone();
                 self.select_commit(row, &id, key.modifiers, window, cx);
             }
             self.lists
@@ -656,7 +745,7 @@ impl HistoryView {
                 .selection
                 .rows
                 .iter()
-                .filter_map(|row| self.history.commit_at(page, *row))
+                .filter_map(|row| page.at(*row))
                 .collect();
             match commits.as_slice() {
                 [commit] => DiffQuery::Commit {
@@ -723,11 +812,25 @@ impl HistoryView {
         } else {
             None
         };
+        // Every frame asks, so rows already looked at are passed over.
+        let emails = self.context.author_avatars;
+        let repository = &self.context.github_repository;
+        let scanned = history.as_ref().map_or(0, |history| {
+            self.history
+                .avatar_scan
+                .as_ref()
+                .filter(|scan| {
+                    Arc::ptr_eq(&scan.commits, &history.first.commits)
+                        && scan.emails == emails
+                        && &scan.repository == repository
+                })
+                .map_or(0, |scan| scan.rows)
+        });
         let mut wanted: Vec<(String, String)> = Vec::new();
         for source in author.into_iter().chain(
             history
-                .into_iter()
-                .flat_map(|page| page.commits.iter())
+                .iter()
+                .flat_map(|page| (scanned..page.len()).filter_map(|row| page.get(row)))
                 .filter_map(|commit| self.avatar_source(&commit.author_email)),
         ) {
             if !self.history.avatars.contains_key(&source.1)
@@ -738,6 +841,18 @@ impl HistoryView {
                     break;
                 }
             }
+        }
+        // A full batch may have stopped short of the end; the next call looks again.
+        if wanted.len() < BATCH
+            && let Some(history) = &history
+            && scanned < history.len()
+        {
+            self.history.avatar_scan = Some(AvatarScan {
+                commits: Arc::clone(&history.first.commits),
+                emails,
+                repository: repository.clone(),
+                rows: history.len(),
+            });
         }
         if wanted.is_empty() {
             return;
@@ -787,8 +902,11 @@ impl HistoryView {
         self.inspection().map(|inspection| &inspection.history)
     }
 
-    pub(super) fn current_history(&self) -> Option<&HistoryPage> {
-        self.history.page.as_ref().or_else(|| self.first_history())
+    pub(super) fn current_history(&self) -> Option<LoadedHistory> {
+        self.history
+            .page
+            .clone()
+            .or_else(|| self.first_history().cloned().map(LoadedHistory::new))
     }
 
     /// Appends the next batch of commits, as Desktop's history list does near its end.
@@ -796,7 +914,7 @@ impl HistoryView {
         if !self.context.selectable || self.history.task.is_some() {
             return;
         }
-        let cursor = self.current_history().and_then(|page| page.next.clone());
+        let cursor = self.current_history().and_then(|page| page.next().cloned());
         let registration = self.context.registration.clone();
         let service = self.context.service.clone();
         let (Some(cursor), Some(registration), Some(service)) = (cursor, registration, service)
@@ -828,26 +946,17 @@ impl HistoryView {
                 shell.history.task.take();
                 match result {
                     Ok(page) => {
-                        let previous = shell.current_history().cloned();
-                        shell.history.page = Some(match previous {
-                            Some(previous)
-                                if previous.offset + previous.commits.len() == page.offset =>
-                            {
-                                let mut local_only = previous.local_only;
-                                local_only.extend(page.local_only);
-                                HistoryPage {
-                                    commits: previous
-                                        .commits
-                                        .iter()
-                                        .chain(page.commits.iter())
-                                        .cloned()
-                                        .collect(),
-                                    offset: previous.offset,
-                                    next: page.next,
-                                    local_only,
-                                }
+                        // Taken out so that a page is added in place.
+                        let loaded = match shell.history.page.take() {
+                            Some(loaded) => Some(loaded),
+                            None => shell.first_history().cloned().map(LoadedHistory::new),
+                        };
+                        shell.history.page = Some(match loaded {
+                            Some(mut loaded) => {
+                                loaded.push(page);
+                                loaded
                             }
-                            _ => page,
+                            None => LoadedHistory::new(page),
                         });
                         shell.discard_unavailable_selection(cx);
                     }
@@ -878,7 +987,7 @@ impl HistoryView {
                 .selection
                 .rows
                 .iter()
-                .any(|row| self.history.commit_at(page, *row).is_none())
+                .any(|row| page.at(*row).is_none())
         {
             self.cancel_commit_details(cx);
         }
@@ -897,8 +1006,7 @@ impl HistoryView {
         }
         let current = self
             .current_history()
-            .filter(|page| page.commits.get(row).is_some_and(|commit| &commit.id == id))
-            .cloned();
+            .filter(|page| page.get(row).is_some_and(|commit| &commit.id == id));
         let registration = self.context.registration.clone();
         let service = self.context.service.clone();
         let (Some(current), Some(registration), Some(service)) = (current, registration, service)
@@ -907,7 +1015,7 @@ impl HistoryView {
         };
         let previous = self.history.selection.clone();
         let selected = self.history.selection.select(
-            current.offset + row,
+            current.offset() + row,
             modifiers.shift,
             modifiers.control || modifiers.platform,
         );
@@ -917,7 +1025,7 @@ impl HistoryView {
                     .selection
                     .rows
                     .iter()
-                    .map(|index| self.history.commit_at(&current, *index).cloned())
+                    .map(|index| current.at(*index).cloned())
                     .collect::<Option<Vec<_>>>()
             })
             .flatten();
@@ -1022,12 +1130,12 @@ impl HistoryView {
     /// The commit list; with no commits the details pane says why.
     fn list_view(
         &self,
-        page: &HistoryPage,
+        page: &LoadedHistory,
         active: bool,
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let count = page.commits.len();
+        let count = page.len();
         if count == 0 {
             return div().into_any_element();
         }
@@ -1058,7 +1166,7 @@ impl HistoryView {
         let selected_commits: Vec<_> = selected
             .iter()
             .rev()
-            .filter_map(|row| self.history.commit_at(page, *row))
+            .filter_map(|row| page.at(*row))
             .cloned()
             .collect();
         let list = div()
@@ -1089,16 +1197,15 @@ impl HistoryView {
                     .child("Drop commits here to cherry-pick"),
             ))
             .child(
-                uniform_list((list_id, page.offset), count, {
+                uniform_list((list_id, page.offset()), count, {
                     let load_more = weak.clone();
                     let wants_more = can_navigate
-                        && page.next.is_some()
+                        && page.next().is_some()
                         && self.history.error.is_none();
                     let rows = selected.clone();
-                    let commits = page.commits.clone();
-                    let local_only = page.local_only.clone();
+                    let history = page.clone();
                     let tags = Arc::clone(&tags);
-                    let offset = page.offset;
+                    let offset = page.offset();
                     let cursor = self.history.selection.cursor;
                     let commits_focus = self.lists.commits.clone();
                     let avatars: std::collections::HashMap<String, Arc<gpui::RenderImage>> = self
@@ -1123,15 +1230,15 @@ impl HistoryView {
                             });
                         }
                         range
-                            .map(|index| {
-                                let commit = &commits[index];
+                            .filter_map(|index| {
+                                let commit = history.get(index)?;
                                 let selected = rows.contains(&(offset + index));
                                 let mut name =
                                     format!("{} · {}", commit.id.short(), commit.summary);
                                 if let Some(tags) = tags.get(&commit.id) {
                                     name.push_str(&format!(" · {}", tags.join(", ")));
                                 }
-                                let local = if local_only.contains(&commit.id) {
+                                let local = if history.row_is_local(index) {
                                     " · Local only"
                                 } else {
                                     ""
@@ -1334,7 +1441,7 @@ impl HistoryView {
                                 });
                                 // The reorder target lies over the row's lower edge while commits are
                                 // dragged, as Desktop's drop indicator does; rows keep Desktop's 50px.
-                                div().id(("history-commit-row", index)).relative().w_full().min_w_0().overflow_hidden().flex().flex_col().child(row)
+                                Some(div().id(("history-commit-row", index)).relative().w_full().min_w_0().overflow_hidden().flex().flex_col().child(row)
                                     .when(can_edit_drop && dragging, |row| row.child(
                                         div().id(("reorder-drop", index)).absolute().left_0().right_0().bottom_0().h(px(6.))
                                             .drag_over::<DraggedCommits>(move |style, _, _, _| style.bg(colors.accent.opacity(0.55)))
@@ -1347,7 +1454,7 @@ impl HistoryView {
                                                     }
                                                 });
                                             }),
-                                    ))
+                                    )))
                             })
                             .collect()
                     }
@@ -1380,13 +1487,13 @@ impl HistoryView {
 
     fn commit_view(
         &self,
-        page: &HistoryPage,
+        page: &LoadedHistory,
         active: bool,
         colors: Palette,
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let count = page.commits.len();
+        let count = page.len();
         if count == 0 {
             let empty = match self.comparison.as_ref().map(|comparison| comparison.side) {
                 Some(ComparisonSide::Ahead) => "HEAD has no commits absent from this branch.",
@@ -1405,7 +1512,7 @@ impl HistoryView {
         let details = selected
             .first()
             .filter(|_| selected_count == 1)
-            .and_then(|row| self.history.commit_at(page, *row));
+            .and_then(|row| page.at(*row));
         let tags = Arc::new(self.tags());
         let summary = div()
             .id("commit-details")
@@ -1433,7 +1540,7 @@ impl HistoryView {
             .when(selected_count > 1, |panel| {
                 let ids = selected
                     .iter()
-                    .filter_map(|row| self.history.commit_at(page, *row))
+                    .filter_map(|row| page.at(*row))
                     .map(|commit| commit.id.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
@@ -2599,5 +2706,61 @@ mod avatar_tests {
                 "https://git.example.com/avatars/u/e?email=a%40b.c".into()
             ))
         );
+    }
+}
+
+#[cfg(test)]
+mod loaded_history_tests {
+    use super::*;
+
+    fn page(offset: usize, count: usize) -> HistoryPage {
+        let commits: Vec<Commit> = (offset..offset + count)
+            .map(|row| Commit {
+                id: ObjectId::parse(
+                    format!("{row:040x}").as_bytes(),
+                    desktop_core::ObjectFormat::Sha1,
+                )
+                .unwrap(),
+                parents: Vec::new(),
+                author: String::new(),
+                author_email: String::new(),
+                authored_at: String::new(),
+                committer: String::new(),
+                committer_email: String::new(),
+                committed_at: String::new(),
+                summary: row.to_string(),
+                body: String::new(),
+                trailers: Vec::new(),
+            })
+            .collect();
+        HistoryPage {
+            local_only: Arc::new(commits.iter().take(1).map(|c| c.id.clone()).collect()),
+            commits: commits.into(),
+            offset,
+            next: None,
+        }
+    }
+
+    #[test]
+    fn adding_pages_shares_the_commits_already_loaded() {
+        let first = page(5, 3);
+        let mut history = LoadedHistory::new(first.clone());
+        history.push(page(8, 3));
+        let drawn = history.clone();
+        history.push(page(11, 2));
+        assert_eq!((drawn.len(), history.len()), (6, 8));
+        assert!(Arc::ptr_eq(&first.commits, &history.first.commits));
+        assert!(Arc::ptr_eq(&drawn.more[0], &history.more[0]));
+        for row in 0..8 {
+            assert_eq!(history.get(row).unwrap().summary, (row + 5).to_string());
+            assert_eq!(history.at(row + 5), history.get(row));
+            assert_eq!(history.row_is_local(row), [0, 3, 6].contains(&row));
+        }
+        assert!(history.get(8).is_none() && history.at(4).is_none());
+        assert_eq!(history.commits().count(), 8);
+        assert!(history.is_local(&history.get(6).unwrap().id));
+        // A page that does not follow starts over.
+        history.push(page(0, 2));
+        assert_eq!((history.offset(), history.len()), (0, 2));
     }
 }

@@ -605,7 +605,8 @@ impl Shell {
             }
             // Desktop's Options keep what changed only on Save.
             Overlay::Preferences => action("save-preferences", "Save", true, |this, window, cx| {
-                this.preferences_snapshot = None;
+                this.saved_preferences = None;
+                this.queue_save(window, cx);
                 this.dismiss(window, cx);
             }),
             Overlay::MergeBranches | Overlay::SquashBranches | Overlay::RebaseBranches => action(
@@ -657,7 +658,7 @@ impl Shell {
             Overlay::CreateLocal => action(
                 "initialize-local",
                 "Create repository",
-                self.activity().idle(),
+                self.activity().idle() && self.create_destination(cx).is_ok(),
                 |this, window, cx| this.create_local(window, cx),
             ),
             Overlay::CloneLocal => action(
@@ -1625,7 +1626,8 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Stores a preference and applies its side effects, as every Preferences control does.
+    /// Changes a preference and applies its side effects, as every Preferences control does.
+    /// While Options is open this previews the change; its Save button stores it.
     pub(super) fn set_preference(
         &mut self,
         key: Key,

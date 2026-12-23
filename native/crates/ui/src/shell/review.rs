@@ -66,6 +66,48 @@ impl std::ops::Deref for DiffScroll {
     }
 }
 
+/// Desktop's hunk handle spans each run of changed rows: the run of every row and whether
+/// the row starts it, and the lines of every run.
+#[derive(Default)]
+struct ChangedRuns {
+    rows: Vec<Option<(usize, bool)>>,
+    lines: Vec<Vec<LineId>>,
+}
+
+impl ChangedRuns {
+    fn new(rows: &[Row], changed: impl Fn(LineId) -> bool) -> Self {
+        let mut runs = Self {
+            rows: Vec::with_capacity(rows.len()),
+            lines: Vec::new(),
+        };
+        let mut inside = false;
+        for row in rows {
+            let mut lines = row_ids(row).filter(|id| changed(*id)).peekable();
+            let first = !inside;
+            inside = lines.peek().is_some();
+            if !inside {
+                runs.rows.push(None);
+                continue;
+            }
+            if first {
+                runs.lines.push(Vec::new());
+            }
+            let run = runs.lines.len() - 1;
+            runs.lines[run].extend(lines);
+            runs.rows.push(Some((run, first)));
+        }
+        runs
+    }
+
+    /// How many lines of each run are included.
+    fn totals(&self, included: &BTreeSet<LineId>) -> Arc<[usize]> {
+        self.lines
+            .iter()
+            .map(|lines| lines.iter().filter(|id| included.contains(id)).count())
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ReviewState {
     pub query: Option<DiffQuery>,
@@ -75,10 +117,15 @@ pub(super) struct ReviewState {
     expanded_limit: bool,
     options: [ViewOptions; 2],
     rows: Arc<[Row]>,
+    /// Kept with `rows`, and their inclusion with `included`, so that drawing a row does
+    /// not read the rest of the diff.
+    runs: Arc<ChangedRuns>,
+    run_totals: Arc<[usize]>,
     highlights: Arc<Highlights>,
     /// The changed characters of paired lines, Desktop's intra-line highlight.
     inner: Arc<std::collections::HashMap<LineId, std::ops::Range<usize>>>,
-    pub(super) included: BTreeSet<LineId>,
+    /// Changed through [`ReviewState::include`].
+    included: Arc<BTreeSet<LineId>>,
     include_anchor: Option<LineId>,
     /// A drag across the line gutter: where it started, whether it includes, and the
     /// inclusion before it began.
@@ -109,8 +156,17 @@ impl ReviewState {
         Some(desktop_core::PartialSelection {
             query: query.clone(),
             reviewed_patch: review.document.raw().to_vec(),
-            lines: self.included.clone(),
+            lines: self.included.as_ref().clone(),
         })
+    }
+
+    pub(super) fn included(&self) -> &BTreeSet<LineId> {
+        &self.included
+    }
+
+    pub(super) fn include(&mut self, lines: BTreeSet<LineId>) {
+        self.included = Arc::new(lines);
+        self.run_totals = self.runs.totals(&self.included);
     }
 
     fn stop(&mut self) {
@@ -158,6 +214,12 @@ impl ReviewState {
             self.text_rows = None;
             self.text_anchor = None;
         }
+        self.runs = Arc::new(ChangedRuns::new(&rows, |id| {
+            self.ready()
+                .and_then(|review| review.document.line(id))
+                .is_some_and(|line| line.kind != Kind::Context)
+        }));
+        self.run_totals = self.runs.totals(&self.included);
         self.rows = rows.into();
         // Rows wrap, so their heights are measured; start from one line each and keep the
         // row at the top where it was, as the fixed-height list kept its offset.
@@ -420,7 +482,7 @@ impl DiffView {
                     view.state.highlights = highlights;
                     view.state.inner = inner;
                     view.state.notice = None;
-                    view.state.included.clear();
+                    view.state.include(BTreeSet::new());
                     view.state.include_anchor = None;
                     view.state.text_rows = None;
                     view.state.text_anchor = None;
@@ -549,7 +611,7 @@ impl DiffView {
     }
 
     fn set_included(&mut self, included: BTreeSet<LineId>, cx: &mut Context<Self>) {
-        self.state.included = included;
+        self.state.include(included);
         cx.emit(DiffEvent::InclusionChanged);
         cx.notify();
     }
@@ -561,7 +623,7 @@ impl DiffView {
         let include = !self.state.included.contains(&id);
         let first = self.state.include_anchor.filter(|_| extend).unwrap_or(id);
         let range = first.min(id)..=first.max(id);
-        let mut included = self.state.included.clone();
+        let mut included = self.state.included().clone();
         for id in review
             .document
             .changed_lines()
@@ -585,7 +647,7 @@ impl DiffView {
         }
         let include = !self.state.included.contains(&id);
         let anchor = self.state.include_anchor.filter(|_| extend).unwrap_or(id);
-        self.state.line_drag = Some((anchor, include, self.state.included.clone()));
+        self.state.line_drag = Some((anchor, include, self.state.included().clone()));
         self.apply_line_drag(id, cx);
     }
 
@@ -619,7 +681,7 @@ impl DiffView {
             }
         }
         self.state.include_anchor = Some(anchor);
-        if included != self.state.included {
+        if &included != self.state.included() {
             self.set_included(included, cx);
         }
     }
@@ -630,7 +692,7 @@ impl DiffView {
         if self.state.selectable().is_none() {
             return;
         }
-        let mut included = self.state.included.clone();
+        let mut included = self.state.included().clone();
         if ids.iter().all(|id| included.contains(id)) {
             for id in ids {
                 included.remove(id);
@@ -891,4 +953,31 @@ fn row_line(row: &Row) -> Option<LineId> {
 
 fn row_has(row: &Row, id: LineId) -> bool {
     row_ids(row).any(|candidate| candidate == id)
+}
+
+#[cfg(test)]
+mod changed_runs_tests {
+    use super::*;
+
+    #[test]
+    fn runs_and_totals_follow_the_projection() {
+        let document = desktop_core::diff::Document::parse(
+            b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,4 +1,5 @@\n one\n-two\n+2\n+2b\n three\n-four\n+4\n"
+                .to_vec(),
+        )
+        .unwrap();
+        let lines: Vec<_> = document.changed_lines().collect();
+        for split in [false, true] {
+            let rows = document.rows(split, false, false);
+            let runs = ChangedRuns::new(&rows, |id| lines.contains(&id));
+            assert_eq!(runs.rows.len(), rows.len());
+            let sizes: Vec<_> = runs.lines.iter().map(Vec::len).collect();
+            assert_eq!(sizes, [3, 2]);
+            let starts = runs.rows.iter().flatten().filter(|(_, first)| *first);
+            assert_eq!(starts.count(), 2);
+            assert_eq!(*runs.totals(&BTreeSet::new()), [0, 0]);
+            assert_eq!(*runs.totals(&lines[..4].iter().copied().collect()), [3, 1]);
+            assert_eq!(*runs.totals(&lines[3..].iter().copied().collect()), [0, 2]);
+        }
+    }
 }

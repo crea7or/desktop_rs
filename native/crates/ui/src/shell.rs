@@ -232,7 +232,9 @@ pub struct Shell {
     edit_focus: Option<FocusHandle>,
     /// Every setting as Options found it when it opened. Cancel puts these back; Save drops
     /// them, as Desktop's Options dialog does.
-    preferences_snapshot: Option<Vec<(Key, Value)>>,
+    /// The preferences as they were when Options opened, while it is open: what its controls
+    /// change is a preview, which only Save stores (see [`restore_options`]).
+    saved_preferences: Option<Preferences>,
     root_focus: FocusHandle,
     overlay_focus: FocusHandle,
     splitter_focus: FocusHandle,
@@ -434,6 +436,20 @@ pub(super) struct RemoteFacts {
     pub github: bool,
 }
 
+/// Puts back everything Options previews; other settings keep their current values.
+fn restore_options(settings: &mut Preferences, saved: &Preferences) {
+    for key in Key::ALL {
+        let value = saved.value(key);
+        if settings.value(key) != value {
+            settings.set(key, value);
+        }
+    }
+    settings.sidebar = saved.sidebar;
+    settings
+        .copilot_conflict_account
+        .clone_from(&saved.copilot_conflict_account);
+}
+
 impl Shell {
     pub fn exercise_quit(&mut self) {
         self.policy.mutation_active = true;
@@ -541,7 +557,7 @@ impl Shell {
             overlay: None,
             previous_focus: None,
             edit_focus: None,
-            preferences_snapshot: None,
+            saved_preferences: None,
             root_focus,
             overlay_focus: cx.focus_handle(),
             splitter_focus: cx.focus_handle(),
@@ -1184,6 +1200,10 @@ impl Shell {
 
     fn open(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         let reopened = self.overlay == Some(overlay);
+        // Another dialog replaces Options, so its unsaved changes go as if it were cancelled.
+        if !reopened {
+            self.discard_options(window, cx);
+        }
         if self.overlay.is_none() {
             self.previous_focus = window.focused(cx);
         }
@@ -1201,12 +1221,7 @@ impl Shell {
         }
         if overlay == Overlay::Preferences {
             if !reopened {
-                self.preferences_snapshot = Some(
-                    Key::ALL
-                        .into_iter()
-                        .map(|key| (key, self.settings.value(key)))
-                        .collect(),
-                );
+                self.saved_preferences = Some(self.settings.clone());
             }
             self.load_tool_paths(window, cx);
             self.load_active_copilot_settings(window, cx);
@@ -1264,17 +1279,19 @@ impl Shell {
         cx.notify();
     }
 
+    /// Closing Options without Save puts back what changed while it was open.
+    fn discard_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(saved) = self.saved_preferences.take() {
+            restore_options(&mut self.settings, &saved);
+            self.update_kit_theme(window, cx);
+            self.configure_spelling(cx);
+        }
+    }
+
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let restore_review = self.overlay == Some(Overlay::RowMenu);
         let closed_preferences = self.overlay == Some(Overlay::Preferences);
-        // Closing Options without Save puts back what changed while it was open.
-        if closed_preferences && let Some(snapshot) = self.preferences_snapshot.take() {
-            for (key, value) in snapshot {
-                if self.settings.value(key) != value {
-                    self.set_preference(key, value, window, cx);
-                }
-            }
-        }
+        self.discard_options(window, cx);
         if closed_preferences {
             self.copilot_settings.clear_credential(window, cx);
         }
@@ -1334,7 +1351,11 @@ impl Shell {
     }
 
     fn queue_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pending_save = Some(self.settings.clone());
+        let mut settings = self.settings.clone();
+        if let Some(saved) = &self.saved_preferences {
+            restore_options(&mut settings, saved);
+        }
+        self.pending_save = Some(settings);
         self.save_next(window, cx);
     }
 

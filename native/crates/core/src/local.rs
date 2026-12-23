@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 pub struct CreateRepository {
     pub path: PathBuf,
+    /// The README's heading; the folder's name when empty.
+    pub title: String,
     pub branch: String,
     pub existing_folder: bool,
     pub readme: bool,

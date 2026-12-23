@@ -16,6 +16,44 @@ pub(super) struct StashListing {
     files: Option<Result<Vec<desktop_core::StashFile>, String>>,
 }
 
+/// The new repository's folder: `name` inside `parent`, or `parent` itself without a name.
+/// A new folder's name is cleaned as Desktop cleans it; an existing folder's name is kept,
+/// and refused when it would lead anywhere but directly inside `parent`.
+pub(super) fn repository_destination(
+    parent: &str,
+    name: &str,
+    existing: bool,
+) -> Result<std::path::PathBuf, &'static str> {
+    use std::path::{Component, Path};
+    let parent = Path::new(parent);
+    if !parent.is_absolute() {
+        return Err("Choose an absolute local path.");
+    }
+    if name.is_empty() {
+        return Ok(parent.to_owned());
+    }
+    let name = if existing {
+        name.to_owned()
+    } else {
+        name.chars()
+            .map(|c| match c {
+                'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '.' | '-' => c,
+                _ => '-',
+            })
+            .collect()
+    };
+    let mut components = Path::new(&name).components();
+    let single = matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(only)), None) if only == name.as_str()
+    );
+    // Windows drops trailing periods, so such a name would mean another folder.
+    if !single || name.trim_end_matches('.').is_empty() || (cfg!(windows) && name.ends_with('.')) {
+        return Err("Enter a name that is a single folder inside the local path.");
+    }
+    Ok(parent.join(name))
+}
+
 pub(super) struct CreateExtras {
     name: Entity<InputState>,
     description: Entity<InputState>,
@@ -97,8 +135,13 @@ impl Shell {
         {
             self.notice = Some("The external tool path is invalid.".into());
         } else {
-            self.settings.set(Key::CustomEditor, Value::Text(editor));
-            self.settings.set(Key::CustomShell, Value::Text(terminal));
+            // This button saves by itself, so cancelling Options keeps the paths.
+            for settings in
+                std::iter::once(&mut self.settings).chain(self.saved_preferences.as_mut())
+            {
+                settings.set(Key::CustomEditor, Value::Text(editor.clone()));
+                settings.set(Key::CustomShell, Value::Text(terminal.clone()));
+            }
             self.queue_save(window, cx);
             self.notice = Some("External tool paths saved.".into());
         }
@@ -425,14 +468,21 @@ impl Shell {
                                 }),
                             )),
                     )
-                    .child(hint(
-                        if self.create_in_existing {
-                            "The repository is created in the existing folder Local path\\Name. Its files stay in place."
-                        } else {
-                            "The repository is created in a new folder named Name inside Local path."
-                        },
-                        colors,
-                    )),
+                    .child(
+                        div()
+                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .text_color(colors.muted)
+                            .child(text!(match self.create_destination(cx) {
+                            Ok(path) if self.create_in_existing => format!(
+                                "The repository will be created in the existing folder {}. Its files stay in place.",
+                                path.display()
+                            ),
+                            Ok(path) => {
+                                format!("The repository will be created at {}.", path.display())
+                            }
+                            Err(message) => message.into(),
+                        }))
+                    ),
             )
             .child(
                 field("Description", colors).child(
@@ -520,12 +570,29 @@ impl Shell {
         cx.notify();
     }
 
+    /// The folder the Create dialog's fields name.
+    pub(super) fn create_destination(&self, cx: &App) -> Result<std::path::PathBuf, &'static str> {
+        repository_destination(
+            self.search.read(cx).value().trim(),
+            self.create_extras.name.read(cx).value().trim(),
+            self.create_in_existing,
+        )
+    }
+
     pub(super) fn create_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let access = &self.services.repositories;
         if self.activity().busy() || self.overlay != Some(Overlay::CreateLocal) {
             return;
         }
         let service = access.service.clone();
+        let path = match self.create_destination(cx) {
+            Ok(path) => path,
+            Err(message) => {
+                self.notice = Some(message.into());
+                cx.notify();
+                return;
+            }
+        };
         let holder = self.create_extras.holder.read(cx).value().trim().to_owned();
         let year = self.create_extras.year.read(cx).value().trim().to_owned();
         let license = if holder.is_empty() && year.is_empty() {
@@ -539,16 +606,9 @@ impl Shell {
             };
             Some(desktop_core::LicenseTemplate::Mit { year, holder })
         };
-        // Desktop joins the parent folder and the name; an empty name keeps a full path.
-        let parent = std::path::PathBuf::from(self.search.read(cx).value().trim());
-        let name = self.create_extras.name.read(cx).value().trim().to_owned();
-        let path = if name.is_empty() {
-            parent
-        } else {
-            parent.join(name)
-        };
         let request = desktop_core::CreateRepository {
             path,
+            title: self.create_extras.name.read(cx).value().trim().to_owned(),
             branch: self.local_optional.read(cx).value().trim().into(),
             existing_folder: self.create_in_existing,
             readme: self.create_readme,
@@ -589,12 +649,14 @@ impl Shell {
 
     /// Desktop commits without a review step. The native review stays for amends, signed
     /// commits, questionable identities, commits that keep the index as it is, and when the
-    /// "Review commits before committing" preference is on.
-    pub(super) fn commits_without_review(&self, action: &LocalAction) -> bool {
+    /// "Review commits before committing" preference is on. A commit that takes `hidden`
+    /// files, which the filter keeps out of sight, is confirmed unless that prompt is off.
+    pub(super) fn commits_without_review(&self, action: &LocalAction, hidden: bool) -> bool {
         let LocalAction::Commit(intent) = action else {
             return false;
         };
         !matches!(self.settings.value(Key::ReviewCommits), Value::Toggle(true))
+            && !(hidden && self.settings.value(Key::PromptFilteredCommit) == Value::Toggle(true))
             && !intent.amend
             && matches!(
                 &intent.selection,
@@ -722,6 +784,32 @@ impl Shell {
         })
     }
 
+    /// The changes `included` accepts that the current filter hides.
+    pub(super) fn hidden_changes(
+        &self,
+        included: impl Fn(&Change) -> bool,
+        cx: &App,
+    ) -> Vec<String> {
+        let Some(inspection) = self.inspection() else {
+            return Vec::new();
+        };
+        let changes = &inspection.status.changes;
+        let filter = self.changes_filter.read(cx).value();
+        let visible: std::collections::HashSet<usize> = self
+            .changes
+            .visible(changes, &filter)
+            .rows
+            .iter()
+            .copied()
+            .collect();
+        changes
+            .iter()
+            .enumerate()
+            .filter(|(row, change)| !visible.contains(row) && included(change))
+            .map(|(_, change)| change.path.to_string())
+            .collect()
+    }
+
     pub(super) fn preview_local_commit(
         &mut self,
         scope: CommitScope,
@@ -761,7 +849,7 @@ impl Shell {
                 email: email.trim().into(),
             });
         }
-        let (selection, detail) = if scope == CommitScope::Staged {
+        let (selection, detail, hides) = if scope == CommitScope::Staged {
             let paths = inspection
                 .status
                 .changes
@@ -780,6 +868,7 @@ impl Shell {
                     summary.trim(),
                     paths.join("\n")
                 ),
+                false,
             )
         } else {
             let preserve = scope == CommitScope::PreserveStaged;
@@ -812,26 +901,14 @@ impl Shell {
                 })
                 .cloned()
                 .collect();
-            let filter = self.changes_filter.read(cx).value();
-            let visible = self.changes.visible(&inspection.status.changes, &filter);
-            let hidden = inspection
-                .status
-                .changes
-                .iter()
-                .filter(|change| included(change))
-                .count()
-                - visible
-                    .rows
-                    .iter()
-                    .filter(|row| included(&inspection.status.changes[**row]))
-                    .count();
+            let hidden = self.hidden_changes(included, cx);
             let verb = if self.draft(cx).amend {
                 "Amend the current local commit"
             } else {
                 "Create a local commit"
             };
             let mut detail = format!(
-                "{verb} with {} whole paths and {} selected lines. {hidden} included paths are hidden by the current filter.\n\n{}",
+                "{verb} with {} whole paths and {} selected lines.\n\n{}",
                 whole.len(),
                 partial
                     .iter()
@@ -839,6 +916,16 @@ impl Shell {
                     .sum::<usize>(),
                 summary.trim()
             );
+            if !hidden.is_empty() {
+                const LISTED: usize = 20;
+                detail.push_str(&format!(
+                    "\n\nYou have a filter applied. These hidden changes will also be committed:\n\n{}",
+                    hidden[..hidden.len().min(LISTED)].join("\n")
+                ));
+                if hidden.len() > LISTED {
+                    detail.push_str(&format!("\nand {} more", hidden.len() - LISTED));
+                }
+            }
             if preserve {
                 let paths = whole
                     .iter()
@@ -863,6 +950,7 @@ impl Shell {
                     },
                 },
                 detail,
+                !hidden.is_empty(),
             )
         };
         let intent = CommitIntent {
@@ -875,13 +963,25 @@ impl Shell {
             allow_empty: scope == CommitScope::Working && self.draft(cx).allow_empty,
             selection,
         };
-        self.confirm_local(LocalAction::Commit(intent), detail, window, cx);
+        self.confirm_change(LocalAction::Commit(intent), detail, hides, window, cx);
     }
 
     pub(super) fn confirm_local(
         &mut self,
         action: LocalAction,
         detail: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm_change(action, detail, false, window, cx);
+    }
+
+    /// `hides`: the action takes files that the current filter hides.
+    fn confirm_change(
+        &mut self,
+        action: LocalAction,
+        detail: String,
+        hides: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1009,7 +1109,7 @@ impl Shell {
                                 }
                             }
                             shell.notice = None;
-                            if shell.commits_without_review(&request.action) {
+                            if shell.commits_without_review(&request.action, hides) {
                                 shell.execute_local_request(registration, request, window, cx);
                             } else {
                                 shell.show_local_confirmation(
@@ -1593,7 +1693,7 @@ impl Shell {
             None => Default::default(),
         };
         self.diff.update(cx, |diff, cx| {
-            diff.state.included = included;
+            diff.state.include(included);
             if notice.is_some() {
                 diff.state.notice = notice;
             }
@@ -1609,7 +1709,7 @@ impl Shell {
             (
                 diff.query.clone(),
                 diff.selectable(),
-                diff.included.clone(),
+                diff.included().clone(),
                 diff.partial_selection(),
             )
         };

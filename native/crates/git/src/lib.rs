@@ -546,7 +546,8 @@ impl Git {
                 .commits
                 .iter()
                 .map(|commit| commit.id.clone())
-                .collect();
+                .collect::<HashSet<_>>()
+                .into();
             return;
         }
         let mut input = Vec::new();
@@ -578,7 +579,8 @@ impl Git {
                 .split(|byte| *byte == b'\n')
                 .filter(|line| candidates.contains(line))
                 .filter_map(|line| ObjectId::parse(line, worktree.object_format))
-                .collect();
+                .collect::<HashSet<_>>()
+                .into();
         }
     }
 
@@ -862,7 +864,7 @@ impl Git {
             commits: commits.into(),
             offset,
             next,
-            local_only: HashSet::new(),
+            local_only: Arc::default(),
         })
     }
 

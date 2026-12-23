@@ -687,49 +687,12 @@ impl DiffView {
         // hunk handle when lines can be chosen.
         let handle_width: f32 = if eligible { 20. } else { 0. };
         let gutter_width: f32 = handle_width + if mode.split { 50. } else { 100. };
-        // Desktop's hunk handle spans each run of changed rows: the run of every row, and
-        // the lines of every run.
-        let (row_runs, run_lines) = {
-            let mut row_runs: Vec<Option<(usize, bool)>> =
-                Vec::with_capacity(self.state.rows.len());
-            let mut run_lines: Vec<Vec<LineId>> = Vec::new();
-            let mut previous = false;
-            for row in self.state.rows.iter() {
-                let changed: Vec<LineId> = match row {
-                    Row::Lines { left, right } => (*left)
-                        .into_iter()
-                        .chain(right.filter(|id| Some(*id) != *left))
-                        .filter(|id| {
-                            review
-                                .document
-                                .line(*id)
-                                .is_some_and(|line| line.kind != Kind::Context)
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                if changed.is_empty() {
-                    previous = false;
-                    row_runs.push(None);
-                } else {
-                    let first = !previous;
-                    if first {
-                        run_lines.push(Vec::new());
-                    }
-                    let run = run_lines.len() - 1;
-                    run_lines[run].extend(changed);
-                    row_runs.push(Some((run, first)));
-                    previous = true;
-                }
-            }
-            let row_runs: Arc<[Option<(usize, bool)>]> = row_runs.into();
-            let run_lines: Arc<[Vec<LineId>]> = run_lines.into();
-            (row_runs, run_lines)
-        };
+        let runs = Arc::clone(&self.state.runs);
+        let run_totals = Arc::clone(&self.state.run_totals);
         let rows = Arc::clone(&self.state.rows);
         let count = rows.len();
         let weak = cx.weak_entity();
-        let included = self.state.included.clone();
+        let included = Arc::clone(&self.state.included);
         let selected = self.state.text_rows.clone();
         let found: Arc<[usize]> = self.state.matches.clone().into();
         let current = found.get(self.state.current_match).copied();
@@ -1325,10 +1288,9 @@ impl DiffView {
                                                 let style = if eligible {
                                                     style.child(hunk_handle(
                                                         index,
-                                                        row_runs[index].map(|(run, first)| {
-                                                            (Arc::clone(&run_lines), run, first)
-                                                        }),
-                                                        &included,
+                                                        runs.rows[index],
+                                                        &runs,
+                                                        &run_totals,
                                                         active,
                                                         colors,
                                                         weak.clone(),
@@ -1357,30 +1319,28 @@ impl DiffView {
     }
 }
 
-/// Every run's lines, the run of this row, and whether this row starts it.
-type HunkRun = (Arc<[Vec<LineId>]>, usize, bool);
-
 /// Desktop's hunk handle: a column beside the line numbers, blue while any line of its run
 /// is included, whose first row shows a check (all included) or a dash (some), and which
 /// includes or excludes the whole run when pressed.
 fn hunk_handle(
     index: usize,
-    run: Option<HunkRun>,
-    included: &BTreeSet<LineId>,
+    run: Option<(usize, bool)>,
+    runs: &Arc<ChangedRuns>,
+    totals: &[usize],
     active: bool,
     colors: Palette,
     weak: gpui::WeakEntity<DiffView>,
 ) -> gpui::AnyElement {
     let frame = div().w(px(20.)).flex_none();
-    let Some((runs, run, first)) = run else {
+    let Some((run, first)) = run else {
         return frame.into_any_element();
     };
-    let lines = &runs[run];
-    let chosen = lines.iter().filter(|id| included.contains(id)).count();
+    let chosen = totals[run];
     let any = chosen > 0;
-    let all = chosen == lines.len();
+    let all = chosen == runs.lines[run].len();
+    let runs = Arc::clone(runs);
     let press = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-        let _ = weak.update(cx, |shell, cx| shell.include_run(&runs[run], cx));
+        let _ = weak.update(cx, |shell, cx| shell.include_run(&runs.lines[run], cx));
     };
     crate::controls::plain_button_frame(
         ("diff-hunk-handle", index),

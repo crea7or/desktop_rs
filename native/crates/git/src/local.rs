@@ -318,9 +318,9 @@ impl Git {
                 .map_err(|_| format!("Git initialized the folder, but writing {name} failed. Use Open Folder to inspect the repository."))
         };
         if request.readme {
-            let name = target
-                .file_name()
-                .and_then(|name| name.to_str())
+            let name = Some(request.title.trim())
+                .filter(|title| !title.is_empty())
+                .or_else(|| target.file_name().and_then(|name| name.to_str()))
                 .unwrap_or("Repository");
             // Desktop's defaultReadmeContents: the name, then the description when there is one.
             let description = request.description.trim();

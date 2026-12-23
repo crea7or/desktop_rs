@@ -95,6 +95,7 @@ async fn open_at(
                     managed_copilot: None,
                     save: Arc::new(|_| Ok(())),
                     capabilities: Capabilities::default(),
+                    spelling: None,
                 };
                 let shell = cx.new(|cx| Shell::new(settings, services, window, cx));
                 crate::component_root(shell, window, cx)

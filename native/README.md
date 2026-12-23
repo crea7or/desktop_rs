@@ -28,9 +28,11 @@ The app menu offers repository creation, local branch and tag actions, **Stashes
 
 In Changes, **Discard selected lines…** keeps an original copy in Git metadata. On Windows, **Discard unstaged changes…** restores tracked files from the index. **Discard staged and working changes…** restores the selected paths from HEAD and archives the prior staged tree under the displayed recovery ref. **Discard all changes…** reviews all changed paths, including those hidden by filters. The workflow recycles existing regular files, keeps recovery copies and stops at the first failure. A staged rename requires a vacant source path. Ignored entries and nested submodule worktrees stay in place.
 
+On Windows, the commit summary and description are checked with the system dictionaries for English and your preferred Windows languages. A word is underlined when none of them knows it. Right-click it for suggestions or to add it to your Windows dictionary. **Options ▸ Advanced ▸ Check spelling** turns this off. macOS and Linux have no spell checking yet.
+
 Commit review displays when Git will sign with its configured signer. The app checks the policy again before starting the commit. Credential entry belongs to the configured signer.
 
-The repository toolbar offers **Fetch**, **Pull**, and **Push** for direct HTTPS, SSH and local bare endpoints with standard branch tracking. It shows upstream divergence and reports object transfer progress when Git supplies it. Review each destination before running the operation. Pull requires a clean worktree and a fast-forward. For an unpublished branch, use **Publish branch…** to create its upstream.
+The repository toolbar offers **Fetch**, **Pull**, and **Push** for direct HTTPS, SSH and local bare endpoints with standard branch tracking. It shows upstream divergence and reports object transfer progress when Git supplies it. Each one checks the branch and destination, then starts at once. Only a force push asks for confirmation, which **Options ▸ Prompts** can turn off. Pull requires a clean worktree and a fast-forward. For an unpublished branch, use **Publish branch** to create its upstream.
 
 **Repository ▸ Repository settings… ▸ Remote** shows sanitized addresses and cached upstream state. It provides reviewed configuration edits, fetch with optional pruning and Push to a selected remote. Background fetch and Push after commit are off by default and can be enabled per registration. Open the branch picker to work with cached tracking branches and publish a local tag. Removing a remote from the client and deleting a server branch are separate actions.
 
@@ -103,7 +105,7 @@ The Windows UI Automation smoke runs against the extracted debug executable from
 ./tests/windows-preview.ps1 -Executable $extractedExecutable -ScratchRoot $testDirectory
 ```
 
-`--exercise-simulated` opens the foundation demo used by the Windows smoke script: four in-memory repositories served through the same repository services as Git (`crates/ui/src/demo.rs`), with writes refused. `--exercise-startup-delay`, `--exercise-quit`, `--exercise-spelling`, and `--simulate-graphics-failure` are additional fixture switches. The spelling fixture recognizes `teh` and suggests `the` without modifying a system dictionary. The normal preview reports platform spelling as unavailable.
+`--exercise-simulated` opens the foundation demo used by the Windows smoke script: four in-memory repositories served through the same repository services as Git (`crates/ui/src/demo.rs`), with writes refused. `--exercise-startup-delay`, `--exercise-quit`, and `--simulate-graphics-failure` are additional fixture switches.
 
 ## Controls
 

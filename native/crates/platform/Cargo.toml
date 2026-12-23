@@ -15,7 +15,7 @@ notify.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 dunce = "1"
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "System_UserProfile", "Foundation_Collections", "Win32_Globalization", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-registry = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 

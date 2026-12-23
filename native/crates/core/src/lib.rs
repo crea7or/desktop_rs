@@ -87,6 +87,20 @@ pub struct RegistrationLocation {
     pub main_path: Option<PathBuf>,
 }
 
+/// A spell checker for text the user writes. Ranges are UTF-8 byte ranges, in order.
+pub trait Spelling {
+    fn misspelled(&self, text: &str) -> Vec<std::ops::Range<usize>>;
+
+    /// What `word` may have been meant to be, best first.
+    fn suggestions(&self, word: &str) -> Vec<String>;
+
+    /// Accept `word` from now on, in every app that uses the same dictionary.
+    fn learn(&self, word: &str);
+}
+
+/// Reads the dictionaries, which takes a while; `None` when there are none.
+pub type LoadSpelling = Box<dyn FnOnce() -> Option<Box<dyn Spelling + Send>> + Send>;
+
 #[derive(Default)]
 pub struct QuitPolicy {
     pub mutation_active: bool,

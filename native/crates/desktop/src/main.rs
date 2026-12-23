@@ -60,7 +60,6 @@ struct Options {
     check_install: bool,
     fail_graphics: bool,
     exercise_quit: bool,
-    exercise_spelling: bool,
     exercise_startup_delay: bool,
     exercise_simulated: bool,
     copilot_cli: Option<PathBuf>,
@@ -188,7 +187,6 @@ impl Options {
                 }
                 Some("--simulate-graphics-failure") => options.fail_graphics = true,
                 Some("--exercise-quit") => options.exercise_quit = true,
-                Some("--exercise-spelling") => options.exercise_spelling = true,
                 Some("--exercise-startup-delay") => options.exercise_startup_delay = true,
                 Some("--exercise-simulated") => options.exercise_simulated = true,
                 Some("--copilot-cli") if options.copilot_cli.is_none() => {
@@ -605,9 +603,14 @@ fn run() -> Result<()> {
             result
         }),
         capabilities: desktop_core::Capabilities {
-            spellcheck: options.exercise_spelling,
+            // Until the dictionaries turn out to be missing.
+            spellcheck: cfg!(windows),
             external_tools: !options.exercise_simulated,
         },
+        #[cfg(windows)]
+        spelling: Some(Box::new(desktop_platform::system_spelling)),
+        #[cfg(not(windows))]
+        spelling: None,
     };
     diagnostics.milestone("services");
     let startup = diagnostics.clone();

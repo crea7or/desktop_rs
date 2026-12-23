@@ -12,6 +12,8 @@ mod launch;
 mod process;
 #[cfg(windows)]
 mod proxy;
+#[cfg(windows)]
+mod spelling;
 mod trash;
 mod watch;
 use desktop_core::Activation;
@@ -19,6 +21,8 @@ pub use launch::{launch_copilot_app, launch_editor, launch_terminal, system_curl
 pub use process::{GitExecutable, NativeProcess, resolve_git};
 #[cfg(windows)]
 pub use proxy::system_proxy;
+#[cfg(windows)]
+pub use spelling::system_spelling;
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     path::{Path, PathBuf},

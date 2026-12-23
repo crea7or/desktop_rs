@@ -214,6 +214,7 @@ pub struct ShellServices {
     pub managed_copilot: Option<Arc<dyn desktop_core::ManagedCopilot>>,
     pub save: Arc<dyn Fn(Preferences) -> Result<()> + Send + Sync>,
     pub capabilities: Capabilities,
+    pub spelling: Option<desktop_core::LoadSpelling>,
 }
 
 pub struct RepositoryAccess {
@@ -262,6 +263,8 @@ impl CommitDraft {
 pub struct Shell {
     services: ShellServices,
     settings: Preferences,
+    /// The platform's spell checker, once its dictionaries are read.
+    spelling: Option<std::rc::Rc<dyn gpui_component::input::SpellChecker>>,
     session: Session,
     active: Option<RepositoryId>,
     /// The resolved commit author for the active repository, shown as the commit avatar.
@@ -687,13 +690,14 @@ impl Shell {
             saving: false,
             pending_save: None,
             quitting: false,
+            spelling: None,
             policy: QuitPolicy::default(),
             section: Section::Accounts,
             dragging: false,
             _subscriptions: subscriptions,
         };
         shell.update_kit_theme(window, cx);
-        shell.configure_spelling(cx);
+        shell.load_spelling(cx);
         shell.open_initial(window, cx);
         shell.start_check_clock(window, cx);
         shell

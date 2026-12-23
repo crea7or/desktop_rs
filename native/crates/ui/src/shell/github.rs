@@ -1218,7 +1218,7 @@ impl Shell {
                     ))
                     .child(button(
                         "publish-github-head",
-                        "Publish branch…",
+                        "Publish branch",
                         ready
                             && self.activity().idle()
                             && state.remotes.get(state.selected).is_some(),
@@ -1236,7 +1236,7 @@ impl Shell {
                             let has_upstream = shell
                                 .inspection()
                                 .is_some_and(|inspection| inspection.status.upstream.is_some());
-                            shell.preview_sync(
+                            shell.sync(
                                 desktop_core::SyncKind::Push,
                                 (!has_upstream).then_some(remote),
                                 window,

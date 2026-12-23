@@ -509,12 +509,12 @@ impl Shell {
                 ))
                 .child(button(
                     "tutorial-push-base",
-                    "Review push to origin…",
+                    "Push to origin",
                     ready && inspection.status.branch.as_deref() == tutorial.base_branch.as_deref(),
                     colors,
                     cx.listener(|shell, _, window, cx| {
                         shell.dismiss(window, cx);
-                        shell.preview_sync(SyncKind::Push, Some("origin".into()), window, cx);
+                        shell.sync(SyncKind::Push, Some("origin".into()), window, cx);
                     }),
                 ))
                 .into_any_element();
@@ -586,12 +586,12 @@ impl Shell {
                 ))
                 .child(button(
                     "tutorial-push-feature",
-                    "Review practice branch push…",
+                    "Publish practice branch",
                     ready,
                     colors,
                     cx.listener(|shell, _, window, cx| {
                         shell.dismiss(window, cx);
-                        shell.preview_sync(SyncKind::Push, Some("origin".into()), window, cx);
+                        shell.sync(SyncKind::Push, Some("origin".into()), window, cx);
                     }),
                 ))
                 .into_any_element();

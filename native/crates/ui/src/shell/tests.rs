@@ -797,3 +797,58 @@ fn a_sideways_wheel_does_not_move_a_vertical_list(cx: &mut gpui::TestAppContext)
     // A wheel tilted to the left, which GPUI alone would turn into scrolling up.
     assert_eq!(wheel(3., 0.), scrolled);
 }
+
+#[gpui::test]
+async fn only_a_force_push_asks_first(cx: &mut TestAppContext) {
+    use desktop_core::{RemoteEndpoint, SyncKind, SyncReview};
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.load(RepositoryId(1), window, cx)
+    });
+    window.run_until_parked();
+    let start = |shell: &mut Shell, kind, window: &mut Window, cx: &mut Context<Shell>| {
+        let registration = shell.registration(RepositoryId(1)).unwrap().clone();
+        let expected = shell.inspection().unwrap().status.clone();
+        let review = SyncReview {
+            kind,
+            remote: "origin".into(),
+            peer: RemoteEndpoint::Https("https://example.invalid/demo.git".into()),
+            branch: None,
+            fetch_refs: Vec::new(),
+            pull_strategy: None,
+            rewrite: None,
+        };
+        shell.start_sync(registration, expected, review, window, cx);
+    };
+    let running = |shell: &Shell| shell.sync_operation.as_ref().map(|(kind, _)| *kind);
+    for kind in [
+        SyncKind::Fetch,
+        SyncKind::FetchPrune,
+        SyncKind::Pull,
+        SyncKind::Push,
+        SyncKind::PushTo,
+    ] {
+        shell.update_in(&mut window, |shell, window, cx| {
+            let summary = shell.draft(cx).summary.clone();
+            summary.update(cx, |field, cx| field.focus(window, cx));
+            start(shell, kind, window, cx);
+            assert_eq!(shell.overlay, None, "{kind:?}");
+            assert_eq!(running(shell), Some(kind));
+            // Typing a message goes on while the transfer runs.
+            assert!(summary.focus_handle(cx).is_focused(window), "{kind:?}");
+        });
+        window.run_until_parked();
+    }
+
+    shell.update_in(&mut window, |shell, window, cx| {
+        start(shell, SyncKind::ForcePush, window, cx);
+        assert_eq!(shell.overlay, Some(Overlay::ConfirmLocal));
+        assert_eq!(running(shell), None);
+        shell.dismiss(window, cx);
+        shell.set_preference(Key::PromptForcePush, Value::Toggle(false), window, cx);
+        start(shell, SyncKind::ForcePush, window, cx);
+        assert_eq!(shell.overlay, None);
+        assert_eq!(running(shell), Some(SyncKind::ForcePush));
+    });
+    window.run_until_parked();
+}

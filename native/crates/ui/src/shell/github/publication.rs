@@ -198,7 +198,7 @@ impl Shell {
                 .child(button(
                     "connect-published-remote",
                     if known.is_some() {
-                        "Review branch publication…"
+                        "Publish branch"
                     } else {
                         "Review adding origin…"
                     },
@@ -212,7 +212,7 @@ impl Shell {
                             let has_upstream = shell
                                 .inspection()
                                 .is_some_and(|inspection| inspection.status.upstream.is_some());
-                            shell.preview_sync(
+                            shell.sync(
                                 if has_upstream {
                                     SyncKind::PushTo
                                 } else {

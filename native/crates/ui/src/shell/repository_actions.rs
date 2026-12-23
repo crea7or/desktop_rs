@@ -29,7 +29,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.repository_command_ready() {
-            self.preview_sync(kind, None, window, cx);
+            self.sync(kind, None, window, cx);
         }
     }
 

@@ -16,6 +16,41 @@ fn primary_sync(status: &Status) -> SyncKind {
     }
 }
 
+fn force_push_detail(review: &desktop_core::SyncReview, expected: &desktop_core::Status) -> String {
+    let branch = review.branch.as_ref().map_or("", |branch| {
+        branch
+            .remote_ref
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&branch.remote_ref)
+    });
+    let impact = review
+        .rewrite
+        .as_ref()
+        .and_then(|impact| {
+            let previous = review.branch.as_ref()?.remote_tip.as_ref()?;
+            let next = expected.head.as_ref()?;
+            Some(format!(
+                "\n\n{} → {}\n{} commits will be removed from the upstream branch and {} will be added.",
+                previous.short(),
+                next.short(),
+                impact.incoming,
+                impact.outgoing
+            ))
+        })
+        .unwrap_or_default();
+    let online = if review.peer.is_online() {
+        "\nGit connects after confirmation using your configured credentials."
+    } else {
+        ""
+    };
+    format!(
+        "{} {}\n{}\nBranch {branch}\n\nReplace the upstream branch only if it still points at the reviewed remote commit.{impact}{online}",
+        review.label(),
+        review.remote,
+        review.peer.display()
+    )
+}
+
 fn sync_action_id(kind: SyncKind) -> &'static str {
     match kind {
         SyncKind::Pull => "pull-upstream",
@@ -950,7 +985,7 @@ impl Shell {
                     busy,
                     colors,
                     cx.listener(move |this, _, window, cx| {
-                        this.preview_sync(kind, None, window, cx);
+                        this.sync(kind, None, window, cx);
                     }),
                 )
                 .when(busy.is_none() && (ahead > 0 || behind > 0), |button| {
@@ -1072,14 +1107,14 @@ impl Shell {
                     menu_item(
                         SharedString::from(format!("remote-action-{}", sync_action_id(kind))),
                         if kind == SyncKind::Push && publish {
-                            "Publish branch…"
+                            "Publish branch"
                         } else {
                             kind.label()
                         },
                         active && available,
                         colors,
                         cx.listener(move |this, _, window, cx| {
-                            this.preview_sync(kind, None, window, cx);
+                            this.sync(kind, None, window, cx);
                         }),
                     )
                 }),
@@ -1091,7 +1126,7 @@ impl Shell {
                     active,
                     colors,
                     cx.listener(|this, _, window, cx| {
-                        this.preview_sync(SyncKind::ForcePush, None, window, cx)
+                        this.sync(SyncKind::ForcePush, None, window, cx)
                     }),
                 ))
             })
@@ -1106,7 +1141,7 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn preview_sync(
+    pub(super) fn sync(
         &mut self,
         kind: SyncKind,
         remote: Option<String>,
@@ -1183,63 +1218,8 @@ impl Shell {
                 }
                 match result {
                     Ok(review) => {
-                        let scope = match &review.branch {
-                            Some(branch) => format!(
-                                "Branch {}",
-                                branch
-                                    .remote_ref
-                                    .strip_prefix("refs/heads/")
-                                    .unwrap_or(&branch.remote_ref)
-                            ),
-                            None if review.peer.is_online() => {
-                                "Branches advertised by the endpoint".into()
-                            }
-                            None => format!("{} remote-tracking branches", review.fetch_refs.len()),
-                        };
-                        let effect = match kind {
-                            SyncKind::Fetch => "Update local tracking refs.",
-                            SyncKind::FetchPrune => "Update local tracking refs and prune refs for branches absent from this remote.",
-                            SyncKind::Pull => review.pull_strategy.map_or(
-                                "Review the upstream integration policy.",
-                                desktop_core::PullStrategy::description,
-                            ),
-                            SyncKind::Push
-                                if review.branch.as_ref().is_some_and(|branch| branch.publish) =>
-                            {
-                                "Create the remote branch and assign it as the upstream."
-                            }
-                            SyncKind::Push => "Publish the reviewed commit to the upstream branch.",
-                            SyncKind::PushTo => "Push the reviewed commit to the same branch name on this remote. The current upstream will stay assigned.",
-                            SyncKind::ForcePush => "Replace the upstream branch only if it still points at the reviewed remote commit.",
-                        };
-                        let impact = review.rewrite.as_ref().and_then(|impact| {
-                            let previous = review.branch.as_ref()?.remote_tip.as_ref()?;
-                            let next = expected.head.as_ref()?;
-                            Some(format!("\n\n{} → {}\n{} commits will be removed from the upstream branch and {} will be added.",
-                                previous.short(), next.short(), impact.incoming, impact.outgoing))
-                        }).unwrap_or_default();
-                        let online = if review.peer.is_online() {
-                            "\nGit connects after confirmation using your configured credentials."
-                        } else {
-                            ""
-                        };
-                        let detail = format!(
-                            "{} {}\n{}\n{scope}\n\n{effect}{impact}{online}",
-                            review.label(),
-                            review.remote,
-                            review.peer.display()
-                        );
                         shell.notice = None;
-                        shell.show_local_confirmation(
-                            registration,
-                            LocalRequest {
-                                expected,
-                                action: LocalAction::Synchronize(review),
-                            },
-                            detail,
-                            window,
-                            cx,
-                        );
+                        shell.start_sync(registration, expected, review, window, cx);
                     }
                     Err(error) => shell.notify_error(error),
                 }
@@ -1247,6 +1227,29 @@ impl Shell {
             });
         }));
         cx.notify();
+    }
+
+    /// Runs a checked fetch, pull or push at once, as Desktop does. Only a force push, which
+    /// removes commits from the remote, asks first, unless Options turned that off.
+    pub(super) fn start_sync(
+        &mut self,
+        registration: Registration,
+        expected: desktop_core::Status,
+        review: desktop_core::SyncReview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let confirmation = (review.kind == SyncKind::ForcePush
+            && self.settings.value(Key::PromptForcePush) == Value::Toggle(true))
+        .then(|| force_push_detail(&review, &expected));
+        let request = LocalRequest {
+            expected,
+            action: LocalAction::Synchronize(review),
+        };
+        match confirmation {
+            Some(detail) => self.show_local_confirmation(registration, request, detail, window, cx),
+            None => self.execute_local_request(registration, request, window, cx),
+        }
     }
 
     pub(super) fn open_remotes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1589,11 +1592,11 @@ impl Shell {
                     )
                     .child(button(
                         ("fetch-configured-remote", index),
-                        "Fetch this remote…",
+                        "Fetch this remote",
                         self.activity().idle(),
                         colors,
                         cx.listener(move |this, _, window, cx| {
-                            this.preview_sync(SyncKind::Fetch, Some(name.clone()), window, cx)
+                            this.sync(SyncKind::Fetch, Some(name.clone()), window, cx)
                         }),
                     ))
                     .child(button(
@@ -1602,29 +1605,29 @@ impl Shell {
                     ))
                     .child(button(
                         ("fetch-prune-remote", index),
-                        "Fetch and prune…",
+                        "Fetch and prune",
                         self.activity().idle(),
                         colors,
                         cx.listener(move |this, _, window, cx| {
-                            this.preview_sync(SyncKind::FetchPrune, Some(prune_remote.clone()), window, cx)
+                            this.sync(SyncKind::FetchPrune, Some(prune_remote.clone()), window, cx)
                         }),
                     ))
                     .when(inventory.branch.is_some() && self.inspection().is_some_and(|inspection| inspection.status.head.is_some()), |row| {
-                        row.child(button(("push-to-remote", index), "Push branch to this remote…",
+                        row.child(button(("push-to-remote", index), "Push branch to this remote",
                             self.activity().idle(), colors,
                             cx.listener(move |this, _, window, cx| {
-                                this.preview_sync(SyncKind::PushTo, Some(push_remote.clone()), window, cx)
+                                this.sync(SyncKind::PushTo, Some(push_remote.clone()), window, cx)
                             }),
                         ))
                     })
                     .when(can_publish, |row| {
                         row.child(button(
                             ("publish-configured-remote", index),
-                            "Publish to this remote…",
+                            "Publish to this remote",
                             self.activity().idle(),
                             colors,
                             cx.listener(move |this, _, window, cx| {
-                                this.preview_sync(
+                                this.sync(
                                     SyncKind::Push,
                                     Some(publish_remote.clone()),
                                     window,

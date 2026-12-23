@@ -1306,7 +1306,10 @@ impl Shell {
         } else {
             CancelToken::default()
         };
-        self.dismiss(window, cx);
+        // Work started without a dialog of its own leaves the focus, and any other dialog, alone.
+        if operation.is_none() || self.overlay == Some(Overlay::ConfirmLocal) {
+            self.dismiss(window, cx);
+        }
         self.assisted_apply_cancel = assisted.as_ref().map(|_| cancel.clone());
         self.sync_operation = operation.map(|kind| (kind, cancel.clone()));
         self.running = match &request.action {
@@ -1335,9 +1338,9 @@ impl Shell {
                 Some(desktop_core::SyncKind::FetchPrune) => {
                     "Fetching and pruning remote-tracking branches…"
                 }
-                Some(desktop_core::SyncKind::Pull) => "Pulling the reviewed upstream commit…",
+                Some(desktop_core::SyncKind::Pull) => "Pulling the upstream commits…",
                 Some(desktop_core::SyncKind::Push | desktop_core::SyncKind::PushTo) => {
-                    "Pushing the reviewed local commit…"
+                    "Pushing the local commits…"
                 }
                 Some(desktop_core::SyncKind::ForcePush) => {
                     "Publishing the reviewed history with a lease…"

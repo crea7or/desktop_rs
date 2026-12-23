@@ -1029,27 +1029,6 @@ impl PullStrategy {
             _ => None,
         }
     }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::FastForwardOnly => "Fast-forward only. Refuse to integrate divergent histories.",
-            Self::Merge {
-                no_fast_forward: false,
-            } => "Fast-forward if possible. Merge divergent histories.",
-            Self::Merge {
-                no_fast_forward: true,
-            } => "Create a merge commit when the upstream contains new commits.",
-            Self::Rebase => {
-                "Fast-forward if possible. Rebase unpublished linear local commits when histories diverge."
-            }
-            Self::InteractiveRebase => {
-                "Fast-forward if possible. Review the replay order after fetching when histories diverge."
-            }
-            Self::PreserveMerges => {
-                "Fast-forward if possible. Replay unpublished local commits and recreate their merges when histories diverge."
-            }
-        }
-    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]

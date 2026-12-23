@@ -1,10 +1,13 @@
+version: 2
+# Version updates are off (limit 0); security updates still open pull requests.
 updates:
-  - directory: /
-    ignore:
-      - dependency-name: 'github/gh-aw-actions' # Managed by gh aw compile. Version-locked to the gh-aw compiler; do not bump.
-    # Disable version updates and keep only security updates
+  - package-ecosystem: github-actions
+    directory: /
     open-pull-requests-limit: 0
-    package-ecosystem: github-actions
     schedule:
       interval: weekly
-version: 2
+  - package-ecosystem: cargo
+    directory: /native
+    open-pull-requests-limit: 0
+    schedule:
+      interval: weekly

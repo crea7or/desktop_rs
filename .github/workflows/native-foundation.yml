@@ -1,27 +1,38 @@
-name: Native foundation
+name: Desktop Native
 
+# Checks the port in native/. Windows is the only ported platform, so only Windows builds the
+# application. The original Electron application in app/ is a reference and is not built here.
 on:
   push:
-    paths: ['native/**', '.github/workflows/native-foundation.yml']
+    branches: [development]
+    paths:
+      - 'native/**'
+      # controls.rs compares the palette with these.
+      - 'app/styles/**'
+      - '.github/workflows/native-foundation.yml'
   pull_request:
-    paths: ['native/**', '.github/workflows/native-foundation.yml']
+    paths:
+      - 'native/**'
+      - 'app/styles/**'
+      - '.github/workflows/native-foundation.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 defaults:
   run:
     working-directory: native
 
 jobs:
-  portable:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain
@@ -29,28 +40,10 @@ jobs:
       - name: Verify dependency boundaries
         shell: pwsh
         run: ./scripts/check-dependencies.ps1
-      - run: cargo test --locked -p desktop-core -p desktop-storage -p desktop-platform
-
-  gui:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Linux desktop build prerequisites
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1
-      - run: rustup show active-toolchain
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: cargo build --workspace --locked
-      - name: Verify Windows package resources
-        if: runner.os == 'Windows'
+      - run: cargo build --locked -p desktop-native
+      - name: Package and install the preview
         shell: pwsh
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'desktop-native.zip'
@@ -64,31 +57,17 @@ jobs:
           } finally {
             Pop-Location
           }
-
-  windows-smoke:
-    # The UI Automation smoke test (tests/windows-preview.ps1) drives the installed preview
-    # through the foundation demo. GitHub's Windows runners run jobs in an interactive desktop
-    # session, which UI Automation needs.
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain
-      - run: cargo build --locked -p desktop-native
-      - name: Package and install the preview
-        shell: pwsh
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'desktop-native.zip'
-          ./packaging/windows/package-preview.ps1 -Executable target/debug/desktop-native.exe -Destination $zip
-          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'desktop-native-installed')
+      # Drives the installed preview through the foundation demo. GitHub's Windows runners run
+      # jobs in an interactive desktop session, which UI Automation needs.
       - name: UI Automation smoke test
+        id: smoke
         shell: pwsh
         run: |
           $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'uia-smoke')
           $executable = Join-Path $env:RUNNER_TEMP 'desktop-native-installed/desktop-native.exe'
           ./tests/windows-preview.ps1 -Executable $executable -ScratchRoot $scratch.FullName -TimeoutScale 3
       - name: Keep the smoke test's process logs
-        if: failure()
+        if: failure() && steps.smoke.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
           name: windows-smoke-logs
@@ -97,3 +76,13 @@ jobs:
             ${{ runner.temp }}/uia-smoke/*.out
             ${{ runner.temp }}/uia-smoke/process-profile/diagnostics.log
           if-no-files-found: ignore
+
+  portable:
+    # Keeps the host-independent crates building off Windows until the other ports start.
+    name: Portable crates (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain
+      - run: cargo test --locked -p desktop-core -p desktop-storage -p desktop-platform

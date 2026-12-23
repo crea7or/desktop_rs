@@ -236,16 +236,9 @@ impl Git {
                             .into(),
                     );
                 }
-                let template = include_str!(
-                    "../../../../app/static/common/choosealicense.com/_licenses/mit.txt"
-                );
-                let template = template.replace("\r\n", "\n");
-                let (_, license) = template
-                    .split_once("\n---\n")
-                    .ok_or("The MIT license template is unavailable.")?;
                 Some(
-                    license
-                        .trim_start()
+                    include_str!("../assets/mit.txt")
+                        .replace("\r\n", "\n")
                         .replace("[year]", &year.to_string())
                         .replace("[fullname]", holder.trim()),
                 )

@@ -12,8 +12,7 @@ native application.
 
 > [!WARNING]
 > Desktop Native is an early preview (version 0.1.0). Only Windows is ported so far. macOS and
-> Linux builds compile and pass the headless tests, but they have not been ported or checked
-> and are not ready to use.
+> Linux have not been ported: the application is not built or tested there.
 
 ## Platform status
 
@@ -21,8 +20,8 @@ native application.
 | --- | --- |
 | Windows 10 and 11, x64 | Preview. Built, packaged and tested on screen with UI Automation. |
 | Windows on ARM64 | Can be packaged (`-Architecture arm64`), not tested. |
-| macOS | Not ported. Compiles in CI. It has no native menu bar yet, and display, input, accessibility and packaging are unchecked. |
-| Linux (X11 and Wayland) | Not ported. Compiles in CI. Display, input, accessibility and packaging are unchecked. |
+| macOS | Not ported. The application is not built or tested, and it has no native menu bar yet. |
+| Linux (X11 and Wayland) | Not ported. CI tests only the core, storage and platform crates; the application is not built. |
 
 ## What works
 
@@ -75,7 +74,7 @@ bundled Git, the per-user install script, and importing a GitHub Desktop profile
 | Path | Contents |
 | --- | --- |
 | [`native/`](native/) | The port: a Rust workspace with `core`, `storage`, `git`, `platform`, `diff`, `github`, `ui` and the `desktop` application. |
-| [`app/`](app/) | GitHub Desktop's original Electron sources, kept as the reference the port is compared against. The port also reads its MIT license template and style sheets from here. |
+| [`app/`](app/) | GitHub Desktop's original Electron sources, kept as the reference the port is compared against. The port builds without them; one test compares its colors with the style sheets here. |
 | [`docs/`](docs/) | GitHub Desktop's original documentation. It describes the Electron application, not the port. |
 
 ## Contributing

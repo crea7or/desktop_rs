@@ -1,4 +1,5 @@
-name: 'GitHub Desktop CodeQL config'
+name: 'Desktop Native CodeQL config'
 
-paths-ignore:
-  - 'vendor'
+paths:
+  - native
+  - .github/workflows

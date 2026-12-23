@@ -1185,6 +1185,11 @@ impl GraphPane {
         };
         let width = draw::width(graph.layout.columns());
         let pane = cx.weak_entity();
+        let line_under = self
+            .hovered
+            .filter(|hovered| hovered.row == index)
+            .and_then(|hovered| hovered.line);
+        let line_tooltip = tooltip.clone();
         let first_label = labels.first().map(|label| {
             div()
                 .flex_none()
@@ -1241,7 +1246,20 @@ impl GraphPane {
                 .w(px(width))
                 .h_full()
                 .overflow_hidden()
-                .child(drawing.element())
+                // Another line under the pointer is another element, with its own tooltip.
+                .child(
+                    div()
+                        .id(("graph-line", line_under.map_or(0, |line| line as usize)))
+                        .size_full()
+                        .child(drawing.element())
+                        .tooltip(move |window, cx| {
+                            let text = pane.upgrade().and_then(|pane| {
+                                pane.read(cx).graph()?.line_text(index, line_under)
+                            });
+                            let text = text.map_or(line_tooltip.clone(), SharedString::from);
+                            crate::controls::tooltip(text, window, cx)
+                        }),
+                )
                 .on_mouse_move(
                     cx.listener(move |pane, event: &gpui::MouseMoveEvent, _, cx| {
                         pane.hover(index, f32::from(event.position.x), cx);
@@ -1252,23 +1270,7 @@ impl GraphPane {
                         pane.hovered = None;
                         cx.notify();
                     }
-                }))
-                .when(
-                    self.hovered
-                        .is_some_and(|hovered| hovered.row == index && hovered.line.is_some()),
-                    |lines| {
-                        lines.tooltip(move |window, cx| {
-                            let text = pane
-                                .upgrade()
-                                .and_then(|pane| {
-                                    let pane = pane.read(cx);
-                                    pane.graph()?.line_text(index, pane.hovered?.line)
-                                })
-                                .unwrap_or_default();
-                            crate::controls::tooltip(text, window, cx)
-                        })
-                    },
-                ),
+                })),
         )
         .child(
             div()
@@ -1454,7 +1456,7 @@ mod tests {
     use super::*;
 
     use crate::shell::tests::open;
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     fn draw(view: &mut VisualTestContext) {
         view.update(|window, cx| {
@@ -1649,6 +1651,49 @@ mod tests {
         );
         graph.read_with(cx, |graph, _| {
             assert!(graph.graphs.values().all(|graph| graph.run.is_none()));
+        });
+    }
+
+    #[gpui::test]
+    async fn pointing_at_a_line_names_it(cx: &mut TestAppContext) {
+        let (shell, mut view) = opened(cx).await;
+        view.dispatch_action(ShowGraph);
+        for _ in 0..2 {
+            draw(&mut view);
+            view.run_until_parked();
+        }
+        // The rows' places come from the list itself.
+        let top = shell.read_with(&view, |shell, cx| {
+            let scroll = &shell.graph.read(cx).graph().unwrap().scroll;
+            scroll.0.borrow().base_handle.bounds().origin.y
+        });
+        let middle = |row: usize| top + px((row as f32 + 0.5) * ROW);
+        for (x, row, text) in [
+            // Above its newest commit `main` has no line yet.
+            (px(10.), 0, None),
+            (px(22.), 0, Some("integration")),
+            (px(10.), 1, Some("main")),
+            (px(22.), 1, Some("integration")),
+            (px(10.), 2, Some("Integration splits off here")),
+        ] {
+            for _ in 0..2 {
+                view.simulate_mouse_move(gpui::point(x, middle(row)), None, Modifiers::default());
+                draw(&mut view);
+            }
+            view.executor().advance_clock(Duration::from_secs(1));
+            view.run_until_parked();
+            draw(&mut view);
+            shell.update_in(&mut view, |shell, _, cx| {
+                let pane = shell.graph.read(cx);
+                let hovered = pane.hovered.unwrap();
+                assert_eq!(hovered.row, row);
+                let found = pane.graph().unwrap().line_text(hovered.row, hovered.line);
+                assert_eq!(found.as_deref(), text);
+            });
+        }
+        view.simulate_mouse_move(gpui::point(px(150.), middle(1)), None, Modifiers::default());
+        shell.update_in(&mut view, |shell, _, cx| {
+            assert!(shell.graph.read(cx).hovered.is_none());
         });
     }
 

@@ -471,11 +471,10 @@ pub fn list_assets() -> Vec<SharedString> {
         .collect()
 }
 
-/// The app's logo, one colour: `assets/brand/logo.svg` without its white face shape, so it
+/// The app's logo, one colour: the path of `assets/brand/logo.svg` without its purple, so it
 /// takes the theme's colour like an Octicon.
 const BRAND_LOGO: &str = "brand/logo.svg";
 
-/// The app's logo, drawn in `color`. Decorative: the enclosing control names it.
 /// The application icon's largest image, as Desktop's About shows its app icon: the PNG
 /// inside `assets/brand/octorust.ico`, which `build.rs` also embeds as the window icon.
 pub fn app_icon() -> Option<std::sync::Arc<gpui::Image>> {
@@ -517,6 +516,7 @@ fn ico_png(ico: &[u8]) -> Option<&[u8]> {
         .map(|(_, image)| image)
 }
 
+/// The app's logo, drawn in `color`. Decorative: the enclosing control names it.
 pub fn brand_logo(color: Hsla) -> Svg {
     svg()
         .path(BRAND_LOGO)

@@ -194,6 +194,9 @@ try {
     }
     Select-Control 'History'
     $null = Control 'Describe the example'
+    Select-Control 'Graph'
+    $null = Control 'Describe the example, checked out, main, prototype, Mona Lisa'
+    $null = Control 'Add the example files, Mona Lisa, integration splits off here'
     Select-Control 'Changes'
     $null = Control 'Commit summary'
     Invoke-Control 'Second project' 'current-repository'

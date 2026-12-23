@@ -29,6 +29,11 @@ pub(super) fn clamp(sideways: f32, columns: usize) -> f32 {
     sideways.clamp(0., full_width(columns) - width(columns))
 }
 
+/// What is left out at the left, in whole columns so that no dot is cut in half.
+fn offset(sideways: f32, columns: usize) -> f32 {
+    (clamp(sideways, columns) / COLUMN).round() * COLUMN
+}
+
 /// The sideways position nearest to `sideways` that shows a column.
 pub(super) fn reveal(sideways: f32, column: u32, columns: usize) -> f32 {
     let x = column as f32 * COLUMN;
@@ -38,7 +43,7 @@ pub(super) fn reveal(sideways: f32, column: u32, columns: usize) -> f32 {
 
 /// The line in the column at `x`, measured from the lines' left edge.
 pub(super) fn line_at(row: &GraphRow, x: f32, sideways: f32, columns: usize) -> Option<&GraphLine> {
-    let column = ((x + clamp(sideways, columns) - MARGIN) / COLUMN).round();
+    let column = ((x + offset(sideways, columns) - MARGIN) / COLUMN).round();
     if column < 0. {
         return None;
     }
@@ -98,13 +103,13 @@ impl RowDrawing {
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        let sideways = clamp(self.sideways, self.columns);
+        let sideways = offset(self.sideways, self.columns);
         let at = |column: u32, y: f32| {
             bounds.origin + point(px(MARGIN + column as f32 * COLUMN - sideways), px(y))
         };
         let shown = |column: u32| {
             let x = f32::from(at(column, 0.).x - bounds.origin.x);
-            (-COLUMN..=f32::from(bounds.size.width) + COLUMN).contains(&x)
+            (0. ..=f32::from(bounds.size.width)).contains(&x)
         };
         let middle = ROW / 2.;
         let row = &self.row;
@@ -156,13 +161,16 @@ impl RowDrawing {
             ));
         };
         let color = self.color(&row.line);
-        if self.checked_out {
-            circle(RING, self.background, 1.5, self.text);
-        }
-        if row.merge {
-            circle(DOT, self.background, LINE, color);
-        } else {
-            circle(DOT, color, 0., color);
+        // Out of view, only its curves are drawn.
+        if shown(row.column) {
+            if self.checked_out {
+                circle(RING, self.background, 1.5, self.text);
+            }
+            if row.merge {
+                circle(DOT, self.background, LINE, color);
+            } else {
+                circle(DOT, color, 0., color);
+            }
         }
 
         // Small marks where this row's lines go on out of sight.

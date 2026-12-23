@@ -62,7 +62,7 @@ async fn component_dropdown_and_dialog_use_the_same_form_and_restore_selection(
     });
 }
 
-async fn open(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
+pub(super) async fn open(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
     open_at(cx, Onboarding::Ready).await
 }
 

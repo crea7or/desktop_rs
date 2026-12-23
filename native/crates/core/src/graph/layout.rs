@@ -13,7 +13,7 @@ const BLOCK: usize = 256;
 const COLORS: u8 = 8;
 
 /// One branch's line, from where it starts to where it joins another.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphLine {
     /// Tells lines of one layout apart.
     pub id: u32,
@@ -76,6 +76,7 @@ pub struct GraphLayout {
     blocks: Vec<Arc<Block>>,
     rows: usize,
     width: usize,
+    columns: usize,
 }
 
 /// What one row draws.
@@ -119,6 +120,11 @@ impl GraphLayout {
         self.rows == 0
     }
 
+    /// How many columns the widest row needs.
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
     fn at(&self, row: usize) -> Option<(&Block, usize)> {
         (row < self.rows).then(|| (&*self.blocks[row / BLOCK], row % BLOCK))
     }
@@ -157,8 +163,8 @@ impl GraphLayout {
         if rows.is_empty() {
             return lines;
         }
-        for index in rows.start / BLOCK..=(rows.end - 1) / BLOCK {
-            let block = &self.blocks[index];
+        let blocks = rows.start / BLOCK..rows.end.div_ceil(BLOCK);
+        for (index, block) in blocks.clone().zip(&self.blocks[blocks]) {
             let mut lanes: BTreeMap<u32, Arc<GraphLine>> = block.lanes.iter().cloned().collect();
             for (offset, row) in block.rows.iter().enumerate() {
                 let position = index * BLOCK + offset;
@@ -250,6 +256,7 @@ pub struct GraphLayouter {
     /// How many commits of the store's order are laid out.
     taken: usize,
     width: usize,
+    columns: usize,
 }
 
 impl GraphLayouter {
@@ -264,6 +271,7 @@ impl GraphLayouter {
             open: Block::default(),
             lines: 0,
             taken: 0,
+            columns: 0,
             width: store.format().width(),
         };
         let mut first = Vec::new();
@@ -299,8 +307,16 @@ impl GraphLayouter {
 
     /// Lays out the commits added to the store since the last call.
     pub fn extend(&mut self, store: &GraphStore) {
+        self.extend_by(store, usize::MAX);
+    }
+
+    /// Lays out up to `commits` more. Returns whether there are others.
+    pub fn extend_by(&mut self, store: &GraphStore, commits: usize) -> bool {
         self.marks.resize(store.numbers(), 0);
-        while let Some(&commit) = store.order().get(self.taken) {
+        let end = self.taken.saturating_add(commits);
+        while self.taken < end
+            && let Some(&commit) = store.order().get(self.taken)
+        {
             self.taken += 1;
             let mark = self.marks[commit as usize] | PASSED;
             self.marks[commit as usize] = mark;
@@ -329,6 +345,7 @@ impl GraphLayouter {
                 }
             }
         }
+        self.taken < store.len()
     }
 
     pub fn snapshot(&self) -> GraphLayout {
@@ -340,6 +357,7 @@ impl GraphLayouter {
             rows: self.rows(),
             blocks,
             width: self.width,
+            columns: self.columns,
         }
     }
 
@@ -426,6 +444,7 @@ impl GraphLayouter {
                     .push((merged as u32, starts.then(|| lane.line.clone())));
             }
         }
+        self.columns = self.columns.max(self.lanes.len());
         while self.lanes.last().is_some_and(Option::is_none) {
             self.lanes.pop();
             self.targets.pop();
@@ -469,7 +488,7 @@ impl GraphLayouter {
     }
 
     /// A line whose colour follows its branch name, or the commit it starts at, so it stays the
-    /// same after a refresh. A neighbour's colour is avoided.
+    /// same after a refresh. Colours of lines nearby are avoided.
     fn line(&mut self, store: &GraphStore, commit: u32, column: usize, row: usize) -> GraphLine {
         let (origin, seed) = match self.tips.get(&commit) {
             Some((name, _)) => (LineOrigin::Branch(name.clone()), name.as_bytes()),
@@ -478,11 +497,11 @@ impl GraphLayouter {
         let seed = seed.iter().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
             (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
         });
+        // Three columns either way never hold all seven colours.
         let taken = |color: u8| {
-            [column.checked_sub(1), Some(column + 1)]
-                .into_iter()
-                .flatten()
-                .filter_map(|column| self.lanes.get(column)?.as_ref())
+            (column.saturating_sub(3)..=column + 3)
+                .filter(|near| *near != column)
+                .filter_map(|near| self.lanes.get(near)?.as_ref())
                 .any(|lane| lane.line.color == color)
         };
         let others = COLORS - 1;

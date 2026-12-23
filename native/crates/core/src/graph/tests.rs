@@ -650,21 +650,35 @@ fn a_damaged_or_foreign_file_is_not_read() {
     let fixture = Fixture::new(HISTORY, &[("main", "n2")]);
     fixture.fresh(LOCAL);
     let bytes = fixture.file.lock().unwrap().clone().unwrap();
-    assert!(GraphStore::decode(&bytes, ObjectFormat::Sha1, b"").is_some());
-    assert!(GraphStore::decode(&bytes, ObjectFormat::Sha256, b"").is_none());
-    assert!(GraphStore::decode(&bytes, ObjectFormat::Sha1, b"shallow").is_none());
+    let (store, boundary) = GraphStore::decode(&bytes).unwrap();
+    assert!(store.format() == ObjectFormat::Sha1 && boundary.is_empty());
     for length in 0..bytes.len() {
-        assert!(GraphStore::decode(&bytes[..length], ObjectFormat::Sha1, b"").is_none());
+        assert!(GraphStore::decode(&bytes[..length]).is_none());
     }
     // Any single changed byte is refused or read without a panic; the file's checksum is what
     // detects changed ids and dates.
     for index in 0..bytes.len() {
         let mut damaged = bytes.clone();
         damaged[index] ^= 0xff;
-        if let Some(mut store) = GraphStore::decode(&damaged, ObjectFormat::Sha1, b"") {
+        if let Some((mut store, _)) = GraphStore::decode(&damaged) {
             store.sort();
             let tips = fixture.tips.clone().unwrap();
             GraphLayouter::new(&mut store, &tips, LOCAL).extend(&store);
         }
     }
+}
+
+#[test]
+fn a_file_saved_with_another_boundary_is_read_anew() {
+    let mut fixture = Fixture::new(HISTORY, &[("main", "n2")]);
+    let read = |fixture: &Fixture| {
+        fixture.read.store(0, Ordering::Relaxed);
+        fixture.run(&mut GraphState::default(), GraphRequest::Refresh, LOCAL);
+        fixture.read.load(Ordering::Relaxed)
+    };
+    assert!(read(&fixture) > 0);
+    assert_eq!(read(&fixture), 0);
+    fixture.tips.as_mut().unwrap().boundary = b"shallow".to_vec();
+    assert!(read(&fixture) > 0);
+    assert_eq!(read(&fixture), 0);
 }

@@ -414,3 +414,94 @@ fn shallow_sha256_and_empty_repositories_have_graphs() {
     fixture.check(&clone, &deepened);
     assert!(deepened.layout().len() > shallow.layout().len());
 }
+
+/// Prints how long the graph of the repository in `GRAPH_REPOSITORY` takes:
+/// `cargo test --release -p desktop-git --test graph -- --ignored --nocapture measure`.
+/// Only reads the repository.
+#[test]
+#[ignore = "needs a repository in GRAPH_REPOSITORY"]
+fn measure_a_repository() {
+    use std::time::{Duration, Instant};
+    let path = PathBuf::from(std::env::var_os("GRAPH_REPOSITORY").expect("GRAPH_REPOSITORY"));
+    let fixture = Fixture::new();
+    let at = Registration {
+        id: RepositoryId(1),
+        path,
+        alias: None,
+        git_dir: None,
+        location: None,
+    };
+    let run = |name: &str, state: &mut GraphState, request, stop_after: Option<Duration>| {
+        let cancel = CancelToken::default();
+        let started = Instant::now();
+        let mut first = None;
+        let mut updates = 0;
+        let mut last = GraphLayout::default();
+        let mut commits = 0;
+        std::thread::scope(|scope| {
+            if let Some(after) = stop_after {
+                let cancel = &cancel;
+                scope.spawn(move || {
+                    std::thread::sleep(after);
+                    cancel.cancel();
+                });
+            }
+            let phase = run_graph(
+                GraphRun {
+                    service: &fixture,
+                    registration: &at,
+                    cancel: &cancel,
+                    view: &|| ALL,
+                    pause: usize::MAX,
+                    publish: &mut |update: GraphUpdate| {
+                        updates += 1;
+                        commits = update.commits;
+                        if let Some(layout) = update.layout {
+                            if !layout.is_empty() {
+                                first.get_or_insert_with(|| started.elapsed());
+                            }
+                            last = layout;
+                        }
+                    },
+                },
+                state,
+                request,
+            );
+            println!(
+                "{name}: {phase:?}, first rows {first:?}, end {:?}, {commits} commits, \
+                 {} columns, {updates} updates",
+                started.elapsed(),
+                last.columns(),
+            );
+        });
+        last
+    };
+    let mut state = GraphState::default();
+    let layout = run("read", &mut state, GraphRequest::Refresh, None);
+    run("refresh", &mut state, GraphRequest::Refresh, None);
+    let middle = layout.len() / 2;
+    let started = Instant::now();
+    let rows = layout.lines(middle..middle + 60);
+    println!("60 rows drawn from {:?}: {}", started.elapsed(), rows.len());
+    let started = Instant::now();
+    let found = layout.id(middle).and_then(|id| layout.find(&id));
+    println!("found {found:?} in {:?}", started.elapsed());
+    println!(
+        "file {} MB",
+        fixture.file.lock().unwrap().as_ref().map_or(0, Vec::len) >> 20
+    );
+    run(
+        "cached",
+        &mut GraphState::default(),
+        GraphRequest::Refresh,
+        None,
+    );
+    *fixture.file.lock().unwrap() = None;
+    let stop = Some(Duration::from_millis(700));
+    run(
+        "stop at 0.7 s",
+        &mut GraphState::default(),
+        GraphRequest::Refresh,
+        stop,
+    );
+}

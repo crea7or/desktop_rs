@@ -44,6 +44,29 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// The month and year of a Unix time, in UTC: "June 2019".
+pub fn month(unix: i64) -> String {
+    // The inverse of `days_from_civil`.
+    let days = unix.div_euclid(86_400) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month = (5 * day_of_year + 2) / 153;
+    // The computed year starts in March.
+    let (month, next) = if month < 10 {
+        (month + 2, 0)
+    } else {
+        (month - 10, 1)
+    };
+    format!(
+        "{} {}",
+        MONTHS[month as usize],
+        year_of_era + era * 400 + next
+    )
+}
+
 /// Parses `YYYY-MM-DDTHH:MM:SS` followed by `Z` or `±HH:MM`.
 pub fn parse(text: &str) -> Option<Timestamp> {
     let text = text.trim();
@@ -261,6 +284,19 @@ mod tests {
             ),
             "24.02.29 23:30:05"
         );
+    }
+
+    #[test]
+    fn months_come_from_unix_times() {
+        for (date, text) in [
+            ("1970-01-01T00:00:00Z", "January 1970"),
+            ("2019-06-30T23:59:59Z", "June 2019"),
+            ("2024-02-29T12:00:00Z", "February 2024"),
+            ("2024-03-01T00:00:00Z", "March 2024"),
+            ("1969-12-31T23:59:59Z", "December 1969"),
+        ] {
+            assert_eq!(month(parse(date).unwrap().unix), text);
+        }
     }
 
     #[test]

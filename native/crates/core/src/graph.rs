@@ -50,7 +50,7 @@ pub fn parse_raw(text: &[u8]) -> Option<RawId> {
         return None;
     }
     let mut id = RawId::default();
-    for (byte, pair) in id.iter_mut().zip(text.chunks_exact(2)) {
+    for (byte, pair) in id.iter_mut().zip(text.as_chunks::<2>().0) {
         *byte = digit(pair[0])? << 4 | digit(pair[1])?;
     }
     Some(id)

@@ -777,6 +777,8 @@ impl Shell {
                     return;
                 }
             }
+            // The graph selects its own.
+            Tab::Graph => return,
         }
         match focus {
             Some(focus) => window.focus(&focus, cx),
@@ -812,6 +814,10 @@ impl Shell {
                 (sidebar, review)
             }
             Tab::History => (self.history_view(), self.commit_details_view(cx)),
+            Tab::Graph => (
+                self.graph.clone().into_any_element(),
+                self.commit_details_view(cx),
+            ),
         };
         div()
             .id("inspection")

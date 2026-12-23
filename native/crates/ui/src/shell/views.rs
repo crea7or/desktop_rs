@@ -2143,6 +2143,7 @@ impl Shell {
                 [
                     ("changes", "Changes", Tab::Changes, Command::Changes),
                     ("history", "History", Tab::History, Command::History),
+                    ("graph", "Graph", Tab::Graph, Command::Graph),
                 ]
                 .map(|(id, label, tab, command)| {
                     let selected = self.tab == tab;
@@ -2763,6 +2764,7 @@ impl Render for Shell {
         );
         // History reads the window's state in what follows and renders as its own entity.
         self.push_history_context(colors, cx);
+        self.push_graph_context(colors, cx);
         self.push_commit_context(colors, cx);
         self.request_history_avatars(window, cx);
         self.select_default_rows(window, cx);
@@ -2802,7 +2804,9 @@ impl Render for Shell {
                 } else if this.dialog.repository_menu.is_some() {
                     this.dialog.repository_menu = None;
                     cx.notify();
-                } else if this.diff.update(cx, |diff, cx| diff.dismiss_popup(cx)) {
+                } else if this.diff.update(cx, |diff, cx| diff.dismiss_popup(cx))
+                    || this.graph.update(cx, |graph, cx| graph.dismiss_popup(cx))
+                {
                 } else if this.open_select.is_some() {
                     this.open_select = None;
                     cx.notify();
@@ -2856,6 +2860,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowHistory, window, cx| {
                 this.run(Command::History, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &ShowGraph, window, cx| this.run(Command::Graph, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &FindDiff, window, cx| {
                 this.show_diff_find(window, cx);
             }))
@@ -2901,8 +2908,8 @@ impl Render for Shell {
                         this.resize(f32::from(event.position.x).round() as i32, window, cx);
                     }
                     let x = f32::from(event.position.x);
-                    this.history
-                        .update(cx, |history, cx| history.drag_files(x, cx));
+                    let commit_view = this.commit_view().clone();
+                    commit_view.update(cx, |history, cx| history.drag_files(x, cx));
                 }),
             )
             .on_mouse_up(
@@ -2912,8 +2919,8 @@ impl Render for Shell {
                         this.dragging = false;
                         this.queue_save(window, cx);
                     }
-                    this.history
-                        .update(cx, |history, _| history.end_files_drag());
+                    let commit_view = this.commit_view().clone();
+                    commit_view.update(cx, |history, _| history.end_files_drag());
                     this.end_line_drag(cx);
                 }),
             )

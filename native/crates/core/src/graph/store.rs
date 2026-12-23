@@ -330,24 +330,34 @@ impl GraphStore {
 
     /// Reads what [`Self::encode`] wrote, or `None` when it is damaged or was written for a
     /// different shallow boundary, replace refs or object format.
-    pub fn decode(mut bytes: &[u8], format: ObjectFormat, boundary: &[u8]) -> Option<Self> {
+    /// Returns the store and the boundary it was saved with.
+    pub fn decode(mut bytes: &[u8]) -> Option<(Self, Vec<u8>)> {
         let bytes = &mut bytes;
-        let expected = match format {
-            ObjectFormat::Sha1 => 1,
-            ObjectFormat::Sha256 => 2,
-        };
-        let [stored, stopped] = *take(bytes, 2)? else {
+        let [format, stopped] = *take(bytes, 2)? else {
             return None;
         };
-        let length = get(bytes)?;
-        if stored != expected || stopped > 1 || take(bytes, length)? != boundary {
+        let format = match format {
+            1 => ObjectFormat::Sha1,
+            2 => ObjectFormat::Sha256,
+            _ => return None,
+        };
+        if stopped > 1 {
             return None;
         }
+        let length = get(bytes)?;
+        let boundary = take(bytes, length)?.to_vec();
         let (read, unread, complete) = (get(bytes)?, get(bytes)?, get(bytes)?);
         let numbers = read.checked_add(unread)?;
         let width = format.width();
         let ids = take(bytes, numbers.checked_mul(width)?)?;
         let mut store = Self::new(format);
+        store.slots = vec![NONE; (numbers * 2 + 2).next_power_of_two().max(1024)];
+        store.ids.reserve(ids.len());
+        store.times.reserve(numbers);
+        store.first_parent.reserve(numbers);
+        store.parent_count.reserve(numbers);
+        store.order.reserve(read);
+        store.parents.reserve(read);
         for id in ids.chunks_exact(width) {
             let mut raw = RawId::default();
             raw[..width].copy_from_slice(id);
@@ -382,7 +392,7 @@ impl GraphStore {
             store.order.push(index as u32);
         }
         store.stopped = stopped == 1;
-        bytes.is_empty().then_some(store)
+        bytes.is_empty().then_some((store, boundary))
     }
 }
 

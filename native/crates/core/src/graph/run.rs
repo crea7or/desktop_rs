@@ -3,6 +3,7 @@ use super::{GraphLayout, GraphLayouter, GraphPart, GraphStore, GraphTips, GraphV
 use crate::{CancelToken, Commit, ObjectId, Registration, ServiceError};
 use std::{
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -10,6 +11,8 @@ use std::{
 pub const GRAPH_PAUSE: usize = 500_000;
 /// While reading, the picture is renewed at most this often.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(100);
+/// How many commits already known are laid out before the first picture.
+const FIRST_ROWS: usize = 5_000;
 
 /// What the branch graph reads and keeps.
 pub trait HistoryGraph: Send + Sync {
@@ -121,23 +124,33 @@ pub fn run_graph(
     state: &mut GraphState,
     request: GraphRequest,
 ) -> Result<GraphPhase, ServiceError> {
-    let tips = Arc::new(run.service.graph_tips(run.registration, run.cancel)?);
-    let fits = |state: &GraphState| {
-        state.boundary == tips.boundary
-            && state
-                .store
-                .as_ref()
-                .is_some_and(|store| store.format() == tips.format)
-    };
-    if request == GraphRequest::Reload || (state.store.is_some() && !fits(state)) {
+    if request == GraphRequest::Reload {
         *state = GraphState::default();
     }
-    if state.store.is_none() && request != GraphRequest::Reload {
-        state.store = run
-            .service
-            .load_graph(run.registration)
-            .and_then(|bytes| GraphStore::decode(&bytes, tips.format, &tips.boundary));
-        state.saved = state.store.as_ref().map(GraphStore::signature);
+    let load = || {
+        let bytes = run.service.load_graph(run.registration)?;
+        GraphStore::decode(&bytes)
+    };
+    // The file is read while Git lists the branches.
+    let (tips, file) = thread::scope(|scope| {
+        let file =
+            (state.store.is_none() && request != GraphRequest::Reload).then(|| scope.spawn(load));
+        let tips = run.service.graph_tips(run.registration, run.cancel);
+        (tips, file.and_then(|file| file.join().ok().flatten()))
+    });
+    let tips = Arc::new(tips?);
+    if let Some((store, boundary)) = file {
+        state.saved = Some(store.signature());
+        state.store = Some(store);
+        state.boundary = boundary;
+    }
+    if state.boundary != tips.boundary
+        || state
+            .store
+            .as_ref()
+            .is_some_and(|store| store.format() != tips.format)
+    {
+        *state = GraphState::default();
     }
     state.boundary.clone_from(&tips.boundary);
     let mut store = state
@@ -224,7 +237,7 @@ impl Reader<'_> {
             if missing.is_empty() && !resumes {
                 let shown = self.shown == Some(view);
                 if !shown {
-                    layouter.extend(store);
+                    self.lay_out(store, &mut layouter, view);
                 }
                 self.publish(
                     store,
@@ -234,7 +247,7 @@ impl Reader<'_> {
                 );
             } else {
                 if !fresh {
-                    layouter.extend(store);
+                    self.lay_out(store, &mut layouter, view);
                     if self.shown.is_none() {
                         // What is known already is worth showing before anything is read.
                         self.publish(store, Some(&layouter), view, GraphPhase::Reading);
@@ -274,6 +287,16 @@ impl Reader<'_> {
             if !finished || (self.run.view)() == view {
                 return Ok(());
             }
+        }
+    }
+
+    /// Lays out what is known, and shows the first rows of a long history at once.
+    fn lay_out(&mut self, store: &GraphStore, layouter: &mut GraphLayouter, view: GraphView) {
+        if layouter.extend_by(store, FIRST_ROWS) {
+            if self.shown.is_none() {
+                self.send(store, Some(layouter), view, GraphPhase::Reading, None);
+            }
+            layouter.extend(store);
         }
     }
 

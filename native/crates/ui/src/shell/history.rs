@@ -488,6 +488,24 @@ impl HistoryView {
         true
     }
 
+    /// Shows one commit from outside the loaded pages, or none.
+    fn show_commit(
+        &mut self,
+        commit: Option<&Commit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reset_history(cx);
+        if let Some(commit) = commit {
+            self.history.page = Some(LoadedHistory::new(HistoryPage {
+                commits: [commit.clone()].into(),
+                ..HistoryPage::default()
+            }));
+            self.select_commit(0, &commit.id, Modifiers::default(), window, cx);
+        }
+        cx.notify();
+    }
+
     fn sidebar_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let colors = self.context.colors;
         let active = self.context.active;
@@ -2354,7 +2372,11 @@ impl Shell {
     pub(super) fn history_context(&self, colors: Option<Palette>, cx: &App) -> HistoryContext {
         let activity = self.activity();
         HistoryContext {
-            tab: self.tab,
+            // The graph's commit is another view's; this one is out of sight then.
+            tab: match self.tab {
+                Tab::Graph => Tab::Changes,
+                tab => tab,
+            },
             active: activity.navigable(),
             selectable: self.overlay.is_none() && self.folder_prompt.is_none() && !self.quitting,
             quitting: self.quitting,
@@ -2389,8 +2411,59 @@ impl Shell {
     /// Gives History this frame's state; render calls it before anything reads History.
     pub(super) fn push_history_context(&mut self, colors: Palette, cx: &mut Context<Self>) {
         let context = self.history_context(Some(colors), cx);
+        let graph = self.graph_commit_context(&context);
         self.history
             .update(cx, |history, _| history.context = context);
+        self.graph_commit
+            .update(cx, |history, _| history.context = graph);
+    }
+
+    fn graph_commit_context(&self, history: &HistoryContext) -> HistoryContext {
+        HistoryContext {
+            tab: if self.tab == Tab::Graph {
+                Tab::History
+            } else {
+                Tab::Changes
+            },
+            // History reads the next commit's author picture already.
+            author_email: None,
+            ..history.clone()
+        }
+    }
+
+    /// The view showing a commit's files: the graph's while it is open, else History.
+    pub(super) fn commit_view(&self) -> &Entity<HistoryView> {
+        if self.tab == Tab::Graph {
+            &self.graph_commit
+        } else {
+            &self.history
+        }
+    }
+
+    /// Runs `action` on the view showing a commit's files.
+    fn with_commit_view<R>(
+        &mut self,
+        cx: &mut App,
+        action: impl FnOnce(&mut HistoryView, &mut Context<HistoryView>) -> R,
+    ) -> R {
+        if self.tab != Tab::Graph {
+            return self.with_history(cx, action);
+        }
+        let context = self.graph_commit_context(&self.history_context(None, cx));
+        self.graph_commit.update(cx, |history, cx| {
+            history.context = context;
+            action(history, cx)
+        })
+    }
+
+    /// Shows the details of the commit selected in the graph.
+    pub(super) fn show_graph_commit(
+        &mut self,
+        commit: Option<&Commit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_commit_view(cx, |history, cx| history.show_commit(commit, window, cx));
     }
 
     /// Runs `action` on History with the window's current state.
@@ -2495,13 +2568,15 @@ impl Shell {
     }
 
     pub(super) fn restore_history_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.with_history(cx, |history, cx| history.restore_history_review(window, cx));
+        self.with_commit_view(cx, |history, cx| history.restore_history_review(window, cx));
     }
 
     pub(super) fn request_history_avatars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.history.update(cx, |history, cx| {
-            history.request_history_avatars(window, cx)
-        });
+        for view in [&self.history, &self.graph_commit] {
+            view.update(cx, |history, cx| {
+                history.request_history_avatars(window, cx)
+            });
+        }
     }
 
     pub(super) fn open_compared_file(
@@ -2520,7 +2595,7 @@ impl Shell {
     }
 
     pub(super) fn commit_details_view(&self, cx: &App) -> gpui::AnyElement {
-        self.history.read(cx).details()
+        self.commit_view().read(cx).details()
     }
 }
 

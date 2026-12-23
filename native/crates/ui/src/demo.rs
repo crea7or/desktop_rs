@@ -4,10 +4,12 @@
 
 use desktop_core::{
     BranchComparison, CancelToken, Change, ChangeKind, Commit, ComparisonRange, ComparisonSide,
-    DiffError, DiffQuery, DiffReview, GitPath, HistoryCursor, HistoryPage, HistoryReadError,
-    Inspection, ObjectFormat, ObjectId, Reference, Registration, RepositoryId, RepositoryReads,
-    RepositoryWatch, ServiceError, SessionOutcome, SessionService, Snapshot, Status, Worktree,
+    DiffError, DiffQuery, DiffReview, GitPath, GraphPart, GraphTips, HistoryCursor, HistoryPage,
+    HistoryReadError, Inspection, ObjectFormat, ObjectId, Reference, Registration, RepositoryId,
+    RepositoryReads, RepositoryWatch, ServiceError, SessionOutcome, SessionService, Snapshot,
+    Status, Worktree,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{thread, time::Duration};
@@ -92,6 +94,17 @@ fn history() -> HistoryPage {
     }
 }
 
+fn graph_history() -> Vec<Commit> {
+    let mut commits = vec![commit(
+        4,
+        Some(2),
+        "Try the integration",
+        "2024-05-04T10:00:00+00:00",
+    )];
+    commits.extend(history().commits.iter().cloned());
+    commits
+}
+
 /// A loaded demo repository: `main` checked out with many untracked files.
 pub fn inspection(id: RepositoryId) -> Inspection {
     let root = root(id);
@@ -125,7 +138,11 @@ pub fn inspection(id: RepositoryId) -> Inspection {
             .into_iter()
             .map(|branch| Reference {
                 name: format!("refs/heads/{branch}"),
-                object: head.clone(),
+                object: if branch == "integration" {
+                    object(4)
+                } else {
+                    head.clone()
+                },
                 upstream: None,
                 worktree: None,
                 symbolic_target: None,
@@ -146,6 +163,7 @@ pub fn inspection(id: RepositoryId) -> Inspection {
 pub struct DemoRepositories {
     paced: bool,
     identity: std::sync::Mutex<(String, String)>,
+    graphs: std::sync::Mutex<HashMap<RepositoryId, Vec<u8>>>,
 }
 
 impl DemoRepositories {
@@ -153,6 +171,7 @@ impl DemoRepositories {
         Self {
             paced,
             identity: Default::default(),
+            graphs: Default::default(),
         }
     }
 }
@@ -217,7 +236,86 @@ impl desktop_core::RemoteOperations for DemoRepositories {}
 
 impl desktop_core::AssistedSources for DemoRepositories {}
 
-impl desktop_core::HistoryGraph for DemoRepositories {}
+// Two branches: `main` with the history above and `integration` with one commit of its own.
+impl desktop_core::HistoryGraph for DemoRepositories {
+    fn graph_tips(&self, _: &Registration, _: &CancelToken) -> Result<GraphTips, ServiceError> {
+        let head = object(3);
+        Ok(GraphTips {
+            format: ObjectFormat::Sha1,
+            head: Some(head.clone()),
+            branch: Some("refs/heads/main".into()),
+            default: Some("refs/heads/main".into()),
+            branches: vec![
+                ("refs/heads/main".into(), head),
+                ("refs/heads/integration".into(), object(4)),
+            ],
+            boundary: Vec::new(),
+        })
+    }
+
+    fn stream_graph(
+        &self,
+        _: &Registration,
+        from: &[ObjectId],
+        without: &[ObjectId],
+        cancel: &CancelToken,
+        part: &mut (dyn FnMut(GraphPart) -> bool + Send),
+    ) -> Result<(), ServiceError> {
+        // Newest first, so a child has always been seen before its parent.
+        let mut reached: Vec<_> = from.to_vec();
+        let mut left_out: Vec<_> = without.to_vec();
+        for commit in graph_history() {
+            if left_out.contains(&commit.id) {
+                left_out.extend(commit.parents);
+                continue;
+            }
+            if !reached.contains(&commit.id) {
+                continue;
+            }
+            if cancel.is_cancelled() {
+                return Ok(());
+            }
+            reached.extend(commit.parents.iter().cloned());
+            let time = crate::time::parse(&commit.committed_at).map_or(0, |time| time.unix);
+            let mut one = GraphPart::default();
+            one.push(
+                time,
+                commit.id.raw(),
+                commit.parents.iter().map(ObjectId::raw),
+            );
+            if !part(one) {
+                return Ok(());
+            }
+            if self.paced {
+                thread::sleep(Duration::from_millis(250));
+            }
+        }
+        Ok(())
+    }
+
+    fn graph_commits(
+        &self,
+        _: &Registration,
+        ids: &[ObjectId],
+        _: &CancelToken,
+    ) -> Result<Vec<Commit>, ServiceError> {
+        let history = graph_history();
+        Ok(ids
+            .iter()
+            .filter_map(|id| history.iter().find(|commit| commit.id == *id).cloned())
+            .collect())
+    }
+
+    fn load_graph(&self, registration: &Registration) -> Option<Vec<u8>> {
+        self.graphs.lock().ok()?.get(&registration.id).cloned()
+    }
+
+    fn save_graph(&self, registration: &Registration, bytes: &[u8]) {
+        if let Ok(mut graphs) = self.graphs.lock() {
+            graphs.insert(registration.id, bytes.to_vec());
+        }
+    }
+}
 
 impl RepositoryReads for DemoRepositories {
     fn global_identity(&self, _: &CancelToken) -> Result<(String, String), ServiceError> {

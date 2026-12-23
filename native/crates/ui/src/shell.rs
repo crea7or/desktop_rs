@@ -29,6 +29,7 @@ mod copilot_settings;
 mod credentials;
 mod dialog;
 mod github;
+mod graph;
 mod history;
 mod image_review;
 mod inspection;
@@ -68,6 +69,7 @@ actions!(
         OpenPreferences,
         ShowChanges,
         ShowHistory,
+        ShowGraph,
         FindDiff,
         Refresh,
         SubmitDraft,
@@ -91,6 +93,18 @@ actions!(
 enum Tab {
     Changes,
     History,
+    Graph,
+}
+
+impl Tab {
+    /// The tab whose rules a surface shared with the graph follows: commits are shown and
+    /// their files compared as in History.
+    fn for_commits(self) -> Self {
+        match self {
+            Self::Graph => Self::History,
+            tab => tab,
+        }
+    }
 }
 
 /// Local work that Desktop shows in the control that started it.
@@ -172,6 +186,7 @@ enum Command {
     RenameRepository,
     Changes,
     History,
+    Graph,
     Refresh,
     Submit,
     Quit,
@@ -334,6 +349,10 @@ pub struct Shell {
     refresh_pending: bool,
     /// History's commit list, comparison and commit details, its own entity.
     history: Entity<history::HistoryView>,
+    /// The branch graph and its runs, its own entity.
+    graph: Entity<graph::GraphPane>,
+    /// The details of the commit selected in the graph, shown as History shows them.
+    graph_commit: Entity<history::HistoryView>,
     changes_filter: Entity<InputState>,
     changes: ChangesState,
     inactive_changes: HashMap<RepositoryId, ChangesState>,
@@ -404,6 +423,7 @@ pub fn bindings(cx: &mut App) {
         KeyBinding::new(preferences, OpenPreferences, Some("DesktopNative")),
         KeyBinding::new(changes, ShowChanges, Some("DesktopNative")),
         KeyBinding::new(history, ShowHistory, Some("DesktopNative")),
+        KeyBinding::new(primary!("3"), ShowGraph, Some("DesktopNative")),
         KeyBinding::new("f5", Refresh, Some("DesktopNative")),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
@@ -505,6 +525,8 @@ impl Shell {
         let local_optional = cx.new(|cx| InputState::new(window, cx));
         let diff = cx.new(|cx| review::DiffView::new(root_focus.clone(), window, cx));
         let history = cx.new(|cx| history::HistoryView::new(diff.clone(), cx));
+        let graph_commit = cx.new(|cx| history::HistoryView::new(diff.clone(), cx));
+        let graph = cx.new(|cx| graph::GraphPane::new(services.repositories.service.clone(), cx));
         let draft = CommitDraft::new(window, cx);
         let commit = cx.new(|_| commit_form::CommitForm::new(draft));
         let wake_window = window.window_handle();
@@ -572,6 +594,8 @@ impl Shell {
             }),
             cx.subscribe_in(&diff, window, Self::on_diff_event),
             cx.subscribe_in(&history, window, Self::on_history_event),
+            cx.subscribe_in(&graph_commit, window, Self::on_history_event),
+            cx.subscribe_in(&graph, window, Self::on_graph_event),
             cx.subscribe_in(&commit, window, Self::on_commit_event),
         ];
         let weak = cx.weak_entity();
@@ -647,6 +671,8 @@ impl Shell {
             monitoring: None,
             refresh_pending: false,
             history,
+            graph,
+            graph_commit,
             changes_filter,
             changes: ChangesState::default(),
             inactive_changes: HashMap::new(),
@@ -848,6 +874,7 @@ impl Shell {
             Command::Refresh => self.active.is_some(),
             Command::Changes
             | Command::History
+            | Command::Graph
             | Command::Repositories
             | Command::Browse
             | Command::MoreWidth
@@ -869,11 +896,11 @@ impl Shell {
             Command::Branches => self.open(Overlay::Branches, window, cx),
             Command::Preferences => self.open(Overlay::Preferences, window, cx),
             Command::RenameRepository => self.open(Overlay::RepositoryAlias, window, cx),
-            Command::Changes | Command::History => {
-                let tab = if matches!(command, Command::Changes) {
-                    Tab::Changes
-                } else {
-                    Tab::History
+            Command::Changes | Command::History | Command::Graph => {
+                let tab = match command {
+                    Command::Changes => Tab::Changes,
+                    Command::History => Tab::History,
+                    _ => Tab::Graph,
                 };
                 if self.tab != tab {
                     self.clear_review(cx);
@@ -883,7 +910,19 @@ impl Shell {
                     }
                 }
             }
-            Command::Refresh => self.refresh(window, cx),
+            Command::Refresh => {
+                if self.tab == Tab::Graph {
+                    // Shift reads the whole graph again.
+                    let request = if window.modifiers().shift {
+                        desktop_core::GraphRequest::Reload
+                    } else {
+                        desktop_core::GraphRequest::Refresh
+                    };
+                    self.graph
+                        .update(cx, |graph, cx| graph.request(request, cx));
+                }
+                self.refresh(window, cx)
+            }
             Command::Submit => {
                 let summary = self.draft(cx).summary.read(cx);
                 if !summary.is_composing()
@@ -1224,6 +1263,7 @@ impl Shell {
                             .retain(|known| known.id != id);
                         shell.unavailable_repositories.remove(&id);
                         shell.clear_repository(cx);
+                        shell.graph.update(cx, |graph, _| graph.forget(id));
                         shell.inactive_drafts.remove(&id);
                         shell.inactive_changes.remove(&id);
                         shell.local_partials.remove(&id);
@@ -1405,6 +1445,10 @@ impl Shell {
         }
         let Some(settings) = self.pending_save.take() else {
             if self.quitting {
+                if self.graph.update(cx, |graph, _| graph.stop_all()) {
+                    // Its end calls this again.
+                    return;
+                }
                 self.session.close();
                 self.session_task.take();
                 self.monitoring.take();

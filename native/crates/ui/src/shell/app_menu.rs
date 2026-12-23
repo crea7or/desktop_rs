@@ -357,6 +357,12 @@ impl Shell {
                         Some(keys("Ctrl+2", "⌘2")),
                     ),
                     (
+                        "menu-show-graph",
+                        "Graph",
+                        Command::Graph,
+                        Some(keys("Ctrl+3", "⌘3")),
+                    ),
+                    (
                         "menu-repos",
                         "Repository list",
                         Command::Repositories,

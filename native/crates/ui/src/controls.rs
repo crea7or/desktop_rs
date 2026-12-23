@@ -115,6 +115,8 @@ pub struct Palette {
     pub syntax_number: Hsla,
     pub syntax_comment: Hsla,
     pub syntax_type: Hsla,
+    /// The branch graph's lines, from Primer's scales. The first is the default branch's.
+    pub graph: [Hsla; 8],
 }
 
 /// Primer color system (primer-support 4), as imported by Desktop.
@@ -219,6 +221,10 @@ impl Palette {
                 syntax_number: c(0x79b8ff),
                 syntax_comment: c(GRAY_400),
                 syntax_type: c(0xb392f0),
+                graph: [
+                    0x79b8ff, 0x34d058, 0xfb8532, 0xb392f0, 0xffd33d, 0xf692ce, 0xe1e4e8, 0xf97583,
+                ]
+                .map(c),
             }
         } else {
             Self {
@@ -275,6 +281,10 @@ impl Palette {
                 syntax_number: c(0x005cc5),
                 syntax_comment: c(GRAY_500),
                 syntax_type: c(0x6f42c1),
+                graph: [
+                    0x0366d6, 0x22863a, 0xd15704, 0x6f42c1, 0x735c0f, 0xd03592, 0x586069, 0xb31d28,
+                ]
+                .map(c),
             }
         }
     }
@@ -344,6 +354,10 @@ impl Palette {
             syntax_number: c(0x79c0ff),
             syntax_comment: soft,
             syntax_type: c(0xd2a8ff),
+            graph: [
+                0x6beaff, 0x7ee787, 0xffa657, 0xd2a8ff, 0xffe066, 0xff9ac1, 0xffffff, 0xffa1a1,
+            ]
+            .map(c),
         }
     }
 }
@@ -1868,6 +1882,12 @@ mod tests {
             assert!(contrast(p.toolbar_text, p.toolbar) >= 7.0);
             assert!(contrast(p.button_text, p.button) >= 4.5);
             assert!(contrast(p.muted, p.background) >= 3.0);
+            for (index, line) in p.graph.into_iter().enumerate() {
+                for behind in [p.background, p.hover, p.selected] {
+                    let contrast = contrast(line, behind);
+                    assert!(contrast >= 3.0, "graph line {index}: {contrast}");
+                }
+            }
         }
     }
 }

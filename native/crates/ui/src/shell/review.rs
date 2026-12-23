@@ -781,7 +781,7 @@ impl Shell {
             Key::HistoryWhitespace
         };
         DiffContext {
-            tab: self.tab,
+            tab: self.tab.for_commits(),
             active: self.activity().navigable(),
             overlay_open: self.overlay.is_some(),
             repository: self.active,
@@ -791,7 +791,7 @@ impl Shell {
                 Value::TabSize(size) => usize::from(size),
                 _ => 4,
             },
-            empty_commit: self.history.read(cx).empty_commit(),
+            empty_commit: self.commit_view().read(cx).empty_commit(),
             rebasing: operation
                 .is_some_and(|operation| operation.kind == desktop_core::OperationKind::Rebase),
             native_actions: operation.is_some_and(|operation| operation.native_actions),

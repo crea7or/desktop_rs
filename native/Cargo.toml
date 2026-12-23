@@ -35,3 +35,11 @@ debug = 0
 
 [profile.test]
 debug = 0
+
+# A third smaller than `--release`, with the same startup time: one pass over the whole program
+# drops unused and repeated code, and the compiler prefers small code. Needs more memory.
+[profile.optimized]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1

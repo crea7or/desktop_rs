@@ -13,21 +13,21 @@ $candidate = Get-NativeAbsolutePath $CandidateDirectory
 if (Test-Path -LiteralPath $candidate) { throw 'Choose a new candidate directory.' }
 $gitArchivePath = (Resolve-Path -LiteralPath $GitArchive).ProviderPath
 $target = @{ x64='x86_64-pc-windows-msvc'; arm64='aarch64-pc-windows-msvc' }[$Architecture]
-$oldDebug = $env:CARGO_PROFILE_RELEASE_DEBUG
+$oldDebug = $env:CARGO_PROFILE_OPTIMIZED_DEBUG
 Push-Location -LiteralPath $workspace
 try {
-    $env:CARGO_PROFILE_RELEASE_DEBUG = 'line-tables-only'
+    $env:CARGO_PROFILE_OPTIMIZED_DEBUG = 'line-tables-only'
     $hostTarget = (& rustc -vV | Select-String '^host: (.+)$').Matches[0].Groups[1].Value
     $targetArgs = @()
     if ($hostTarget -ne $target) { $targetArgs = @('--target', $target) }
-    & cargo build --locked --release -p desktop-native @targetArgs
+    & cargo build --locked --profile optimized -p desktop-native @targetArgs
     if ($LASTEXITCODE -ne 0) { throw 'The locked native release build failed.' }
     $metadataJson = (& cargo metadata --locked --format-version 1 --filter-platform $target) -join [Environment]::NewLine
     if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the locked dependencies.' }
     $metadata = ConvertFrom-Json $metadataJson
     $buildRoot = $metadata.target_directory
     if ($targetArgs) { $buildRoot = Join-Path $buildRoot $target }
-    $release = Join-Path $buildRoot 'release'
+    $release = Join-Path $buildRoot 'optimized'
     $pdb = Join-Path $release 'desktop_native.pdb'
     if (!(Test-Path -LiteralPath $pdb -PathType Leaf)) {
         $pdb = Join-Path $release 'desktop-native.pdb'
@@ -77,5 +77,5 @@ try {
     $hash
 } finally {
     Pop-Location
-    $env:CARGO_PROFILE_RELEASE_DEBUG = $oldDebug
+    $env:CARGO_PROFILE_OPTIMIZED_DEBUG = $oldDebug
 }

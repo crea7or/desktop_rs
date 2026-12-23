@@ -2,7 +2,7 @@
 
 ## Build and inspect a candidate
 
-From the source checkout, run the locked preview build with PowerShell 7 and the toolchain pinned in `native/rust-toolchain.toml`. Provide the official PortableGit archive for the target Windows architecture. The package builder checks its pinned SHA-256 before extraction. Set the Cargo directories and temporary directory explicitly when building in isolated scratch space. [Git for Windows 2.56.1.windows.2](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
+From the source checkout, run the locked preview build with PowerShell 7 and the toolchain pinned in `native/rust-toolchain.toml`. Provide the official PortableGit archive for the target Windows architecture. The package builder checks its pinned SHA-256 before extraction. The build uses the `optimized` Cargo profile, which makes the executable about a third smaller than `--release` and needs several gigabytes of free memory. Set the Cargo directories and temporary directory explicitly when building in isolated scratch space. [Git for Windows 2.56.1.windows.2](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
 
 ~~~powershell
 .\build-release.ps1 -CandidateDirectory $candidate -GitArchive $portableGit -Architecture x64

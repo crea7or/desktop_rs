@@ -2145,8 +2145,18 @@ impl Shell {
                     ("history", "History", Tab::History, Command::History),
                     ("graph", "Graph", Tab::Graph, Command::Graph),
                 ]
-                .map(|(id, label, tab, command)| {
+                .into_iter()
+                .enumerate()
+                .flat_map(|(index, (id, label, tab, command))| {
                     let selected = self.tab == tab;
+                    // Desktop's line between two tabs, down to the tab bar's border.
+                    let separator = (index > 0).then(|| {
+                        div()
+                            .w(px(1.))
+                            .flex_none()
+                            .bg(colors.border)
+                            .into_any_element()
+                    });
                     // Desktop's counter after "Changes": the number of changed files.
                     let count = (tab == Tab::Changes)
                         .then(|| {
@@ -2155,7 +2165,7 @@ impl Shell {
                         })
                         .flatten()
                         .filter(|count| *count > 0);
-                    crate::controls::plain_button_frame(
+                    let tab = crate::controls::plain_button_frame(
                         id,
                         label,
                         enabled,
@@ -2201,6 +2211,8 @@ impl Shell {
                     .focus(|s| s)
                     .focus_visible(|s| s.bg(colors.accent.opacity(0.15)))
                     .hover(|s| s.bg(colors.hover))
+                    .into_any_element();
+                    separator.into_iter().chain([tab])
                 }),
             )
     }
@@ -2712,7 +2724,6 @@ impl Shell {
     pub(super) fn sidebar_splitter(
         &self,
         enabled: bool,
-        colors: Palette,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -2733,9 +2744,9 @@ impl Shell {
             .cursor_col_resize()
             .when(enabled, |splitter| {
                 splitter
+                    // Desktop's handle shows nothing and Tab passes it by. Left and Right work
+                    // once it is clicked.
                     .track_focus(&self.splitter_focus)
-                    .tab_stop(true)
-                    .focus(|style| style.bg(colors.accent))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
@@ -3254,7 +3265,6 @@ impl Render for Shell {
                             )
                             .child(self.sidebar_splitter(
                                 !has_overlay,
-                                colors,
                                 window,
                                 cx,
                             ))

@@ -109,7 +109,7 @@ The Windows UI Automation smoke runs against the extracted debug executable from
 
 ## Controls
 
-Tab and Shift+Tab move between controls. Enter or Space activates a focused button. Alt+A opens the in-window menu. On Windows, Ctrl+Shift+P opens the repository picker, Ctrl+O opens the folder picker, Ctrl+, opens Options, Ctrl+1, Ctrl+2 and Ctrl+3 switch views, and F5 refreshes the repository. On the splitter, Left and Right resize the sidebar. Escape cancels an in-window picker or dialog and restores focus. Ctrl+Enter commits a nonempty draft once composition is complete.
+Tab and Shift+Tab move between controls. Enter or Space activates a focused button. Alt+A opens the in-window menu. On Windows, Ctrl+Shift+P opens the repository picker, Ctrl+O opens the folder picker, Ctrl+, opens Options, Ctrl+1, Ctrl+2 and Ctrl+3 switch views, and F5 refreshes the repository. After clicking the splitter, Left and Right resize the sidebar. Escape cancels an in-window picker or dialog and restores focus. Ctrl+Enter commits a nonempty draft once composition is complete.
 
 GPUI owns windowing, rendering, accessibility and command dispatch. GPUI Component supplies retained text editing, selections, IME protocol, undo, spelling hooks, a spinner and tooltips. The shell owns command admission, picker selection, and confirmation rules. [Third-party and asset provenance](THIRD-PARTY.md)
 

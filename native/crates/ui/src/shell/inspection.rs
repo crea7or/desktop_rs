@@ -1020,7 +1020,7 @@ impl Shell {
                             ))
                             .child(sidebar),
                     )
-                    .child(self.sidebar_splitter(self.overlay.is_none(), colors, window, cx))
+                    .child(self.sidebar_splitter(self.overlay.is_none(), window, cx))
                     .child(detail),
             )
             .into_any_element()

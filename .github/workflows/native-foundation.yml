@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: ./scripts/check-dependencies.ps1
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --locked -p desktop-native
       - name: Package and install the preview
         shell: pwsh

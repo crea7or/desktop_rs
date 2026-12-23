@@ -1,6 +1,6 @@
 use desktop_core::{CancelToken, ChangeKind, ComparisonRange, ComparisonSide, ObjectFormat};
 use desktop_git::{Error, Git};
-use desktop_platform::{NativeProcess, resolve_git};
+use desktop_platform::resolve_git;
 use std::{
     collections::BTreeSet,
     fmt::Write as _,
@@ -11,6 +11,68 @@ use std::{
     sync::Arc,
 };
 use tempfile::TempDir;
+
+/// Runs commands for real, but with the fixture's Git settings instead of the computer's.
+struct NativeProcess;
+
+fn isolated(spec: &desktop_core::CommandSpec) -> desktop_core::CommandSpec {
+    let settings = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture.gitconfig");
+    let mut environment = vec![
+        ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+        ("GIT_CONFIG_GLOBAL".into(), settings.into()),
+    ];
+    // Later entries win, so a test can still name its own settings.
+    environment.extend(spec.environment.iter().cloned());
+    desktop_core::CommandSpec {
+        program: spec.program.clone(),
+        directory: spec.directory.clone(),
+        arguments: spec.arguments.clone(),
+        stdin: spec.stdin.clone(),
+        environment,
+        strip_environment_prefix: spec.strip_environment_prefix,
+        timeout: spec.timeout,
+        output_limit: spec.output_limit,
+        diagnostic_limit: spec.diagnostic_limit,
+        nul_output: spec.nul_output,
+    }
+}
+
+impl desktop_core::ProcessExecutor for NativeProcess {
+    fn run(
+        &self,
+        spec: &desktop_core::CommandSpec,
+        cancel: &CancelToken,
+    ) -> Result<desktop_core::CommandOutput, desktop_core::ProcessError> {
+        desktop_platform::NativeProcess.run(&isolated(spec), cancel)
+    }
+
+    fn run_with_diagnostics(
+        &self,
+        spec: &desktop_core::CommandSpec,
+        cancel: &CancelToken,
+        observe: &mut (dyn FnMut(&[u8]) + Send),
+    ) -> Result<desktop_core::CommandOutput, desktop_core::ProcessError> {
+        desktop_platform::NativeProcess.run_with_diagnostics(&isolated(spec), cancel, observe)
+    }
+
+    fn run_streaming(
+        &self,
+        spec: &desktop_core::CommandSpec,
+        cancel: &CancelToken,
+        receive: &mut (dyn FnMut(&[u8]) -> bool + Send),
+    ) -> Result<desktop_core::CommandOutput, desktop_core::ProcessError> {
+        desktop_platform::NativeProcess.run_streaming(&isolated(spec), cancel, receive)
+    }
+
+    fn run_with_input_gate(
+        &self,
+        spec: &desktop_core::CommandSpec,
+        cancel: &CancelToken,
+        gate: desktop_core::InputGate<'_>,
+    ) -> Result<desktop_core::CommandOutput, desktop_core::ProcessError> {
+        desktop_platform::NativeProcess.run_with_input_gate(&isolated(spec), cancel, gate)
+    }
+}
 
 struct InterruptGit {
     command: &'static str,

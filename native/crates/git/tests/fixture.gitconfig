@@ -1,0 +1,8 @@
+# Stands in for the system and personal Git settings, so results do not depend on the computer.
+[user]
+	name = Fixture Author
+	email = fixture@example.invalid
+[commit]
+	gpgsign = false
+[core]
+	autocrlf = false

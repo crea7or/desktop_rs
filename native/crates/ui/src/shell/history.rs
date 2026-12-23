@@ -47,7 +47,7 @@ impl Render for DraggedCommits {
             .rounded_md()
             .px_2()
             .py_1()
-            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+            .type_small()
             .child(if self.commits.len() == 1 {
                 format!("Commit {}", self.commits[0].short())
             } else {
@@ -1184,7 +1184,7 @@ impl HistoryView {
             // Desktop has no drop row; it appears only while commits are dragged.
             .when(drag_context.is_some() && dragging, |list| list.child(
                 div().id("history-cherry-pick-drop").flex_none().px_2().py_1()
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM)).text_color(colors.muted)
+                    .type_small().text_color(colors.muted)
                     .role(Role::Group).aria_label("Cherry-pick drop target")
                     .drag_over::<DraggedCommits>(move |style, _, _, _| style.bg(colors.accent.opacity(0.18)))
                     .on_drop(cx.listener(|this, dragged: &DraggedCommits, _, cx| {
@@ -1283,7 +1283,7 @@ impl HistoryView {
                                         .h(px(16.))
                                         .px(px(5.))
                                         .rounded(px(8.))
-                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .type_small()
                                         .bg(badge_fill)
                                         .text_color(badge_text)
                                         .child(content)
@@ -1380,7 +1380,7 @@ impl HistoryView {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .type_strong()
                                                 .when(commit.summary.trim().is_empty(), |el| el.text_color(muted_color))
                                                 .child(gpui::Text::new_inaccessible(
                                                     if commit.summary.trim().is_empty() {
@@ -1396,7 +1396,7 @@ impl HistoryView {
                                                 .items_center()
                                                 .gap(px(5.))
                                                 .min_w_0()
-                                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                                .type_small()
                                                 .text_color(muted_color)
                                                 .child(avatar)
                                                 .child(
@@ -1460,6 +1460,7 @@ impl HistoryView {
                     }
                 })
                 .track_scroll(&self.lists.commit_scroll)
+                .vertical_only()
                 .flex_1()
                 .w_full()
                 .min_h_0(),
@@ -1521,7 +1522,7 @@ impl HistoryView {
             .flex_col()
             .min_w_0()
             .max_h(gpui::relative(0.4))
-            .overflow_y_scroll()
+            .scroll_y()
             .gap_2()
             .p_3()
             .bg(colors.surface)
@@ -1548,16 +1549,9 @@ impl HistoryView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(text!(format!(
-                                    "Showing changes from {selected_count} commits"
-                                ))),
-                        )
+                        .child(div().flex_1().min_w_0().type_title().child(text!(format!(
+                            "Showing changes from {selected_count} commits"
+                        ))))
                         .child(crate::controls::icon_button(
                             "copy-selected-shas",
                             "Copy SHAs",
@@ -1608,7 +1602,7 @@ impl HistoryView {
                         .items_center()
                         .gap(px(4.))
                         .min_w_0()
-                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .type_small()
                         .text_color(colors.muted)
                 };
                 panel
@@ -1621,8 +1615,7 @@ impl HistoryView {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .type_title()
                                     .when(!expanded, |title| title.truncate())
                                     .when(commit.summary.trim().is_empty(), |title| {
                                         title.text_color(colors.muted)
@@ -1665,11 +1658,11 @@ impl HistoryView {
                             div()
                                 .id("commit-description")
                                 .when(!expanded, |body| body.max_h(px(80.)))
-                                .overflow_y_scroll()
+                                .scroll_y()
                                 .p(px(5.))
                                 .bg(colors.surface_alt)
                                 .font_family(crate::controls::MONOSPACE_FAMILY)
-                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                .type_small()
                                 .child(text!(commit.body.trim().to_owned())),
                         )
                     })
@@ -1742,10 +1735,9 @@ impl HistoryView {
                                         meta("commit-lines")
                                             .ml_auto()
                                             .tooltip(move |window, cx| {
-                                                gpui_component::tooltip::Tooltip::new(format!(
+                                                crate::controls::tooltip(format!(
                                                     "{added} lines added\n{deleted} lines deleted"
-                                                ))
-                                                .build(window, cx)
+                                                ), window, cx)
                                             })
                                             .child(
                                                 div()
@@ -1770,7 +1762,7 @@ impl HistoryView {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                .type_small()
                                 .text_color(colors.muted)
                                 .child(text!(format!("Authored {when}")))
                                 .when(commit.committer_email != commit.author_email, |group| {
@@ -1858,10 +1850,11 @@ impl HistoryView {
                             .bg(colors.surface_alt)
                             .when(merge, |header| {
                                 header.tooltip(|window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(
+                                    crate::controls::tooltip(
                                         "Changes relative to the first parent",
+                                        window,
+                                        cx,
                                     )
-                                    .build(window, cx)
                                 })
                             })
                             .child(text!(match &self.commit_paths {
@@ -1896,7 +1889,7 @@ impl HistoryView {
                 Some(Ok(paths)) => div()
                     .id("commit-file-rows")
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_y()
                     .track_scroll(&self.lists.file_scroll)
                     .track_focus(&self.lists.files)
                     .tab_stop(active)
@@ -1912,6 +1905,11 @@ impl HistoryView {
                             // in blue while the list has focus. Copy and compare live in
                             // the row's context menu.
                             let selected_focused = active_path && files_focused;
+                            let row_colors = if selected_focused {
+                                colors.on_active_row()
+                            } else {
+                                colors
+                            };
                             crate::controls::row_frame(
                                 ("review-history-path", index),
                                 label,
@@ -1961,20 +1959,16 @@ impl HistoryView {
                             } else {
                                 gpui::transparent_black()
                             })
-                            .text_color(if selected_focused {
-                                colors.button_text
-                            } else {
-                                colors.text
-                            })
+                            .text_color(row_colors.text)
                             .when(!active_path, |row| {
                                 row.hover(|style| style.bg(colors.hover))
                             })
                             .child(
-                                crate::controls::path_label(&path, colors)
+                                crate::controls::path_label(&path, row_colors)
                                     .flex_1()
                                     .min_w_0(),
                             )
-                            .child(crate::controls::change_status_icon(change, colors))
+                            .child(crate::controls::change_status_icon(change, row_colors))
                         },
                     ))
                     .when(paths.len() > MAX_HISTORY_FILES, |panel| {
@@ -2295,7 +2289,7 @@ impl HistoryView {
                     } else {
                         gpui::transparent_black()
                     })
-                    .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .when(selected, |tab| tab.type_strong())
                     .hover(|s| s.bg(colors.hover))
                     .child(gpui::Text::new_inaccessible(label.into()))
                 });
@@ -2322,7 +2316,7 @@ impl HistoryView {
                                 .pt_1()
                                 .child(
                                     div()
-                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .type_small()
                                         .child(text!(format!(
                                             "This will merge {behind} {commits} from {branch} into {current}"
                                         ))),

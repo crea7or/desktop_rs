@@ -392,15 +392,25 @@ impl Shell {
                         },
                     ))
                     .child(
-                        Input::new(&fields.account)
+                        crate::controls::text_input(&fields.account, colors)
                             .aria_label("Copilot account or custom provider name"),
                     )
-                    .child(Input::new(&fields.runtime).aria_label("Copilot runtime path"))
-                    .child(Input::new(&fields.model).aria_label("Copilot model ID"))
                     .child(
-                        Input::new(&fields.endpoint).aria_label("Custom HTTPS inference endpoint"),
+                        crate::controls::text_input(&fields.runtime, colors)
+                            .aria_label("Copilot runtime path"),
                     )
-                    .child(Input::new(&fields.credential).aria_label("Copilot credential"))
+                    .child(
+                        crate::controls::text_input(&fields.model, colors)
+                            .aria_label("Copilot model ID"),
+                    )
+                    .child(
+                        crate::controls::text_input(&fields.endpoint, colors)
+                            .aria_label("Custom HTTPS inference endpoint"),
+                    )
+                    .child(
+                        crate::controls::text_input(&fields.credential, colors)
+                            .aria_label("Copilot credential"),
+                    )
                     .child(button(
                         "save-copilot-settings",
                         "Save and use provider",
@@ -411,7 +421,8 @@ impl Shell {
             })
             .when(cfg!(windows), |panel| {
                 panel.child(
-                    Input::new(&fields.app_executable).aria_label("Installed Copilot app path"),
+                    crate::controls::text_input(&fields.app_executable, colors)
+                        .aria_label("Installed Copilot app path"),
                 )
             })
             .into_any_element()

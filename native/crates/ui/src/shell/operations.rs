@@ -61,7 +61,7 @@ impl Shell {
             Some(HistoryDestination::CherryPick { base, .. }) => {
                 let name = self.search.read(cx).value().trim().to_owned();
                 let mut panel = panel
-                    .child(text!("Choose a local branch, or enter a new branch name and choose its starting point.")).child(crate::controls::field("New cherry-pick branch name", colors).child(Input::new(&self.search).aria_label("New cherry-pick branch name")));
+                    .child(text!("Choose a local branch, or enter a new branch name and choose its starting point.")).child(crate::controls::field("New cherry-pick branch name", colors).child(crate::controls::text_input(&self.search, colors).aria_label("New cherry-pick branch name")));
                 if let Some(base) = base.as_ref().filter(|_| !name.is_empty()) {
                     let base = base.clone();
                     panel = panel.child(button(
@@ -177,8 +177,10 @@ impl Shell {
                         )))
                     }))
                     .child(
-                        crate::controls::field("Rebase commit order", colors)
-                            .child(Input::new(&self.search).aria_label("Rebase commit order")),
+                        crate::controls::field("Rebase commit order", colors).child(
+                            crate::controls::text_input(&self.search, colors)
+                                .aria_label("Rebase commit order"),
+                        ),
                     )
                     .child(button(
                         "apply-pull-rebase",
@@ -543,12 +545,12 @@ impl Shell {
                                 .gap(px(2.))
                                 .child(
                                     div()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .type_strong()
                                         .child(gpui::Text::new_inaccessible(label.into())),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(metrics::FONT_SIZE_SM))
+                                        .type_small()
                                         .text_color(colors.muted)
                                         .whitespace_normal()
                                         .child(gpui::Text::new_inaccessible(description.into())),

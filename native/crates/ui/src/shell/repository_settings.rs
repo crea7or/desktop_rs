@@ -242,7 +242,7 @@ impl Shell {
                     colors,
                     |_, _, cx| cx.open_url("https://git-scm.com/docs/gitignore"),
                 ))
-                .child(Textarea::new(&self.ignore.editor).aria_label(".gitignore rules")),
+                .child(crate::controls::text_area(&self.ignore.editor, colors).aria_label(".gitignore rules")),
         };
         panel.into_any_element()
     }

@@ -150,9 +150,7 @@ impl DiffView {
                     .ok();
             }
         })
-        .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Diff Options").build(window, cx)
-        })
+        .tooltip(|window, cx| crate::controls::tooltip("Diff Options", window, cx))
         .h(px(crate::controls::metrics::CONTROL_HEIGHT))
         .w(px(OPTIONS_BUTTON_WIDTH))
         .justify_center()
@@ -211,8 +209,8 @@ impl DiffView {
                 .id(text)
                 .role(Role::Heading)
                 .aria_level(4)
-                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .type_small()
+                .type_strong()
                 .text_color(colors.muted)
                 .child(text)
         };
@@ -319,7 +317,7 @@ impl DiffView {
                     .id("diff-options-heading")
                     .role(Role::Heading)
                     .aria_level(3)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .type_strong()
                     .child("Diff Options"),
             )
             .child(
@@ -355,15 +353,10 @@ impl DiffView {
                             )),
                     )
                     .when(interactive, |group| {
-                        group.child(
-                            div()
-                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                                .text_color(colors.muted)
-                                .child(
-                                    "Interacting with individual lines or hunks will be disabled \
+                        group.child(div().type_small().text_color(colors.muted).child(
+                            "Interacting with individual lines or hunks will be disabled \
                                      while hiding whitespace.",
-                                ),
-                        )
+                        ))
                     }),
             )
             .child(
@@ -510,7 +503,7 @@ impl DiffView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .type_small()
                         .truncate()
                         .child(text!(query.path().to_string())),
                 )
@@ -537,7 +530,7 @@ impl DiffView {
                     .border_b_1()
                     .border_color(colors.border)
                     .py_1()
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .type_small()
                     .text_color(colors.muted)
                     .child(text!(details.join(" · "))),
             );
@@ -728,7 +721,7 @@ impl DiffView {
                 |panel, message| {
                 panel.child(
                     div()
-                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .type_small()
                         .text_color(colors.muted)
                         .child(text!(message)),
                 )
@@ -756,7 +749,7 @@ impl DiffView {
                         .gap_1()
                         .child(
                             div().min_w_0().flex_1().child(
-                                Input::new(&self.find)
+                                crate::controls::text_input(&self.find, colors)
                                     .aria_label("Find in diff")
                                     .disabled(!active),
                             ),
@@ -835,7 +828,8 @@ impl DiffView {
                                             .min_w_0()
                                             .flex()
                                             .items_center()
-                                            .text_size(px(crate::controls::metrics::FONT_SIZE));
+                                            .type_body()
+                                            .line_height(px(ROW_HEIGHT));
                                         let marked = selected
                                             .as_ref()
                                             .is_some_and(|range| range.contains(&index))
@@ -849,7 +843,7 @@ impl DiffView {
                                                 .px_2()
                                                 .gap_2()
                                                 .bg(colors.surface_alt)
-                                                .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                                .type_small()
                                                 .text_color(colors.muted)
                                                 .child(
                                                     crate::controls::octicon(crate::controls::Octicon::INFO, colors.muted)
@@ -931,10 +925,7 @@ impl DiffView {
                                                             },
                                                         )
                                                         .tooltip(move |window, cx| {
-                                                            gpui_component::tooltip::Tooltip::new(
-                                                                label.clone(),
-                                                            )
-                                                            .build(window, cx)
+                                                            crate::controls::tooltip(label.clone(), window, cx)
                                                         })
                                                         .w(px(gutter_width))
                                                         .h_full()

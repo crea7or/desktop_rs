@@ -1006,7 +1006,7 @@ impl Shell {
                             .flex_col()
                             .border_r_1()
                             .border_color(colors.border)
-                            .bg(colors.surface)
+                            .bg(colors.background)
                             .child(self.repository_tabs(
                                 self.overlay.is_none() && !self.quitting,
                                 colors,
@@ -1045,7 +1045,8 @@ impl Shell {
             .iter()
             .map(|index| self.has_partial(&changes[*index].path))
             .collect();
-        let all_included = count > 0
+        // As in Desktop, no changes count as all of them.
+        let all_included = (count > 0 || total == 0)
             && included.iter().all(|included| *included)
             && !partial_rows.iter().any(|partial| *partial);
         let inclusion = if all_included {
@@ -1056,6 +1057,7 @@ impl Shell {
             (" ", Toggled::False)
         };
         let weak = cx.weak_entity();
+        let list_focus = self.inspection_lists.changes.clone();
         let list = div()
             .id("changed-paths")
             .role(Role::List)
@@ -1068,14 +1070,22 @@ impl Shell {
             .child(
                 uniform_list("real-changes", count, {
                     let inspection = inspection.clone();
-                    move |range, _, _| {
+                    move |range, window, cx| {
+                        let focused = list_focus.contains_focused(window, cx);
                         range
                             .map(|row| {
                                 let index = filtered[row];
                                 let change = &inspection.status.changes[index];
                                 let path = change.path.clone();
                                 let is_selected = highlighted.contains(&path);
-                                let is_current = selected.as_ref() == Some(&path);
+                                let is_selected = is_selected || selected.as_ref() == Some(&path);
+                                // Desktop's selected row is blue while the list has focus.
+                                let is_active = is_selected && focused;
+                                let row_colors = if is_active {
+                                    colors.on_active_row()
+                                } else {
+                                    colors
+                                };
                                 let label = format!("{} · {}", change.description(), path);
                                 let check_path = path.clone();
                                 let check_weak = weak.clone();
@@ -1109,7 +1119,8 @@ impl Shell {
                                         });
                                     },
                                 )
-                                .tab_stop(false);
+                                .tab_stop(false)
+                                .when(is_active, |el| el.border_color(colors.button_text));
                                 let menu_path = path.clone();
                                 let menu_weak = weak.clone();
                                 let click_weak = weak.clone();
@@ -1149,35 +1160,32 @@ impl Shell {
                                 .min_w_0()
                                 .h_full()
                                 .items_center()
-                                .gap_2()
-                                .px_1()
+                                .gap(px(5.))
+                                .px_0()
                                 .rounded_none()
                                 .border_0()
                                 .bg(gpui::transparent_black())
                                 .role(Role::ListItem)
                                 .aria_selected(is_selected)
-                                .child(path_label(&change.path.to_string(), colors).flex_1())
-                                .child(change_status_icon(change, colors));
+                                .child(path_label(&change.path.to_string(), row_colors).flex_1())
+                                .child(change_status_icon(change, row_colors));
                                 div()
                                     .w_full()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
-                                    .pl(px(10.))
-                                    .pr(px(6.))
+                                    .gap(px(6.))
+                                    .px(px(10.))
                                     .h(px(metrics::LIST_ROW_HEIGHT))
                                     .border_b_1()
                                     .border_color(colors.border)
-                                    .when(is_selected || is_current, |row| {
-                                        row.bg(if is_current {
-                                            colors.selected
+                                    .when(is_selected, |row| {
+                                        row.bg(if is_active {
+                                            colors.button
                                         } else {
-                                            colors.selected.opacity(0.6)
+                                            colors.selected
                                         })
                                     })
-                                    .when(!is_selected && !is_current, |row| {
-                                        row.hover(|s| s.bg(colors.hover))
-                                    })
+                                    .when(!is_selected, |row| row.hover(|s| s.bg(colors.hover)))
                                     .child(inclusion)
                                     .child(review)
                             })
@@ -1185,6 +1193,7 @@ impl Shell {
                     }
                 })
                 .track_scroll(&self.inspection_lists.change_scroll)
+                .vertical_only()
                 .size_full(),
             );
         div()
@@ -1192,74 +1201,78 @@ impl Shell {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .gap_1()
-            .p_2()
-            // Desktop's filter row: the filter options button, then the path filter.
+            // Desktop's `.header`: the filter options button joined to the path filter, above
+            // the "include all" row.
             .child(
                 div()
+                    .flex_none()
                     .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(self.change_filter_button(active, colors, cx))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.changes_filter)
-                                .aria_label("Filter changed paths")
-                                .disabled(!active),
-                        ),
-                    ),
-            )
-            .child(
-                div()
-                    .id("changes-header")
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    // Desktop's header menu: discard or stash all changes.
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                            if this.can_navigate_inspection(Tab::Changes) {
-                                this.show_row_menu(
-                                    RowMenuTarget::ChangesHeader,
-                                    event.position,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }),
-                    )
-                    .child(checkbox(
-                        "include-visible",
-                        "Include visible files in commit",
-                        inclusion.1,
-                        active && count > 0,
-                        colors,
-                        cx.listener(move |this, _, _, cx| {
-                            if let Some(inspection) = this.inspection().cloned() {
-                                let filter = this.changes_filter.read(cx).value();
-                                for row in this
-                                    .changes
-                                    .visible(&inspection.status.changes, &filter)
-                                    .rows
-                                {
-                                    this.set_change_inclusion(
-                                        inspection.status.changes[row].path.clone(),
-                                        !all_included,
-                                        cx,
-                                    );
-                                }
-                                cx.notify();
-                            }
-                        }),
-                    ))
+                    .flex_col()
+                    .gap(px(5.))
+                    .px(px(10.))
+                    .py(px(5.))
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .bg(colors.surface_alt)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
-                            .text_color(colors.muted)
-                            .child(text!({
+                            .flex()
+                            .items_center()
+                            .child(self.change_filter_button(active, colors, cx))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    crate::controls::text_input(&self.changes_filter, colors)
+                                        .aria_label("Filter changed paths")
+                                        .rounded_l_none()
+                                        .disabled(!active),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("changes-header")
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            // Desktop's header menu: discard or stash all changes.
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                                    if this.can_navigate_inspection(Tab::Changes) {
+                                        this.show_row_menu(
+                                            RowMenuTarget::ChangesHeader,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            )
+                            .child(checkbox(
+                                "include-visible",
+                                "Include visible files in commit",
+                                inclusion.1,
+                                active && count > 0,
+                                colors,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(inspection) = this.inspection().cloned() {
+                                        let filter = this.changes_filter.read(cx).value();
+                                        for row in this
+                                            .changes
+                                            .visible(&inspection.status.changes, &filter)
+                                            .rows
+                                        {
+                                            this.set_change_inclusion(
+                                                inspection.status.changes[row].path.clone(),
+                                                !all_included,
+                                                cx,
+                                            );
+                                        }
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
+                            .child(div().flex_1().min_w_0().child(text!({
                                 let number = |value: usize| self.format_count(value);
                                 if total == 1 && count == 1 {
                                     "1 changed file".into()
@@ -1268,21 +1281,36 @@ impl Shell {
                                 } else {
                                     format!("{} of {} changed files", number(count), number(total))
                                 }
-                            })),
+                            }))),
                     ),
             )
-            .when(hidden_included > 0, |panel| {
-                panel.child(status(
-                    "hidden-included",
-                    format!("{hidden_included} included paths hidden by filters"),
-                    false,
-                    colors,
-                ))
-            })
             .when(total > 0 && count == 0, |panel| {
-                panel.child(text!("No paths match."))
+                panel.child(
+                    div()
+                        .flex_1()
+                        .p(px(15.))
+                        .text_center()
+                        .type_strong()
+                        .child(text!("No files match your current filters")),
+                )
             })
             .when(count > 0, |panel| panel.child(list))
+            .when(count == 0 && total == 0, |panel| {
+                panel.child(div().flex_1())
+            })
+            // Desktop's `.hidden-changes-warning`, right above the commit form.
+            .when(hidden_included > 0, |panel| {
+                panel.child(
+                    status(
+                        "hidden-included",
+                        format!("{hidden_included} included paths hidden by filters"),
+                        false,
+                        colors,
+                    )
+                    .px(px(10.))
+                    .py(px(5.)),
+                )
+            })
             .into_any_element()
     }
 
@@ -1602,13 +1630,16 @@ impl Shell {
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(2.))
+        .gap(px(4.))
         .h(px(metrics::CONTROL_HEIGHT))
-        .px(px(6.))
+        .pl(px(10.))
+        .pr(px(5.))
         .rounded(px(metrics::BUTTON_RADIUS))
+        .rounded_r_none()
         .border_1()
+        .border_r_0()
         .border_color(colors.border_strong)
-        .bg(colors.surface)
+        .bg(colors.secondary)
         .when(active, |button| button.hover(|s| s.bg(colors.hover)))
         .child(
             div()
@@ -1672,7 +1703,7 @@ impl Shell {
                             .flex_1()
                             .role(Role::Heading)
                             .aria_level(3)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .type_strong()
                             .child(text!("Filter Options")),
                     )
                     .child(

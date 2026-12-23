@@ -49,6 +49,7 @@ crates to get around it.
   commit must not include something the user cannot see without saying so.
 - Give every control an accessible name and role. The interface tests find controls by them.
 - Use the helpers and colors in `crates/ui/src/controls.rs` instead of new one-off styles.
+- Text styles come from `crates/ui/src/typography.rs`. Do not set a font size in a view.
 - Comments explain why, in plain words. Keep files in UTF-8 with LF line endings.
 
 ## Checks

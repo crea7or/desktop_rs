@@ -5,24 +5,20 @@
 //! that Desktop imports. Sass `darken`/`lighten` steps are precomputed in HSL.
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Hsla, Role, SharedString, Stateful, Svg, Window, div,
+    App, ClickEvent, Div, ElementId, Entity, Hsla, Role, SharedString, Stateful, Svg, Window, div,
     prelude::*, px, rgb, svg,
 };
 use std::borrow::Cow;
 
 use crate::motion::{self, AnimationExt as _, Motion};
+use crate::typography::Typography as _;
+use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 
 #[path = "octicons_generated.rs"]
 mod octicons_generated;
 
 /// Desktop's metrics, in pixels.
 pub mod metrics {
-    /// `--font-size`.
-    pub const FONT_SIZE: f32 = 12.;
-    /// `--font-size-sm`.
-    pub const FONT_SIZE_SM: f32 = 11.;
-    /// `--font-size-md`, used for dialog titles.
-    pub const FONT_SIZE_MD: f32 = 14.;
     /// `--toolbar-height`.
     pub const TOOLBAR_HEIGHT: f32 = 50.;
     /// `--tab-bar-height`.
@@ -147,6 +143,21 @@ mod primer {
 }
 
 impl Palette {
+    /// The colors of text and status icons on a selected row while its list has focus.
+    pub(crate) fn on_active_row(self) -> Self {
+        let text = self.button_text;
+        Self {
+            text,
+            muted: text.opacity(0.85),
+            status_new: text,
+            status_deleted: text,
+            status_modified: text,
+            status_renamed: text,
+            status_conflicted: text,
+            ..self
+        }
+    }
+
     pub fn new(dark: bool, high_contrast: bool) -> Self {
         use primer::*;
         if high_contrast {
@@ -387,6 +398,9 @@ pub fn load_asset(path: &str) -> Option<Cow<'static, [u8]>> {
         ));
     }
     let name = path.strip_prefix(Octicon::PREFIX)?.strip_suffix(".svg")?;
+    if name == Octicon::ADD_AUTHOR.0 {
+        return Some(Cow::Borrowed(ADD_AUTHOR_SVG.as_bytes()));
+    }
     let flipped = name == Octicon::SYNC_CLOCKWISE.0;
     let name = if flipped { Octicon::SYNC.0 } else { name };
     let (_, width, height, paths) = octicons_generated::SYMBOLS
@@ -414,7 +428,21 @@ impl Octicon {
     /// Desktop's `syncClockwise`: the sync octicon flipped, so that its arrows point the way
     /// [`spinner`] turns.
     pub(crate) const SYNC_CLOCKWISE: Self = Self("sync_clockwise");
+    /// Desktop's `addAuthorIcon`, 18 by 13.
+    pub(crate) const ADD_AUTHOR: Self = Self("add_author");
 }
+
+/// From Desktop's `commit-message.tsx`: a person with a plus beside it.
+const ADD_AUTHOR_SVG: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 13" width="18" height="13"><path fill-rule="evenodd" d=""#,
+    "M14 6V4.25a.75.75 0 0 1 1.5 0V6h1.75a.75.75 0 1 1 0 1.5H15.5v1.75a.75.75 0 0 ",
+    "1-1.5 0V7.5h-1.75a.75.75 0 1 1 0-1.5H14zM8.5 4a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 ",
+    "0zm.063 3.064a3.995 3.995 0 0 0 1.2-4.429A3.996 3.996 0 0 0 8.298.725a4.01 4.01 0 0 ",
+    "0-6.064 1.91 3.987 3.987 0 0 0 1.2 4.43A5.988 5.988 0 0 0 0 12.2a.748.748 0 0 0 ",
+    ".716.766.751.751 0 0 0 .784-.697 4.49 4.49 0 0 1 1.39-3.04 4.51 4.51 0 0 1 6.218 ",
+    "0 4.49 4.49 0 0 1 1.39 3.04.748.748 0 0 0 .786.73.75.75 0 0 0 .714-.8 5.989 5.989 0 0 0-3.435-5.136z",
+    r#""/></svg>"#
+);
 
 /// Desktop's `Loading`: the sync icon, turning.
 pub(crate) fn spinner(color: Hsla) -> Svg {
@@ -583,12 +611,13 @@ pub fn primary_button_frame(
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     plain_button_frame(id, label, enabled, colors, click)
-        .bg(if enabled {
+        .bg(colors.button)
+        // A faded border would show over the faded fill.
+        .border_color(if enabled {
             colors.button
         } else {
-            colors.button.opacity(0.6)
+            gpui::transparent_black()
         })
-        .border_color(colors.button)
         .text_color(colors.button_text)
         .when(enabled, |el| {
             el.hover(|s| s.bg(colors.button_hover))
@@ -653,7 +682,7 @@ pub(crate) fn plain_button_frame(
         .border_1()
         .border_color(colors.border_strong)
         .bg(colors.secondary)
-        .text_size(px(metrics::FONT_SIZE))
+        .type_body()
         .text_color(if enabled { colors.text } else { colors.muted })
         .when(!enabled, |el| el.opacity(0.6))
         .when(enabled, |el| {
@@ -787,27 +816,15 @@ fn toolbar_frame(
                 .flex_1()
                 .child(
                     div()
-                        .when(action, |line| {
-                            line.text_size(px(metrics::FONT_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                        })
-                        .when(!action, |line| {
-                            line.text_size(px(metrics::FONT_SIZE_SM))
-                                .text_color(secondary)
-                        })
+                        .when(action, |line| line.type_body().type_strong())
+                        .when(!action, |line| line.type_small().text_color(secondary))
                         .truncate()
                         .child(gpui::Text::new_inaccessible(title.to_owned().into())),
                 )
                 .child(
                     div()
-                        .when(action, |line| {
-                            line.text_size(px(metrics::FONT_SIZE_SM))
-                                .text_color(secondary)
-                        })
-                        .when(!action, |line| {
-                            line.text_size(px(metrics::FONT_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                        })
+                        .when(action, |line| line.type_small().text_color(secondary))
+                        .when(!action, |line| line.type_body().type_strong())
                         .truncate()
                         .child(gpui::Text::new_inaccessible(detail.to_owned().into())),
                 ),
@@ -816,6 +833,47 @@ fn toolbar_frame(
 
 /// A borderless square button showing only an Octicon; `label` is its accessible name
 /// and tooltip.
+/// A tooltip in Desktop's small text.
+pub(crate) fn tooltip(
+    text: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyView {
+    gpui_component::tooltip::Tooltip::new(text.into())
+        .type_small()
+        .build(window, cx)
+}
+
+/// Desktop's text box (`textboxish`). The toolkit's own is shorter, lighter and in smaller text.
+pub(crate) fn text_input(state: &Entity<InputState>, colors: Palette) -> Input {
+    let input = Input::new(state).type_body().px(px(5.)).bg(colors.surface);
+    Styled::h(input, px(metrics::CONTROL_HEIGHT))
+}
+
+/// Desktop's multi-line text box.
+pub(crate) fn text_area(state: &Entity<TextareaState>, colors: Palette) -> Textarea {
+    Textarea::new(state).type_body().bg(colors.surface)
+}
+
+/// Scrolling up and down only. Without the restriction GPUI also moves the content up or down
+/// for a sideways wheel, so a wheel that tilts while it turns makes the list jump.
+pub(crate) trait ScrollY: Styled {
+    /// For an element that scrolls already, such as a `uniform_list`.
+    fn vertical_only(mut self) -> Self {
+        self.style().restrict_scroll_to_axis = Some(true);
+        self
+    }
+
+    fn scroll_y(self) -> Self
+    where
+        Self: gpui::StatefulInteractiveElement,
+    {
+        self.overflow_y_scroll().vertical_only()
+    }
+}
+
+impl<T: Styled> ScrollY for T {}
+
 pub(crate) fn icon_button(
     id: impl Into<ElementId>,
     label: &'static str,
@@ -825,8 +883,32 @@ pub(crate) fn icon_button(
     colors: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    sized_icon_button(
+        id,
+        label,
+        symbol,
+        (metrics::ICON_SIZE, metrics::ICON_SIZE),
+        enabled,
+        pressed,
+        colors,
+        click,
+    )
+}
+
+/// [`icon_button`] with a smaller icon.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sized_icon_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    symbol: Octicon,
+    (width, height): (f32, f32),
+    enabled: bool,
+    pressed: bool,
+    colors: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     plain_button_frame(id, label, enabled, colors, click)
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::controls::tooltip(label, window, cx))
         .size(px(metrics::CONTROL_HEIGHT))
         .flex_none()
         .justify_center()
@@ -838,10 +920,11 @@ pub(crate) fn icon_button(
             gpui::transparent_black()
         })
         .when(enabled, |el| el.hover(|s| s.bg(colors.hover)))
-        .child(octicon(
-            symbol,
-            if pressed { colors.text } else { colors.muted },
-        ))
+        .child(
+            octicon(symbol, if pressed { colors.text } else { colors.muted })
+                .w(px(width))
+                .h(px(height)),
+        )
 }
 
 /// Desktop's checkbox: a 14px box, blue when checked, with a dash for mixed state.
@@ -945,8 +1028,7 @@ pub(crate) fn blankslate(
         .child(gpui::img(image).w_full().h(px(140.)))
         .child(
             div()
-                .text_size(px(metrics::FONT_SIZE_MD))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .type_title()
                 .child(gpui::Text::new_inaccessible(title.into())),
         )
         .when_some(subtitle, |slate, subtitle| {
@@ -1197,7 +1279,7 @@ pub(crate) fn list_header(
         .items_center()
         .h(px(metrics::LIST_ROW_HEIGHT))
         .px(px(10.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .type_strong()
         .text_color(colors.text)
         .child(gpui::Text::new_inaccessible(label))
 }
@@ -1428,7 +1510,7 @@ pub(crate) fn section_heading(label: &'static str, colors: Palette) -> Div {
         .pb_1()
         .border_b_1()
         .border_color(colors.border)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .type_strong()
         .text_color(colors.text)
         .child(gpui::Text::new_inaccessible(label.into()))
 }
@@ -1455,7 +1537,7 @@ pub(crate) fn list_box(
 /// Muted explanatory text under a dialog field or section.
 pub(crate) fn hint(text: impl Into<SharedString>, colors: Palette) -> Div {
     div()
-        .text_size(px(metrics::FONT_SIZE_SM))
+        .type_small()
         .text_color(colors.muted)
         .child(gpui::Text::new_inaccessible(text.into()))
 }
@@ -1755,6 +1837,7 @@ mod tests {
         let flipped = std::str::from_utf8(&flipped).unwrap();
         assert!(flipped.contains("matrix(-1 0 0 1 16 0)") && flipped.ends_with("</g></svg>"));
         assert!(load_asset("octicons/not-a-symbol.svg").is_none());
+        assert!(load_asset(&Octicon::ADD_AUTHOR.path()).is_some());
         assert!(load_asset("refresh.svg").is_none());
         assert!(load_asset(BRAND_LOGO).is_some_and(|svg| svg.starts_with(b"<svg")));
         assert!(app_icon().is_some(), "octorust.ico holds a PNG image");

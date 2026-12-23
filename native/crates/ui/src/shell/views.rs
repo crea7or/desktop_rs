@@ -175,7 +175,7 @@ impl Shell {
                         .id("pull-requests-scroll")
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .scroll_y()
                         .p(px(10.))
                         .child(self.pull_requests_view(colors, cx)),
                 )
@@ -215,7 +215,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(Input::new(&self.search).aria_label("Display name"))
+                .child(crate::controls::text_input(&self.search, colors).aria_label("Display name"))
                 .child(
                     div()
                         .text_color(colors.muted)
@@ -403,8 +403,7 @@ impl Shell {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .type_title()
                                     .child(text!(title)),
                             )
                             .child(crate::controls::icon_button(
@@ -430,7 +429,7 @@ impl Shell {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .overflow_y_scroll()
+                        .scroll_y()
                         .when_some(
                             self.notice.clone().filter(|_| {
                                 !matches!(
@@ -475,7 +474,7 @@ impl Shell {
                                         .flex()
                                         .items_center()
                                         .gap_2()
-                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .type_small()
                                         .child(octicon(
                                             if ready { Octicon::CHECK } else { Octicon::INFO },
                                             if ready {
@@ -853,8 +852,7 @@ impl Shell {
                         div()
                             .id("missing-title")
                             .role(Role::Heading)
-                            .text_size(px(20.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .type_heading()
                             .child(text!(format!("Can't find \"{name}\""))),
                     )
                     .child(
@@ -970,13 +968,12 @@ impl Shell {
             Overlay::MergeBranches | Overlay::SquashBranches | Overlay::RebaseBranches
         );
         let comparing = overlay == Overlay::CompareBranches || merging;
-        let small = px(crate::controls::metrics::FONT_SIZE_SM);
         let detail = |text: String| {
             div()
                 .flex_none()
                 .max_w(px(160.))
                 .truncate()
-                .text_size(small)
+                .type_small()
                 .text_color(colors.muted)
                 .child(gpui::Text::new_inaccessible(text.into()))
         };
@@ -1089,10 +1086,7 @@ impl Shell {
                                     "{label}\n{}",
                                     path.strip_prefix(r"\\?\").unwrap_or(&path)
                                 );
-                                move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(tip.clone())
-                                        .build(window, cx)
-                                }
+                                move |window, cx| crate::controls::tooltip(tip.clone(), window, cx)
                             }),
                         );
                     }
@@ -1364,9 +1358,12 @@ impl Shell {
                             .px(px(10.))
                             .py_1()
                             .child(octicon(icon, colors.muted))
-                            .child(div().flex_1().min_w_0().child(
-                                Input::new(field).aria_label(format!("New name for {label}")),
-                            ))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    crate::controls::text_input(field, colors)
+                                        .aria_label(format!("New name for {label}")),
+                                ),
+                            )
                             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                                 if event.keystroke.key == "escape" {
                                     this.dialog.branch_rename = None;
@@ -1614,7 +1611,7 @@ impl Shell {
                     .when(!foldout, |row| row.pb(px(10.)))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Input::new(&self.search)
+                            crate::controls::text_input(&self.search, colors)
                                 .prefix(octicon(Octicon::SEARCH, colors.muted).size(px(14.)))
                                 .aria_label(if repositories {
                                     "Filter repositories"
@@ -1644,7 +1641,7 @@ impl Shell {
             .child(
                 list.border_t_1()
                     .border_color(colors.border)
-                    .when(foldout, |list| list.flex_1().min_h_0().overflow_y_scroll())
+                    .when(foldout, |list| list.flex_1().min_h_0().scroll_y())
                     .when(!foldout, |list| list.border_b_1()),
             )
             .when(
@@ -1742,7 +1739,7 @@ impl Shell {
             });
         let muted = |message: &'static str| {
             div()
-                .text_size(px(metrics::FONT_SIZE_SM))
+                .type_small()
                 .text_color(colors.muted)
                 .child(gpui::Text::new_inaccessible(message.into()))
         };
@@ -1970,8 +1967,7 @@ impl Shell {
                 .id("preference-heading")
                 .role(Role::Heading)
                 .aria_level(2)
-                .text_size(px(metrics::FONT_SIZE_MD))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .type_title()
                 .child(text!(label))
         };
         let content = div()
@@ -2090,11 +2086,11 @@ impl Shell {
                     panel
                         .child(
                             field("Editor executable", colors)
-                                .child(Input::new(&self.search).aria_label("Editor executable")),
+                                .child(crate::controls::text_input(&self.search, colors).aria_label("Editor executable")),
                         )
                         .child(
                             field("Terminal executable", colors).child(
-                                Input::new(&self.local_optional).aria_label("Terminal executable"),
+                                crate::controls::text_input(&self.local_optional, colors).aria_label("Terminal executable"),
                             ),
                         )
                         .child(
@@ -2167,17 +2163,18 @@ impl Shell {
                             this.run(command, window, cx);
                         }),
                     )
-                    .gap(px(6.))
+                    .gap(px(4.))
                     .child(gpui::Text::new_inaccessible(label.into()))
                     .when_some(count, |tab, count| {
                         tab.child(
                             div()
                                 .flex_none()
-                                .px(px(6.))
+                                .px(px(5.))
+                                .py(px(2.))
                                 .rounded_full()
-                                .bg(colors.surface_alt)
-                                .text_size(px(metrics::FONT_SIZE_SM))
-                                .line_height(px(16.))
+                                .bg(colors.selected)
+                                .type_micro()
+                                .line_height(gpui::relative(1.))
                                 .child(gpui::Text::new_inaccessible(count.to_string().into())),
                         )
                     })
@@ -2187,16 +2184,21 @@ impl Shell {
                     .flex()
                     .justify_center()
                     .items_center()
-                    .h(px(metrics::TAB_BAR_HEIGHT))
+                    // The tab bar's own border completes `--tab-bar-height`.
+                    .min_h_0()
+                    .h(px(metrics::TAB_BAR_HEIGHT - 1.))
                     .rounded_none()
                     .border_0()
-                    .border_b_2()
+                    .border_b(px(3.))
                     .border_color(if selected {
                         colors.tab_active
                     } else {
                         gpui::transparent_black()
                     })
-                    .bg(colors.surface)
+                    .bg(colors.background)
+                    // As Desktop, only focus from the keyboard shows.
+                    .focus(|s| s)
+                    .focus_visible(|s| s.bg(colors.accent.opacity(0.15)))
                     .hover(|s| s.bg(colors.hover))
                 }),
             )
@@ -2700,7 +2702,7 @@ impl Shell {
                     } else {
                         gpui::transparent_black()
                     })
-                    .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .when(selected, |tab| tab.type_strong())
                     .hover(|s| s.bg(colors.hover))
                 }),
             )
@@ -2788,6 +2790,8 @@ impl Render for Shell {
             .overflow_hidden()
             .bg(colors.background)
             .text_color(colors.text)
+            .type_body()
+            .line_height(gpui::relative(crate::typography::LINE_HEIGHT))
             .on_action(cx.listener(|_, _: &NextFocus, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &PreviousFocus, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(|this, _: &CancelOverlay, window, cx| {
@@ -2963,8 +2967,7 @@ impl Render for Shell {
                                 }),
                             )
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new("Menu (Alt+A)")
-                                    .build(window, cx)
+                                crate::controls::tooltip("Menu (Alt+A)", window, cx)
                             })
                             .w(px(MENU_WIDTH))
                             .h_full()
@@ -3284,7 +3287,7 @@ impl Render for DraggedBranch {
             .rounded_md()
             .px_2()
             .py_1()
-            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+            .type_small()
             .child(format!("Merge {} into {}", self.label, self.into))
     }
 }
@@ -3447,8 +3450,7 @@ fn preference_group_heading(id: &'static str, label: &'static str) -> gpui::AnyE
         .role(Role::Heading)
         .aria_level(3)
         .pt_1()
-        .text_size(px(metrics::FONT_SIZE_MD))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .type_title()
         .child(text!(label))
         .into_any_element()
 }

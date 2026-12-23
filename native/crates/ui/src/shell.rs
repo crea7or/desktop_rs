@@ -1,4 +1,5 @@
-use crate::controls::{Palette, button, status};
+use crate::controls::{Palette, ScrollY as _, button, status};
+use crate::typography::Typography as _;
 use anyhow::Result;
 use desktop_core::{
     CancelToken, Capabilities, Change, ChangesState, Key, LocalRequest, ObjectId, Onboarding,
@@ -10,7 +11,7 @@ use gpui::{
     PathPromptOptions, Pixels, Role, SharedString, Subscription, Task, Toggled, Window,
     WindowAppearance, WindowBounds, actions, div, point, prelude::*, px, size, text, uniform_list,
 };
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -225,7 +226,7 @@ impl CommitDraft {
         let summary = cx.new(|cx| InputState::new(window, cx).placeholder("Summary (required)"));
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .rows(5)
+                .rows(4)
                 .placeholder("Description")
         });
         let subscription =
@@ -496,10 +497,9 @@ impl Shell {
         let root_focus = cx.focus_handle();
         window.focus(&root_focus, cx);
         // Desktop's --font-size. Rem-based text and spacing scale with it.
-        window.set_rem_size(px(crate::controls::metrics::FONT_SIZE));
+        window.set_rem_size(px(crate::typography::BODY));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter items"));
-        let changes_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter changed paths"));
+        let changes_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
         let local_optional = cx.new(|cx| InputState::new(window, cx));
         let diff = cx.new(|cx| review::DiffView::new(root_focus.clone(), window, cx));
         let history = cx.new(|cx| history::HistoryView::new(diff.clone(), cx));
@@ -787,7 +787,7 @@ impl Shell {
         {
             let palette = Palette::new(mode.is_dark(), false);
             let theme = gpui_component::Theme::global_mut(cx);
-            theme.font_size = px(crate::controls::metrics::FONT_SIZE);
+            theme.font_size = px(crate::typography::BODY);
             theme.radius = px(crate::controls::metrics::BUTTON_RADIUS);
             let colors = &mut theme.colors;
             colors.background = palette.background;

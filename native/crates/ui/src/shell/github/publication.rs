@@ -248,8 +248,10 @@ impl Shell {
             ))))
             .child(div().child(text!("Repository name")))
             .child(
-                crate::controls::field("GitHub repository name", colors)
-                    .child(Input::new(&self.search).aria_label("GitHub repository name")),
+                crate::controls::field("GitHub repository name", colors).child(
+                    crate::controls::text_input(&self.search, colors)
+                        .aria_label("GitHub repository name"),
+                ),
             )
             .child(button(
                 "github-publish-owner-choice",
@@ -275,7 +277,8 @@ impl Shell {
             .when(form.organization, |panel| {
                 panel.child(
                     crate::controls::field("GitHub organization login", colors).child(
-                        Input::new(&self.local_optional).aria_label("GitHub organization login"),
+                        crate::controls::text_input(&self.local_optional, colors)
+                            .aria_label("GitHub organization login"),
                     ),
                 )
             })

@@ -3,6 +3,7 @@ mod illustrations;
 mod motion;
 mod shell;
 mod time;
+mod typography;
 
 pub mod demo;
 

@@ -281,8 +281,7 @@ impl Shell {
                                     .id("step-heading")
                                     .role(Role::Heading)
                                     .aria_level(1)
-                                    .text_size(px(28.))
-                                    .font_weight(gpui::FontWeight::LIGHT)
+                                    .type_display()
                                     .child(text!(heading)),
                             )
                             .child(content),
@@ -436,7 +435,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .type_small()
                     .child(
                         div()
                             .flex()
@@ -494,10 +493,10 @@ impl Shell {
                 "This is used to identify the commits you create. Anyone will be able to see this information if you publish commits."
             )))
             .child(crate::controls::field("Name", colors).child(
-                Input::new(&self.onboarding_identity[0]).aria_label("Name").disabled(!enabled),
+                crate::controls::text_input(&self.onboarding_identity[0], colors).aria_label("Name").disabled(!enabled),
             ))
             .child(crate::controls::field("Email", colors).child(
-                Input::new(&self.onboarding_identity[1]).aria_label("Email").disabled(!enabled),
+                crate::controls::text_input(&self.onboarding_identity[1], colors).aria_label("Email").disabled(!enabled),
             ))
             // Desktop's configure-git preview: how a commit by this identity will look.
             .child(
@@ -509,7 +508,7 @@ impl Shell {
                     .pt_2()
                     .child(
                         div()
-                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .type_small()
                             .text_color(colors.muted)
                             .child(text!("This is how your commits will look in History")),
                     )
@@ -531,13 +530,13 @@ impl Shell {
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .type_strong()
                                             .child(text!("Fix all the things")),
                                     )
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                            .type_small()
                                             .text_color(colors.muted)
                                             .child(text!(format!("{shown} • just now"))),
                                     ),

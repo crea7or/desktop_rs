@@ -261,12 +261,15 @@ impl Shell {
                         colors,
                     ))
                     .child(
-                        crate::controls::field("Managed name", colors)
-                            .child(Input::new(&self.search).aria_label("Managed commit name")),
+                        crate::controls::field("Managed name", colors).child(
+                            crate::controls::text_input(&self.search, colors)
+                                .aria_label("Managed commit name"),
+                        ),
                     )
                     .child(
                         crate::controls::field("Managed email", colors).child(
-                            Input::new(&self.local_optional).aria_label("Managed commit email"),
+                            crate::controls::text_input(&self.local_optional, colors)
+                                .aria_label("Managed commit email"),
                         ),
                     )
             }
@@ -444,7 +447,7 @@ impl Shell {
             .gap_3()
             .child(
                 field("Name", colors)
-                    .child(Input::new(&self.create_extras.name).aria_label("Name")),
+                    .child(crate::controls::text_input(&self.create_extras.name, colors).aria_label("Name")),
             )
             .child(
                 field("Local path", colors)
@@ -455,7 +458,7 @@ impl Shell {
                             .child(
                                 div()
                                     .flex_1()
-                                    .child(Input::new(&self.search).aria_label("Local path")),
+                                    .child(crate::controls::text_input(&self.search, colors).aria_label("Local path")),
                             )
                             .child(crate::controls::button(
                                 "create-choose-parent",
@@ -469,7 +472,7 @@ impl Shell {
                     )
                     .child(
                         div()
-                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .type_small()
                             .text_color(colors.muted)
                             .child(text!(match self.create_destination(cx) {
                             Ok(path) if self.create_in_existing => format!(
@@ -485,7 +488,7 @@ impl Shell {
             )
             .child(
                 field("Description", colors).child(
-                    Input::new(&self.create_extras.description).aria_label("Description"),
+                    crate::controls::text_input(&self.create_extras.description, colors).aria_label("Description"),
                 ),
             )
             .child(option(
@@ -496,7 +499,7 @@ impl Shell {
             ))
             .child(
                 field("Initial branch", colors)
-                    .child(Input::new(&self.local_optional).aria_label("Initial branch")),
+                    .child(crate::controls::text_input(&self.local_optional, colors).aria_label("Initial branch")),
             )
             .child(option(
                 "create-readme",
@@ -506,7 +509,7 @@ impl Shell {
             ))
             .child(
                 field("Git ignore", colors).child(
-                    Textarea::new(&self.create_extras.ignore).aria_label("Git ignore rules"),
+                    crate::controls::text_area(&self.create_extras.ignore, colors).aria_label("Git ignore rules"),
                 ),
             )
             .child(
@@ -517,13 +520,13 @@ impl Shell {
                             .gap_2()
                             .child(
                                 div().flex_1().child(
-                                    Input::new(&self.create_extras.holder)
+                                    crate::controls::text_input(&self.create_extras.holder, colors)
                                         .aria_label("MIT copyright holder"),
                                 ),
                             )
                             .child(
                                 div().w(px(90.)).child(
-                                    Input::new(&self.create_extras.year)
+                                    crate::controls::text_input(&self.create_extras.year, colors)
                                         .aria_label("MIT copyright year"),
                                 ),
                             ),
@@ -1818,10 +1821,10 @@ impl Shell {
             .flex_col()
             .gap_3()
             .child(crate::controls::field("Name or object ID", colors).child(
-                Input::new(&self.search).aria_label("Name or object ID"),
+                crate::controls::text_input(&self.search, colors).aria_label("Name or object ID"),
             ))
             .child(crate::controls::field("Starting point or email", colors).child(
-                Input::new(&self.local_optional)
+                crate::controls::text_input(&self.local_optional, colors)
                     .aria_label("Optional starting commit or identity email"),
             ))
             .child(crate::controls::hint(

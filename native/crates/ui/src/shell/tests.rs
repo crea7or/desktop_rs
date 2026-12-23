@@ -32,8 +32,14 @@ async fn component_dropdown_and_dialog_use_the_same_form_and_restore_selection(
                         .flex_col()
                         .gap_2()
                         .child(Select::new(&selected))
-                        .child(Input::new(&summary).aria_label("Commit summary"))
-                        .child(Textarea::new(&description).aria_label("Commit description")),
+                        .child(
+                            gpui_component::input::Input::new(&summary)
+                                .aria_label("Commit summary"),
+                        )
+                        .child(
+                            gpui_component::input::Textarea::new(&description)
+                                .aria_label("Commit description"),
+                        ),
                 )
             }
         });
@@ -755,4 +761,39 @@ async fn welcome_slides_out_before_the_app_shows(cx: &mut TestAppContext) {
     shell.update(&mut window, |shell, _| {
         assert_eq!(shell.settings.onboarding, Onboarding::Ready);
     });
+}
+
+#[gpui::test]
+fn a_sideways_wheel_does_not_move_a_vertical_list(cx: &mut gpui::TestAppContext) {
+    struct Rows(gpui::UniformListScrollHandle);
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                uniform_list("rows", 1_000, |range, _, _| {
+                    range.map(|_| div().h(px(29.))).collect::<Vec<_>>()
+                })
+                .track_scroll(&self.0)
+                .vertical_only()
+                .size_full(),
+            )
+        }
+    }
+
+    let scroll = gpui::UniformListScrollHandle::new();
+    let handle = scroll.clone();
+    let window = cx.add_window(move |_, _| Rows(handle));
+    let mut window = VisualTestContext::from_window(window.into(), cx);
+    let mut wheel = |x: f32, y: f32| {
+        window.simulate_event(gpui::ScrollEvent {
+            position: point(px(20.), px(20.)),
+            delta: gpui::ScrollDelta::Lines(point(x, y)),
+            ..Default::default()
+        });
+        window.run_until_parked();
+        scroll.0.borrow().base_handle.offset().y
+    };
+    let scrolled = wheel(0., -9.);
+    assert!(scrolled < px(0.));
+    // A wheel tilted to the left, which GPUI alone would turn into scrolling up.
+    assert_eq!(wheel(3., 0.), scrolled);
 }

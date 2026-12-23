@@ -679,7 +679,7 @@ impl Shell {
             .py_1()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
+            .scroll_y()
             .children(items);
         if super::title_bar::TITLE_BAR {
             // The menu bar in the title bar holds the sections; the pane holds one menu.

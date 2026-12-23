@@ -16,11 +16,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(text!(title)),
-            )
+            .child(div().type_strong().child(text!(title)))
             .child(div().text_color(colors.muted).child(text!(description)))
     }
 
@@ -43,7 +39,7 @@ impl Shell {
             _ => github.child(
                 div()
                     .text_color(colors.muted)
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .type_small()
                     .child(text!("Open a repository hosted on GitHub.com to sign in.")),
             ),
         };
@@ -79,7 +75,7 @@ impl Shell {
             group.child(
                 div()
                     .text_color(colors.muted)
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .type_small()
                     .child(text!("Open a repository to edit its commit identity.")),
             )
         })
@@ -108,8 +104,7 @@ impl Shell {
                     .id("about-name")
                     .role(Role::Heading)
                     .aria_level(1)
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .type_title()
                     .child(text!("About Desktop Native")),
             )
             .child(

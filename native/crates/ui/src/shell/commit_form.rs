@@ -7,9 +7,9 @@
 
 use super::local::CommitScope;
 use super::*;
-use crate::controls::metrics;
 use desktop_core::Inspection;
 use gpui::{EventEmitter, Point};
+use gpui_component::Sizable as _;
 
 const SUMMARY_HINT: &str = "Great commit summaries contain fewer than 50 characters. Place extra information in the description field.";
 
@@ -55,6 +55,12 @@ pub(super) enum CommitEvent {
     Assisted,
     SuggestMessage,
 }
+
+/// Desktop's `min-height` of the description above its action bar.
+const DESCRIPTION_HEIGHT: f32 = 80.;
+/// The icons of the description's action bar.
+const ACTION_ICON_SIZE: f32 = 13.;
+const SMALL_BUTTON_HEIGHT: f32 = 21.;
 
 pub(super) struct CommitForm {
     pub(super) draft: CommitDraft,
@@ -107,7 +113,7 @@ impl CommitForm {
             .id("commit-composer")
             .p(px(10.))
             .max_h(gpui::relative(0.55))
-            .overflow_y_scroll()
+            .scroll_y()
             .border_t_1()
             .border_color(colors.border)
             .bg(colors.surface_alt)
@@ -123,7 +129,7 @@ impl CommitForm {
                     .child(self.commit_avatar(context, cx))
                     .child(
                 div().flex_1().min_w_0().child(
-                Input::new(&self.draft.summary)
+                crate::controls::text_input(&self.draft.summary, colors)
                     .aria_label("Commit summary")
                     .disabled(!active)
                     .when(long_summary, |input| {
@@ -137,8 +143,7 @@ impl CommitForm {
                                     colors.status_modified,
                                 ))
                                 .tooltip(|window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(SUMMARY_HINT)
-                                        .build(window, cx)
+                                    crate::controls::tooltip(SUMMARY_HINT, window, cx)
                                 }),
                         )
                     }),
@@ -151,12 +156,18 @@ impl CommitForm {
                     .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
                     .border_1()
                     .border_color(colors.border_strong)
-                    .bg(colors.background)
+                    .bg(colors.surface)
                     .child(
-                        Textarea::new(&self.draft.description)
-                            .aria_label("Commit description")
-                            .appearance(false)
-                            .disabled(!active),
+                        // The toolkit pads the text by 4px at the sides at this size;
+                        // Desktop by 5px all round.
+                        div().px(px(1.)).py(px(5.)).child(
+                            crate::controls::text_area(&self.draft.description, colors)
+                                .with_size(gpui_component::Size::XSmall)
+                                .aria_label("Commit description")
+                                .appearance(false)
+                                .h(px(DESCRIPTION_HEIGHT - 10.))
+                                .disabled(!active),
+                        ),
                     )
                     // Desktop's action bar: 10px padding, 18×17 buttons and a separator.
                     .child(
@@ -164,12 +175,11 @@ impl CommitForm {
                             .flex()
                             .items_center()
                             .p(px(10.))
-                            .rounded_b(px(crate::controls::metrics::BUTTON_RADIUS))
-                            .bg(colors.surface)
-                            .child(crate::controls::icon_button(
+                            .child(crate::controls::sized_icon_button(
                                 "toggle-commit-coauthors",
                                 "Add co-authors",
-                                crate::controls::Octicon::PERSON_ADD,
+                                crate::controls::Octicon::ADD_AUTHOR,
+(18., ACTION_ICON_SIZE),
                                 active,
                                 show_coauthors,
                                 colors,
@@ -179,6 +189,7 @@ impl CommitForm {
                                 }),
                             )
                             .w(px(18.))
+                            .min_h_0()
                             .h(px(17.)))
                             .child(
                                 div()
@@ -187,10 +198,11 @@ impl CommitForm {
                                     .mx(px(5.))
                                     .bg(colors.border_strong),
                             )
-                            .child(crate::controls::icon_button(
+                            .child(crate::controls::sized_icon_button(
                                 "toggle-commit-options",
                                 "Commit options",
                                 crate::controls::Octicon::GEAR,
+(ACTION_ICON_SIZE, ACTION_ICON_SIZE),
                                 active,
                                 self.commit_options_at.is_some() || options_changed,
                                 colors,
@@ -203,13 +215,14 @@ impl CommitForm {
                                 }),
                             )
                             .w(px(18.))
+                            .min_h_0()
                             .h(px(17.))
                             .aria_label("Configure commit options")),
                     ),
             )
             .when(show_coauthors, |form| {
                 form.child(
-                    Input::new(&self.draft.coauthors)
+                    crate::controls::text_input(&self.draft.coauthors, colors)
                         .aria_label("Commit coauthors")
                         .disabled(!active),
                 )
@@ -236,7 +249,7 @@ impl CommitForm {
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.background)
-                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .type_small()
                         .child(crate::controls::octicon(crate::controls::Octicon::INFO, colors.accent))
                         .child(
                             div()
@@ -357,9 +370,7 @@ impl CommitForm {
             colors,
             cx.listener(|_, _, _, cx| cx.emit(CommitEvent::Identity)),
         )
-        .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-        })
+        .tooltip(move |window, cx| crate::controls::tooltip(tip.clone(), window, cx))
         .flex_none()
         .p_0()
         .gap_0()
@@ -508,7 +519,14 @@ impl Shell {
         let label = self.commit_button_label(cx);
         CommitFormContext {
             active,
-            available: self.local_commit_available(),
+            // As Desktop, committing takes a selected file, unless the commit may be empty.
+            available: self.local_commit_available()
+                && (self.draft(cx).amend
+                    || self.draft(cx).allow_empty
+                    || inspection.is_some_and(|inspection| {
+                        let changes = &inspection.status.changes;
+                        changes.iter().any(|change| self.changes.includes(change))
+                    })),
             staged: inspection
                 .is_some_and(|inspection| inspection.status.changes.iter().any(Change::is_staged)),
             staged_ready,
@@ -565,14 +583,18 @@ impl Shell {
                     colors,
                     cx.listener(|shell, _, window, cx| shell.undo_latest_commit(window, cx)),
                 )
-                .text_size(px(metrics::FONT_SIZE_SM))
+                // Desktop's `small-button`.
+                .type_small()
                 .px(px(5.))
+                .min_h_0()
+                .h(px(SMALL_BUTTON_HEIGHT))
                 .when(!enabled, |button| {
                     button.tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(
+                        crate::controls::tooltip(
                             "Undo is disabled while the repository is being updated",
+                            window,
+                            cx,
                         )
-                        .build(window, cx)
                     })
                 });
                 let when: SharedString = format!(
@@ -682,7 +704,7 @@ fn undo_bar(when: SharedString, summary: SharedString, colors: Palette) -> gpui:
         .items_center()
         .justify_between()
         // As tall with its button as without, so that nothing jumps when the button goes.
-        .min_h(px(metrics::CONTROL_HEIGHT + 20.))
+        .min_h(px(SMALL_BUTTON_HEIGHT + 20.))
         .border_t_1()
         .border_color(colors.border)
         .bg(colors.surface_alt)
@@ -694,7 +716,7 @@ fn undo_bar(when: SharedString, summary: SharedString, colors: Palette) -> gpui:
                 .py(px(5.))
                 .pl(px(10.))
                 .mr(px(5.))
-                .text_size(px(metrics::FONT_SIZE_SM))
+                .type_small()
                 .child(div().truncate().text_color(colors.muted).child(when))
                 .child(div().truncate().child(summary)),
         )

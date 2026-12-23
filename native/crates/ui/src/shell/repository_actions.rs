@@ -314,7 +314,7 @@ impl Shell {
             .id("no-changes")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scroll_y()
             .flex()
             .justify_center()
             .child(
@@ -343,8 +343,7 @@ impl Shell {
                                         div()
                                             .id("no-changes-heading")
                                             .role(Role::Heading)
-                                            .text_size(px(20.))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .type_heading()
                                             .child(text!("No local changes")),
                                     )
                                     .child(div().text_color(colors.muted).child(text!(
@@ -503,8 +502,7 @@ impl Shell {
                                 div()
                                     .id("lets-get-started-heading")
                                     .role(Role::Heading)
-                                    .text_size(px(28.))
-                                    .font_weight(gpui::FontWeight::LIGHT)
+                                    .type_display()
                                     .child(text!("Let's get started!")),
                             )
                             .child(text!("Add a repository to start collaborating"))
@@ -513,7 +511,7 @@ impl Shell {
                                 header.child(
                                     div()
                                         .pt_1()
-                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .type_small()
                                         .text_color(colors.muted)
                                         .child(text!(access.tool_label.clone())),
                                 )
@@ -589,14 +587,10 @@ fn large_action(
         );
     if primary {
         frame
-            .bg(if enabled {
-                colors.button
-            } else {
-                colors.button.opacity(0.6)
-            })
+            .bg(colors.button)
             .border_color(colors.button)
             .text_color(colors.button_text)
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .type_strong()
             .when(enabled, |el| el.hover(|s| s.bg(colors.button_hover)))
     } else {
         frame.when(enabled, |el| el.hover(|s| s.bg(colors.secondary_hover)))
@@ -647,17 +641,13 @@ fn suggested_action(
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(
-                    div()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(text!(title)),
-                )
+                .child(div().type_strong().child(text!(title)))
                 .when_some(description, |column, description| {
                     column.child(text!(description))
                 })
                 .child(
                     div()
-                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                        .type_small()
                         .text_color(colors.muted)
                         .child(text!(discoverability)),
                 ),

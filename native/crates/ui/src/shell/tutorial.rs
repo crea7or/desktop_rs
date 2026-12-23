@@ -362,7 +362,7 @@ impl Shell {
         let ready = self.activity().settled();
         let mut panel = div().flex().flex_col().gap_3();
         let Some(tutorial) = &self.settings.github_tutorial else {
-            return panel.child(text!("Create a separate practice repository in a new folder. You'll use it to make a commit, publish a branch, and open a pull request.")).child(crate::controls::field("New practice repository folder", colors).child(Input::new(&self.search).aria_label("New practice repository folder")))
+            return panel.child(text!("Create a separate practice repository in a new folder. You'll use it to make a commit, publish a branch, and open a pull request.")).child(crate::controls::field("New practice repository folder", colors).child(crate::controls::text_input(&self.search, colors).aria_label("New practice repository folder")))
                 .child(button("create-tutorial-worktree", "Create practice repository", ready, colors,
                     cx.listener(|shell, _, window, cx| shell.create_tutorial_worktree(window, cx))))
                 .into_any_element();
@@ -599,7 +599,7 @@ impl Shell {
         panel.child(text!("Open a pull request from your practice branch into main. Return here and enter its number to finish."))
             .child(button("tutorial-open-pr-view", "Open pull requests", ready, colors,
                 cx.listener(|shell, _, window, cx| shell.open_pull_requests(window, cx))))
-            .child(crate::controls::field("Practice pull request number", colors).child(Input::new(&self.search).aria_label("Practice pull request number")))
+            .child(crate::controls::field("Practice pull request number", colors).child(crate::controls::text_input(&self.search, colors).aria_label("Practice pull request number")))
             .child(button("tutorial-finish", "Verify and finish tutorial", ready, colors,
                 cx.listener(|shell, _, window, cx| shell.complete_tutorial(window, cx)))).into_any_element()
     }

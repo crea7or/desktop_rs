@@ -4,7 +4,6 @@
 
 use super::app_menu::MenuSection;
 use super::*;
-use crate::controls::metrics;
 
 /// Whether the window draws its own title bar.
 pub(super) const TITLE_BAR: bool = !cfg!(target_os = "macos");
@@ -40,7 +39,7 @@ impl Shell {
                 };
                 let text = window
                     .text_system()
-                    .shape_line(label.into(), px(metrics::FONT_SIZE), &[run], None)
+                    .shape_line(label.into(), px(crate::typography::BODY), &[run], None)
                     .width;
                 let width = (f32::from(text) + 2. * BUTTON_PADDING).ceil();
                 let start = left;
@@ -125,7 +124,7 @@ impl Shell {
                             .justify_center()
                             .h_full()
                             .w(px(width))
-                            .text_size(px(metrics::FONT_SIZE))
+                            .type_body()
                             .bg(background)
                             .text_color(text)
                             .when(!blocked && !expanded, |button| {

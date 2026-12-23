@@ -449,7 +449,7 @@ impl Shell {
         let mut files = div()
             .id("conflict-suggestion-files")
             .max_h(px(165.))
-            .overflow_y_scroll()
+            .scroll_y()
             .flex()
             .flex_col()
             .gap_1();

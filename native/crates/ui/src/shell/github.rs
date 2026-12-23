@@ -4,7 +4,6 @@ use desktop_core::{
     GitHubPullDetails, GitHubPullRequest, GitHubRemote, GitHubService, GitHubSignIn, LocalAction,
     PullCheckout,
 };
-use gpui_component::StyledExt;
 mod check_actions;
 mod managed_repositories;
 mod people;
@@ -857,7 +856,10 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
-            .child(Input::new(&self.search).aria_label("Filter cloneable GitHub repositories"))
+            .child(
+                crate::controls::text_input(&self.search, colors)
+                    .aria_label("Filter cloneable GitHub repositories"),
+            )
             .when(
                 state.task.is_none() && state.error.is_none() && state.cloneable.is_empty(),
                 |panel| panel.child(text!("No accessible repositories were found.")),
@@ -1190,7 +1192,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
-            .child(crate::controls::field("Base branch for pull request", colors).child(Input::new(&self.search).aria_label("Base branch for pull request")))
+            .child(crate::controls::field("Base branch for pull request", colors).child(crate::controls::text_input(&self.search, colors).aria_label("Base branch for pull request")))
             .child(
                 div()
                     .flex()
@@ -1269,7 +1271,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .type_small()
                     .text_color(colors.muted)
                     .when(state.local_preview, |notes| notes.child(text!("Showing the local tip against the last fetched base. Refresh from GitHub before creating a pull request.")))
                     .when(state.local_preview && comparison.commits.len() < comparison.ahead as usize, |notes| notes.child(text!("Showing the first page of commits.")))
@@ -1291,7 +1293,7 @@ impl Shell {
                             .child(octicon(Octicon::GIT_PULL_REQUEST, colors.muted).size(px(32.)))
                             .child(
                                 div()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .type_strong()
                                     .child(text!("There are no changes.")),
                             )
                             .child(text!(format!(
@@ -1333,7 +1335,7 @@ impl Shell {
                     } else {
                         gpui::transparent_black()
                     })
-                    .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .when(selected, |tab| tab.type_strong())
                     .hover(|s| s.bg(colors.hover))
                     .child(gpui::Text::new_inaccessible(label.into()))
                 });
@@ -1368,7 +1370,7 @@ impl Shell {
                                     div()
                                         .flex_none()
                                         .font_family(crate::controls::MONOSPACE_FAMILY)
-                                        .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                        .type_small()
                                         .text_color(colors.muted)
                                         .child(gpui::Text::new_inaccessible(tip.short().to_string().into())),
                                 )
@@ -1907,7 +1909,10 @@ impl Shell {
         if let Some(issues) = &state.issues {
             let filter = self.search.read(cx).value().trim().to_lowercase();
             panel
-                .child(Input::new(&self.search).aria_label("Filter GitHub issues"))
+                .child(
+                    crate::controls::text_input(&self.search, colors)
+                        .aria_label("Filter GitHub issues"),
+                )
                 .when(
                     !loading && state.error.is_none() && issues.is_empty(),
                     |panel| panel.child(text!("No open issues.")),
@@ -1962,7 +1967,10 @@ impl Shell {
                 .ok()
                 .filter(|number| *number > 0);
             panel
-                .child(Input::new(&self.search).aria_label("Filter pull requests"))
+                .child(
+                    crate::controls::text_input(&self.search, colors)
+                        .aria_label("Filter pull requests"),
+                )
                 .when_some(number, |panel, number| {
                     panel.child(button(
                         "open-github-pull-number",
@@ -2067,7 +2075,7 @@ impl Shell {
                                             .child(
                                                 div()
                                                     .truncate()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .type_strong()
                                                     .when(pull.draft, |title| {
                                                         title.text_color(colors.muted)
                                                     })
@@ -2104,9 +2112,7 @@ impl Shell {
                                                         .rounded_full()
                                                         .border_1()
                                                         .border_color(colors.border_strong)
-                                                        .text_size(px(
-                                                            crate::controls::metrics::FONT_SIZE_SM,
-                                                        ))
+                                                        .type_small()
                                                         .text_color(colors.muted)
                                                         .child(gpui::Text::new_inaccessible(
                                                             "Draft".into(),
@@ -2117,7 +2123,7 @@ impl Shell {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                            .type_small()
                                             .text_color(colors.muted)
                                             .child(gpui::Text::new_inaccessible(subtitle.into())),
                                     ),
@@ -2426,11 +2432,11 @@ impl Shell {
                     .flex()
                     .flex_wrap()
                     .gap_1()
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_MD))
+                    .type_title()
                     .aria_label(format!("{} #{number}", pull.title))
                     .child(
                         div()
-                            .font_semibold()
+                            .type_strong()
                             .child(gpui::Text::new_inaccessible(pull.title.clone().into())),
                     )
                     .child(
@@ -2446,7 +2452,7 @@ impl Shell {
                     .flex_wrap()
                     .items_center()
                     .gap_1()
-                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                    .type_small()
                     .text_color(colors.muted)
                     .aria_label(format!(
                         "{} wants to merge into {} from {head}",
@@ -2482,7 +2488,7 @@ impl Shell {
             .child(
                 div()
                     .id("github-checks-heading")
-                    .font_semibold()
+                    .type_strong()
                     .child(text!("Checks")),
             )
             .child(checks)
@@ -2500,7 +2506,7 @@ impl Shell {
             .child(
                 div()
                     .id("github-commits-heading")
-                    .font_semibold()
+                    .type_strong()
                     .child(text!(format!("Commits ({})", detail.commits.len()))),
             )
             .children(detail.commits.iter().enumerate().map(|(row, commit)| {
@@ -2528,7 +2534,7 @@ impl Shell {
             .child(
                 div()
                     .id("github-files-heading")
-                    .font_semibold()
+                    .type_strong()
                     .child(text!(format!("Changed files ({})", detail.files.len()))),
             )
             .children(

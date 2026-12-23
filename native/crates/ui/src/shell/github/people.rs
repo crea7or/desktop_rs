@@ -209,7 +209,10 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
-            .child(Input::new(&self.search).aria_label("Filter people by login or name"))
+            .child(
+                crate::controls::text_input(&self.search, colors)
+                    .aria_label("Filter people by login or name"),
+            )
             .child(button(
                 "close-github-contributors",
                 "Back to pull requests",

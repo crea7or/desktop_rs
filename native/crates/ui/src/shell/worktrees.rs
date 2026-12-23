@@ -122,14 +122,14 @@ impl Shell {
                             )
                             .child(
                                 div()
-                                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                    .type_small()
                                     .text_color(colors.muted)
                                     .truncate()
                                     .child(entry.path.to_string_lossy().into_owned()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                                    .type_small()
                                     .text_color(colors.muted)
                                     .child(details.join(" · ")),
                             )
@@ -202,7 +202,7 @@ impl Shell {
             self.activity().idle() && (!moving || !self.search.read(cx).value().trim().is_empty());
         div().flex().flex_col().gap_2()
             .child(text!(entry.path.to_string_lossy().into_owned()))
-            .when(moving, |panel| panel.child(crate::controls::field("New folder path", colors).child(Input::new(&self.search).aria_label("New worktree location"))))
+            .when(moving, |panel| panel.child(crate::controls::field("New folder path", colors).child(crate::controls::text_input(&self.search, colors).aria_label("New worktree location"))))
             .when(!moving, |panel| panel.child(text!("Remove the linked checkout and its saved repository entry. Its branch remains in Git.")))
             .child(button(
                 "apply-worktree-edit", if moving { "Move linked worktree" } else { "Remove linked worktree" },
@@ -278,12 +278,16 @@ impl Shell {
                 panel.child(text!(format!("Start a new branch at {}", head.short())))
             })
             .child(
-                crate::controls::field("New folder path", colors)
-                    .child(Input::new(&self.search).aria_label("New worktree folder path")),
+                crate::controls::field("New folder path", colors).child(
+                    crate::controls::text_input(&self.search, colors)
+                        .aria_label("New worktree folder path"),
+                ),
             )
             .child(
-                crate::controls::field("New branch name", colors)
-                    .child(Input::new(&self.local_optional).aria_label("New worktree branch name")),
+                crate::controls::field("New branch name", colors).child(
+                    crate::controls::text_input(&self.local_optional, colors)
+                        .aria_label("New worktree branch name"),
+                ),
             )
             .into_any_element()
     }

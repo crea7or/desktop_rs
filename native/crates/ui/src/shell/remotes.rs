@@ -258,10 +258,11 @@ impl Shell {
             .gap_2()
             .child(text!(title))
             .child(text!(input_label))
-            .child(Input::new(&self.search).aria_label(input_label))
+            .child(crate::controls::text_input(&self.search, colors).aria_label(input_label))
             .when(add, |panel| {
                 panel.child(text!("URL or bare repository path")).child(
-                    Input::new(&self.local_optional).aria_label("URL or bare repository path"),
+                    crate::controls::text_input(&self.local_optional, colors)
+                        .aria_label("URL or bare repository path"),
                 )
             })
             .child(crate::controls::primary_button(
@@ -532,7 +533,7 @@ impl Shell {
             } else {
                 gpui::transparent_black()
             })
-            .when(selected, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
+            .when(selected, |tab| tab.type_strong())
             .hover(|s| s.bg(colors.hover))
         };
         let option = |id: &'static str, label: &'static str, on: bool, flip: fn(&mut Self)| {
@@ -577,7 +578,7 @@ impl Shell {
                 .gap_3()
                 .child(
                     field("Repository URL or path to a bare repository", colors).child(
-                        Input::new(&self.search)
+                        crate::controls::text_input(&self.search, colors)
                             .aria_label("Repository URL or path to a bare repository"),
                     ),
                 )
@@ -589,7 +590,7 @@ impl Shell {
                             .child(
                                 div()
                                     .flex_1()
-                                    .child(Input::new(&self.local_optional).aria_label("Local path")),
+                                    .child(crate::controls::text_input(&self.local_optional, colors).aria_label("Local path")),
                             )
                             .child(button(
                                 "clone-choose-parent",
@@ -602,7 +603,7 @@ impl Shell {
                 )
                 .child(
                     field("Branch (optional)", colors)
-                        .child(Input::new(&self.clone_branch).aria_label("Branch (optional)")),
+                        .child(crate::controls::text_input(&self.clone_branch, colors).aria_label("Branch (optional)")),
                 )
                 .when(self.search.read(cx).value().trim().starts_with("https://"), |panel| {
                     panel
@@ -964,7 +965,7 @@ impl Shell {
                             .py(px(1.))
                             .rounded_full()
                             .bg(colors.toolbar_hover)
-                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .type_small()
                             .when(behind > 0, |pill| {
                                 pill.child(text!(behind.to_string())).child(
                                     octicon(Octicon::ARROW_DOWN, colors.toolbar_text).size(px(12.)),
@@ -1471,7 +1472,7 @@ impl Shell {
                             .rounded(px(crate::controls::metrics::BUTTON_RADIUS))
                             .bg(colors.surface_alt)
                             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
-                            .text_size(px(crate::controls::metrics::FONT_SIZE_SM))
+                            .type_small()
                             .child(text!(value)),
                     )
                 };
@@ -1493,7 +1494,7 @@ impl Shell {
                             .child(crate::controls::octicon(crate::controls::Octicon::GLOBE, colors.muted))
                             .child(
                                 div()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .type_strong()
                                     .child(text!(remote.name.clone())),
                             )
                             .when_some(remote.default_branch.as_ref(), |row, branch| {

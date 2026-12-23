@@ -85,14 +85,16 @@ impl Shell {
             ))
             .child(
                 crate::controls::field("Username", colors).child(
-                    Input::new(&dialog.account)
+                    crate::controls::text_input(&dialog.account, colors)
                         .aria_label("Account")
                         .disabled(dialog.prompt.account.is_some()),
                 ),
             )
             .child(
-                crate::controls::field("Password or personal access token", colors)
-                    .child(Input::new(&dialog.password).aria_label("Password or access token")),
+                crate::controls::field("Password or personal access token", colors).child(
+                    crate::controls::text_input(&dialog.password, colors)
+                        .aria_label("Password or access token"),
+                ),
             )
             .child(
                 div()

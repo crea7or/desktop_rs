@@ -31,6 +31,15 @@ pub const CHANGES: usize = 1000;
 pub const UNAVAILABLE: &str =
     "The simulated repository is unavailable. Select another repository or retry.";
 
+#[cfg(test)]
+thread_local! {
+    /// Reading the graph's commits fails while this is set.
+    pub(crate) static GRAPH_COMMITS_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The patch every diff has; without one, diffs are unavailable.
+    pub(crate) static PATCH: std::cell::RefCell<Option<Vec<u8>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// The registrations the demo starts with.
 pub fn registrations() -> Vec<Registration> {
     REPOSITORIES
@@ -299,6 +308,10 @@ impl desktop_core::HistoryGraph for DemoRepositories {
         ids: &[ObjectId],
         _: &CancelToken,
     ) -> Result<Vec<Commit>, ServiceError> {
+        #[cfg(test)]
+        if GRAPH_COMMITS_FAIL.get() {
+            return Err(unavailable("The graph"));
+        }
         let history = graph_history();
         Ok(ids
             .iter()
@@ -350,6 +363,15 @@ impl RepositoryReads for DemoRepositories {
         _: bool,
         _: &CancelToken,
     ) -> Result<DiffReview, DiffError> {
+        #[cfg(test)]
+        if let Some(patch) = PATCH.with_borrow(Clone::clone) {
+            return Ok(DiffReview {
+                document: desktop_core::diff::Document::parse(patch).expect("a fixture patch"),
+                selection_unavailable: None,
+                basis: "",
+                images: None,
+            });
+        }
         Err(DiffError::Unavailable(
             "Diffs are unavailable in the demo.".into(),
         ))

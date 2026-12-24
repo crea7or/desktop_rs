@@ -4,8 +4,8 @@ use super::{
 };
 use crate::Git;
 use desktop_core::{
-    CancelToken, ChangeKind, LocalOutcome, ObjectFormat, ObjectId, RecoveryReview, StagedBasis,
-    Status, Worktree,
+    CancelToken, ChangeKind, GitPath, LocalOutcome, ObjectFormat, ObjectId, RecoveryReview,
+    StagedBasis, Status, Worktree,
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -320,6 +320,14 @@ fn verified_assisted_directory(path: &Path) -> Result<bool> {
     }
 }
 
+enum IndexAfterHook {
+    Keep,
+    /// The folder of a private index that matches the new tip.
+    Replace(tempfile::TempDir),
+    /// Something else was staged since.
+    Foreign,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AssistedState {
     Cleanup,
@@ -526,6 +534,7 @@ impl Git {
             .as_ref()
             .map(|_| record.assisted_state(worktree, status))
             .transpose()?;
+        let mut hooked = None;
         let tip_matches = if let Some(state) = assisted {
             state != AssistedState::Diverged
         } else if status.head == record.old_tip {
@@ -537,15 +546,20 @@ impl Git {
         } else if let Some(head) = &status.head {
             let (tree, parents) = self.commit_shape(worktree, head, cancel)?;
             let expected_parents: Vec<_> = record.old_tip.iter().cloned().collect();
-            Some(tree) == record.proposed
-                && (parents == expected_parents
-                    || if let Some(old) = &record.old_tip
-                        && record.preserved.is_none()
-                    {
-                        parents == self.commit_shape(worktree, old, cancel)?.1
-                    } else {
-                        false
-                    })
+            let follows = parents == expected_parents
+                || if let Some(old) = &record.old_tip
+                    && record.preserved.is_none()
+                {
+                    parents == self.commit_shape(worktree, old, cancel)?.1
+                } else {
+                    false
+                };
+            // The commit took the place it was meant for with other contents, as a commit
+            // hook leaves it.
+            if follows && Some(&tree) != record.proposed.as_ref() {
+                hooked = Some(tree);
+            }
+            follows
         } else {
             false
         };
@@ -562,6 +576,20 @@ impl Git {
         } else if let Some(state) = assisted {
             (state == AssistedState::Rollback).then_some(
                 "The branch has verified interrupted assisted commits. Review and roll them back to restore the original branch.",
+            )
+        } else if let Some(tree) = &hooked {
+            let conflicted = status
+                .changes
+                .iter()
+                .any(|change| change.kind == ChangeKind::Conflicted);
+            let bytes = commit::read_index(&worktree.git_dir.join("index"))?;
+            (conflicted
+                || matches!(
+                    self.index_after_hook(worktree, &record, tree, &bytes, cancel)?,
+                    IndexAfterHook::Foreign
+                ))
+            .then_some(
+                "The index holds staged changes made after the commit. Review and reconcile them in Git first.",
             )
         } else if let Some((before, after)) = &record.preserved {
             let observed = self.staged_basis(worktree, None, cancel)?;
@@ -589,7 +617,14 @@ impl Git {
             && record.lock_token.as_ref().is_some_and(|token| {
                 open_owned_lock(&worktree.git_dir.join("index.lock"), token).is_ok()
             });
+        let hook_changes = match (&hooked, &record.proposed) {
+            (Some(tree), Some(proposed)) => {
+                self.tree_changes(worktree, Some(proposed), tree, cancel)?
+            }
+            _ => Vec::<GitPath>::new(),
+        };
         Ok(RecoveryReview {
+            hook_changes,
             record: bytes,
             action: record.action,
             branch: if record.branch.is_empty() {
@@ -607,6 +642,62 @@ impl Git {
         })
     }
 
+    /// What the index needs once a commit changed by its hook is accepted. The app left the
+    /// index of the earlier tip in place, which would show the whole commit as undone.
+    fn index_after_hook(
+        &self,
+        worktree: &Worktree,
+        record: &Record,
+        tree: &ObjectId,
+        index: &Option<Vec<u8>>,
+        cancel: &CancelToken,
+    ) -> Result<IndexAfterHook> {
+        if let Some((before, after)) = &record.preserved {
+            let observed = self.staged_basis(worktree, None, cancel)?;
+            return Ok(if observed == *before || observed == *after {
+                IndexAfterHook::Keep
+            } else {
+                IndexAfterHook::Foreign
+            });
+        }
+        let temp = tempfile::tempdir_in(&worktree.git_dir)
+            .map_err(|_| "Could not prepare a private index.")?;
+        let private = temp.path().join("index");
+        let run = |args: &[&str]| {
+            self.local_command(
+                &worktree.root,
+                &arguments(args),
+                Some(&private),
+                None,
+                cancel,
+            )
+            .and_then(checked)
+        };
+        match index {
+            Some(bytes) => {
+                fs::write(&private, bytes).map_err(|_| "Could not copy the index.")?;
+            }
+            None => {
+                run(&["read-tree", "--empty"])?;
+            }
+        }
+        let current = self.index_tree(worktree, &private, cancel)?;
+        if &current == tree {
+            return Ok(IndexAfterHook::Keep);
+        }
+        let before = match &record.old_tip {
+            Some(old) => self.commit_shape(worktree, old, cancel)?.0 == current,
+            None => self
+                .index_entries(worktree, Some(&private), cancel)?
+                .is_empty(),
+        };
+        if !before && Some(&current) != record.proposed.as_ref() {
+            return Ok(IndexAfterHook::Foreign);
+        }
+        run(&["read-tree", "-i", "-m", tree.as_str()])?;
+        Ok(IndexAfterHook::Replace(temp))
+    }
+
     pub(super) fn clear_recovery(
         &self,
         worktree: &Worktree,
@@ -620,7 +711,7 @@ impl Git {
         }
         let index = worktree.git_dir.join("index");
         let bytes = commit::read_index(&index)?;
-        let _reservation = commit::IndexLock::acquire(&index, &bytes)?;
+        let reservation = commit::IndexLock::acquire(&index, &bytes)?;
         let status = self
             .status(worktree, cancel)
             .map_err(|error| error.to_string())?;
@@ -636,6 +727,28 @@ impl Git {
             .map_err(|error| error.to_string())?;
         if self.read_recovery_record(worktree)? != record {
             return Err("The native recovery record changed again.".into());
+        }
+        if !review.hook_changes.is_empty()
+            && let Some(head) = &status.head
+        {
+            let parsed = Record::parse(record, worktree.object_format)?;
+            let (tree, _) = self.commit_shape(worktree, head, cancel)?;
+            match self.index_after_hook(worktree, &parsed, &tree, &bytes, cancel)? {
+                IndexAfterHook::Keep => {}
+                IndexAfterHook::Replace(temp) => {
+                    reservation.publish(&index, &bytes, &temp.path().join("index"))?;
+                }
+                IndexAfterHook::Foreign => {
+                    return Err(
+                        "The index changed after review. Refresh and inspect it again.".into(),
+                    );
+                }
+            }
+            fs::remove_file(worktree.git_dir.join(RECOVERY_MARKER))
+                .map_err(|_| "Could not clear the reviewed native recovery record.")?;
+            return Ok(LocalOutcome::Applied(
+                "Kept the commit as its hook left it. Working files stayed in place.".into(),
+            ));
         }
         fs::remove_file(worktree.git_dir.join(RECOVERY_MARKER))
             .map_err(|_| "Could not clear the reviewed native recovery record.")?;

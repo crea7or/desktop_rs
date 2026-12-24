@@ -1,7 +1,22 @@
 use super::*;
 use crate::controls::{Octicon, change_status_icon, checkbox, metrics, octicon, path_label};
-use desktop_core::{ChangeFilter, ConflictSide, DiffQuery, GitPath, Inspection};
+use desktop_core::{ChangeFilter, ChangeKey, ConflictSide, DiffQuery, GitPath, Inspection};
 use gpui::{KeyDownEvent, Modifiers, Point, ScrollStrategy, UniformListScrollHandle};
+use std::{collections::HashSet, rc::Rc};
+
+/// The changed files the list shows, and what they came from.
+pub(super) struct ChangedRows {
+    rows: Arc<[usize]>,
+    included: Arc<[bool]>,
+    /// Only some lines of the file are chosen.
+    partial: Arc<[bool]>,
+    hidden_included: usize,
+    inspection: Arc<Inspection>,
+    query: String,
+    filters: HashSet<ChangeFilter>,
+    revision: u64,
+    partials: HashSet<ChangeKey>,
+}
 
 pub(super) struct InspectionLists {
     changes: FocusHandle,
@@ -264,10 +279,10 @@ impl Shell {
         let mut focused = None;
         for change in &inspection.status.changes {
             if self.changes.matches(change, &query) {
-                if self.changes.highlighted.contains(&change.path) {
+                if self.changes.highlighted.contains(&change.key()) {
                     selected.push(change.clone());
                 }
-                if self.changes.focused.as_ref() == Some(&change.path) {
+                if self.changes.focused.as_ref() == Some(&change.key()) {
                     focused = Some(change);
                 }
             }
@@ -284,9 +299,9 @@ impl Shell {
     fn toggle_selected_change_inclusion(&mut self, changes: &[Change], cx: &mut Context<Self>) {
         let include = changes
             .iter()
-            .any(|change| !self.changes.includes(change) || self.has_partial(&change.path));
+            .any(|change| !self.changes.includes(change) || self.has_partial(&change.key()));
         for change in changes {
-            self.set_change_inclusion(change.path.clone(), include, cx);
+            self.set_change_inclusion(change.key(), include, cx);
         }
         cx.notify();
     }
@@ -341,7 +356,7 @@ impl Shell {
                     .status
                     .changes
                     .iter()
-                    .find(|change| self.changes.focused.as_ref() == Some(&change.path))
+                    .find(|change| self.changes.focused.as_ref() == Some(&change.key()))
                 {
                     self.change_file_actions(inspection, change, active, colors, cx)
                 } else {
@@ -675,17 +690,32 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let on_disk = match &target {
-            RowMenuTarget::HistoryFile(path) => self.inspection().is_some_and(|inspection| {
-                std::str::from_utf8(path.bytes())
-                    .is_ok_and(|path| inspection.worktree.root.join(path).exists())
-            }),
-            _ => true,
-        };
+        if let RowMenuTarget::HistoryFile(path) = &target
+            && let Some(inspection) = self.inspection()
+        {
+            let path = path.clone();
+            let file = std::str::from_utf8(path.bytes())
+                .ok()
+                .map(|path| inspection.worktree.root.join(path));
+            let worker = cx.background_spawn(async move { file.is_some_and(|file| file.exists()) });
+            cx.spawn(async move |weak, cx| {
+                let exists = worker.await;
+                let _ = weak.update(cx, |shell, cx| {
+                    if let Some(menu) = &mut shell.dialog.row_menu
+                        && matches!(&menu.target, RowMenuTarget::HistoryFile(shown) if *shown == path)
+                    {
+                        menu.on_disk = exists;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         self.dialog.row_menu = Some(RowMenu {
             target,
             position,
-            on_disk,
+            // Until the disk answers.
+            on_disk: true,
             folders_open: false,
         });
         self.open(Overlay::RowMenu, window, cx);
@@ -704,7 +734,7 @@ impl Shell {
 
     fn select_change(
         &mut self,
-        path: &GitPath,
+        key: &ChangeKey,
         modifiers: Modifiers,
         context: Option<Point<Pixels>>,
         window: &mut Window,
@@ -721,13 +751,13 @@ impl Shell {
             .status
             .changes
             .iter()
-            .find(|change| change.path == *path && self.changes.matches(change, &query))
+            .find(|change| change.key() == *key && self.changes.matches(change, &query))
         else {
             return;
         };
-        let already_focused = self.changes.focused.as_ref() == Some(path);
-        if context.is_some() && self.changes.highlighted.contains(path) {
-            self.changes.focused = Some(path.clone());
+        let already_focused = self.changes.focused.as_ref() == Some(key);
+        if context.is_some() && self.changes.highlighted.contains(key) {
+            self.changes.focused = Some(key.clone());
         } else {
             let visible = if modifiers.shift {
                 inspection
@@ -735,20 +765,26 @@ impl Shell {
                     .changes
                     .iter()
                     .filter(|change| self.changes.matches(change, &query))
-                    .map(|change| change.path.clone())
+                    .map(Change::key)
                     .collect()
             } else {
                 Vec::new()
             };
             self.changes.highlight(
-                path,
+                key,
                 &visible,
                 modifiers.shift,
                 modifiers.control || modifiers.platform,
             );
         }
         window.focus(&self.inspection_lists.changes, cx);
-        if !already_focused || self.review_query(cx).is_none() {
+        if self.changes.focused.as_ref() != Some(key) {
+            // The click took this row out of the selection.
+            self.sync_worktree_review(window, cx);
+        } else if !already_focused
+            || self.review_query(cx).is_none()
+            || self.diff.read(cx).needs_reload()
+        {
             self.open_review(
                 DiffQuery::Worktree {
                     head: inspection.status.head.clone(),
@@ -780,13 +816,13 @@ impl Shell {
             .visible(&inspection.status.changes, &query)
             .rows;
         let current = rows.iter().position(|index| {
-            self.changes.focused.as_ref() == Some(&inspection.status.changes[*index].path)
+            self.changes.focused.as_ref() == Some(&inspection.status.changes[*index].key())
         });
         let key = &event.keystroke;
         if wants_row_menu(event) {
             if let Some(index) = current.or_else(|| (!rows.is_empty()).then_some(0)) {
                 self.select_change(
-                    &inspection.status.changes[rows[index]].path,
+                    &inspection.status.changes[rows[index]].key(),
                     Modifiers::default(),
                     Some(point(px(18.), px(145.))),
                     window,
@@ -796,7 +832,7 @@ impl Shell {
         } else if key.key == "space" && (key.modifiers.control || key.modifiers.platform) {
             if let Some(row) = current {
                 self.select_change(
-                    &inspection.status.changes[rows[row]].path,
+                    &inspection.status.changes[rows[row]].key(),
                     key.modifiers,
                     None,
                     window,
@@ -810,7 +846,7 @@ impl Shell {
                     return;
                 }
                 let first = &inspection.status.changes[rows[0]];
-                self.select_change(&first.path, Modifiers::default(), None, window, cx);
+                self.select_change(&first.key(), Modifiers::default(), None, window, cx);
                 vec![first.clone()]
             } else {
                 selected
@@ -820,11 +856,11 @@ impl Shell {
             && (key.modifiers.control || key.modifiers.platform)
             && !rows.is_empty()
         {
-            let first = &inspection.status.changes[rows[current.unwrap_or(0)]].path;
+            let first = &inspection.status.changes[rows[current.unwrap_or(0)]].key();
             self.select_change(first, Modifiers::default(), None, window, cx);
             self.changes.highlighted = rows
                 .iter()
-                .map(|index| inspection.status.changes[*index].path.clone())
+                .map(|index| inspection.status.changes[*index].key())
                 .collect();
             cx.notify();
         } else if let Some(row) = navigation_row(key.key.as_str(), current, rows.len())
@@ -835,7 +871,7 @@ impl Shell {
                 && !key.modifiers.shift
                 && (key.modifiers.control || key.modifiers.platform)
             {
-                self.changes.focused = Some(change.path.clone());
+                self.changes.focused = Some(change.key());
                 self.open_review(
                     DiffQuery::Worktree {
                         head: inspection.status.head.clone(),
@@ -846,7 +882,7 @@ impl Shell {
                     cx,
                 );
             } else {
-                self.select_change(&change.path, key.modifiers, None, window, cx);
+                self.select_change(&change.key(), key.modifiers, None, window, cx);
             }
             self.inspection_lists
                 .change_scroll
@@ -897,17 +933,17 @@ impl Shell {
                     return;
                 }
                 let query = self.changes_filter.read(cx).value().to_lowercase();
-                let Some(path) = self.inspection().and_then(|inspection| {
+                let Some(key) = self.inspection().and_then(|inspection| {
                     inspection
                         .status
                         .changes
                         .iter()
                         .find(|change| self.changes.matches(change, &query))
-                        .map(|change| change.path.clone())
+                        .map(Change::key)
                 }) else {
                     return;
                 };
-                self.select_change(&path, Modifiers::default(), None, window, cx);
+                self.select_change(&key, Modifiers::default(), None, window, cx);
             }
             Tab::History => {
                 if !self.with_history(cx, |history, cx| history.select_default(window, cx)) {
@@ -936,6 +972,28 @@ impl Shell {
                 let files = self.change_view(inspection, active, colors, cx);
                 let review = if inspection.status.changes.is_empty() {
                     self.no_changes_view(inspection, active, colors, cx)
+                } else if self.changes.highlighted.len() > 1 {
+                    // Desktop shows no diff while several files are selected.
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            crate::controls::blankslate(
+                                "multiple-files-selected",
+                                crate::illustrations::paper_stack(),
+                                format!(
+                                    "{} files selected",
+                                    self.format_count(self.changes.highlighted.len())
+                                ),
+                                None,
+                                colors,
+                            )
+                            .w(px(360.)),
+                        )
+                        .into_any_element()
                 } else {
                     self.review_view()
                 };
@@ -1039,7 +1097,7 @@ impl Shell {
                                         active,
                                         colors,
                                         cx.listener(|this, _, window, cx| {
-                                            let path = this.inspection().and_then(|inspection| {
+                                            let key = this.inspection().and_then(|inspection| {
                                                 inspection
                                                     .status
                                                     .changes
@@ -1048,16 +1106,16 @@ impl Shell {
                                                         change.kind
                                                             == desktop_core::ChangeKind::Conflicted
                                                     })
-                                                    .map(|change| change.path.clone())
+                                                    .map(Change::key)
                                             });
-                                            if let Some(path) = path {
+                                            if let Some(key) = key {
                                                 this.run(Command::Changes, window, cx);
                                                 this.changes.filters.clear();
                                                 this.changes_filter.update(cx, |input, cx| {
                                                     input.set_value("", window, cx)
                                                 });
                                                 this.select_change(
-                                                    &path,
+                                                    &key,
                                                     Modifiers::default(),
                                                     None,
                                                     window,
@@ -1163,6 +1221,51 @@ impl Shell {
             .into_any_element()
     }
 
+    /// The rows the filter shows. Drawing takes them again until something they come from
+    /// changes.
+    fn changed_rows(&self, inspection: &Arc<Inspection>, query: &str) -> Rc<ChangedRows> {
+        let partials: HashSet<ChangeKey> = self
+            .active
+            .and_then(|id| self.local_partials.get(&id))
+            .into_iter()
+            .flatten()
+            .filter_map(|partial| partial.query.change().map(Change::key))
+            .collect();
+        let mut kept = self.changed_rows.borrow_mut();
+        if let Some(rows) = &*kept
+            && Arc::ptr_eq(&rows.inspection, inspection)
+            && rows.query == query
+            && rows.filters == self.changes.filters
+            && rows.revision == self.changes.revision()
+            && rows.partials == partials
+        {
+            return Rc::clone(rows);
+        }
+        let changes = &inspection.status.changes;
+        let view = self.changes.visible(changes, query);
+        let rows = Rc::new(ChangedRows {
+            included: view
+                .rows
+                .iter()
+                .map(|index| self.changes.includes(&changes[*index]))
+                .collect(),
+            partial: view
+                .rows
+                .iter()
+                .map(|index| !partials.is_empty() && partials.contains(&changes[*index].key()))
+                .collect(),
+            hidden_included: view.hidden_included,
+            rows: view.rows.into(),
+            inspection: Arc::clone(inspection),
+            query: query.to_owned(),
+            filters: self.changes.filters.clone(),
+            revision: self.changes.revision(),
+            partials,
+        });
+        *kept = Some(Rc::clone(&rows));
+        rows
+    }
+
     fn change_view(
         &self,
         inspection: &Arc<Inspection>,
@@ -1172,22 +1275,16 @@ impl Shell {
     ) -> gpui::AnyElement {
         let changes = &inspection.status.changes;
         let query = self.changes_filter.read(cx).value();
-        let view = self.changes.visible(changes, &query);
+        let view = self.changed_rows(inspection, &query);
         let hidden_included = view.hidden_included;
-        let filtered: Arc<[usize]> = view.rows.into();
+        let filtered = Arc::clone(&view.rows);
         let selected = self.changes.focused.clone();
         let count = filtered.len();
         let total = changes.len();
         let highlighted = self.changes.highlighted.clone();
-        let included: Arc<[bool]> = filtered
-            .iter()
-            .map(|index| self.changes.includes(&changes[*index]))
-            .collect();
+        let included = Arc::clone(&view.included);
         // Paths with only some lines chosen show Desktop's mixed box.
-        let partial_rows: Vec<bool> = filtered
-            .iter()
-            .map(|index| self.has_partial(&changes[*index].path))
-            .collect();
+        let partial_rows = Arc::clone(&view.partial);
         // As in Desktop, no changes count as all of them.
         let all_included = (count > 0 || total == 0)
             && included.iter().all(|included| *included)
@@ -1220,8 +1317,9 @@ impl Shell {
                                 let index = filtered[row];
                                 let change = &inspection.status.changes[index];
                                 let path = change.path.clone();
-                                let is_selected = highlighted.contains(&path);
-                                let is_selected = is_selected || selected.as_ref() == Some(&path);
+                                let key = change.key();
+                                let is_selected =
+                                    highlighted.contains(&key) || selected.as_ref() == Some(&key);
                                 // Desktop's selected row is blue while the list has focus.
                                 let is_active = is_selected && focused;
                                 let row_colors = if is_active {
@@ -1230,7 +1328,7 @@ impl Shell {
                                     colors
                                 };
                                 let label = format!("{} · {}", change.description(), path);
-                                let check_path = path.clone();
+                                let check_key = key.clone();
                                 let check_weak = weak.clone();
                                 // Desktop's mixed box: only some lines go into the commit.
                                 let partial = included[row] && partial_rows[row];
@@ -1253,7 +1351,7 @@ impl Shell {
                                                 && this.command_enabled(Command::Changes)
                                             {
                                                 this.set_change_inclusion(
-                                                    check_path.clone(),
+                                                    check_key.clone(),
                                                     !checked,
                                                     cx,
                                                 );
@@ -1264,7 +1362,7 @@ impl Shell {
                                 )
                                 .tab_stop(false)
                                 .when(is_active, |el| el.border_color(colors.button_text));
-                                let menu_path = path.clone();
+                                let menu_key = key.clone();
                                 let menu_weak = weak.clone();
                                 let click_weak = weak.clone();
                                 let review = crate::controls::row_frame(
@@ -1275,7 +1373,7 @@ impl Shell {
                                     move |event, window, cx| {
                                         let _ = click_weak.update(cx, |this, cx| {
                                             this.select_change(
-                                                &path,
+                                                &key,
                                                 event.modifiers(),
                                                 None,
                                                 window,
@@ -1289,7 +1387,7 @@ impl Shell {
                                     if active {
                                         let _ = menu_weak.update(cx, |this, cx| {
                                             this.select_change(
-                                                &menu_path,
+                                                &menu_key,
                                                 Modifiers::default(),
                                                 Some(event.position),
                                                 window,
@@ -1406,7 +1504,7 @@ impl Shell {
                                             .rows
                                         {
                                             this.set_change_inclusion(
-                                                inspection.status.changes[row].path.clone(),
+                                                inspection.status.changes[row].key(),
                                                 !all_included,
                                                 cx,
                                             );
@@ -1526,7 +1624,7 @@ impl Shell {
                         ("exclude-selected-files", "Exclude selected files", false),
                     ]
                     .map(|(id, label, include)| {
-                        let paths = paths.clone();
+                        let keys = selected.iter().map(Change::key).collect::<Vec<_>>();
                         self.inspection_action(
                             id,
                             label,
@@ -1538,8 +1636,8 @@ impl Shell {
                                 {
                                     return;
                                 }
-                                for path in &paths {
-                                    this.set_change_inclusion(path.clone(), include, cx);
+                                for key in &keys {
+                                    this.set_change_inclusion(key.clone(), include, cx);
                                 }
                                 cx.notify();
                             }),

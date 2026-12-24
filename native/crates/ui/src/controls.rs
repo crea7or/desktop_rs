@@ -845,6 +845,22 @@ fn toolbar_frame(
         )
 }
 
+/// What follows the pointer during a drag. GPUI draws it outside the window's content, so it
+/// takes no text style from there.
+pub(crate) fn drag_label(text: String, colors: Palette, cx: &App) -> Div {
+    div()
+        .font_family(gpui_component::Theme::global(cx).font_family.clone())
+        .text_color(colors.text)
+        .bg(colors.surface)
+        .border_1()
+        .border_color(colors.accent)
+        .rounded_md()
+        .px_2()
+        .py_1()
+        .type_small()
+        .child(text)
+}
+
 /// A borderless square button showing only an Octicon; `label` is its accessible name
 /// and tooltip.
 /// A tooltip in Desktop's small text.
@@ -1027,10 +1043,11 @@ pub(crate) fn ref_chip(
 pub(crate) fn blankslate(
     id: impl Into<ElementId>,
     image: std::sync::Arc<gpui::Image>,
-    title: &'static str,
+    title: impl Into<SharedString>,
     subtitle: Option<&'static str>,
     colors: Palette,
 ) -> Stateful<Div> {
+    let title = title.into();
     div()
         .id(id)
         .flex_none()
@@ -1043,7 +1060,7 @@ pub(crate) fn blankslate(
         .child(
             div()
                 .type_title()
-                .child(gpui::Text::new_inaccessible(title.into())),
+                .child(gpui::Text::new_inaccessible(title.clone())),
         )
         .when_some(subtitle, |slate, subtitle| {
             slate.child(
@@ -1054,7 +1071,7 @@ pub(crate) fn blankslate(
         })
         .aria_label(match subtitle {
             Some(subtitle) => format!("{title} {subtitle}"),
-            None => title.to_owned(),
+            None => title.to_string(),
         })
 }
 

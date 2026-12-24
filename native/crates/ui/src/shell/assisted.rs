@@ -81,7 +81,7 @@ impl Shell {
         status.changes.iter().filter(|change| self.changes.includes(change)).map(|change| {
             let partial = partials.and_then(|selections| {
                 selections.iter().find(|selection| {
-                    matches!(&selection.query, DiffQuery::Worktree { change: selected, .. } if selected.path == change.path)
+                    matches!(&selection.query, DiffQuery::Worktree { change: selected, .. } if selected.key() == change.key())
                 })
             }).cloned();
             AssistedSelectedPath { change: change.clone(), partial }

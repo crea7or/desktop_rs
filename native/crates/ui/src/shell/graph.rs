@@ -16,6 +16,7 @@ use desktop_core::{
 };
 use draw::RowDrawing;
 use gpui::{EventEmitter, KeyDownEvent, ScrollStrategy, UniformListScrollHandle};
+use std::rc::Rc;
 use std::{
     ops::Range,
     sync::Mutex,
@@ -80,6 +81,8 @@ struct RepositoryGraph {
     /// Commits' texts, `None` when Git could not give one.
     details: HashMap<ObjectId, Option<Arc<Commit>>>,
     details_read: Option<CancelToken>,
+    /// The last read failed. The next refresh or selection tries again, not every frame.
+    details_failed: bool,
     /// Merges whose message names a line the pointer is on.
     asked: Vec<ObjectId>,
     visible: Range<usize>,
@@ -116,6 +119,7 @@ pub(super) struct GraphPane {
     /// The line under the pointer.
     hovered: Option<Hovered>,
     list: FocusHandle,
+    labels: std::cell::RefCell<Option<KeptLabels>>,
     pub(super) context: GraphContext,
 }
 
@@ -124,6 +128,13 @@ struct Hovered {
     row: usize,
     /// The line's number, when the pointer is on one.
     line: Option<u32>,
+}
+
+/// The labels, and what they came from.
+struct KeptLabels {
+    inspection: Arc<Inspection>,
+    default: Option<String>,
+    labels: Rc<HashMap<ObjectId, Vec<Label>>>,
 }
 
 impl EventEmitter<GraphEvent> for GraphPane {}
@@ -319,6 +330,7 @@ impl GraphPane {
             shown: None,
             hovered: None,
             list: cx.focus_handle(),
+            labels: std::cell::RefCell::default(),
             context: GraphContext {
                 shown: false,
                 active: false,
@@ -378,6 +390,7 @@ impl GraphPane {
                     || seen.status.branch != inspection.status.branch
                     || seen.worktree != inspection.worktree;
                 graph.seen = Some(inspection.clone());
+                graph.details_failed = false;
                 changed.then_some(GraphRequest::Refresh)
             }
         };
@@ -661,6 +674,7 @@ impl GraphPane {
         graph.cursor = Some(row);
         graph.selected = Some(id);
         graph.show_column(row);
+        graph.details_failed = false;
         self.show_selected(cx);
         cx.notify();
     }
@@ -690,7 +704,7 @@ impl GraphPane {
         else {
             return;
         };
-        if graph.details_read.is_some() {
+        if graph.details_read.is_some() || graph.details_failed {
             return;
         }
         let visible = graph.visible.clone();
@@ -733,11 +747,15 @@ impl GraphPane {
                     return;
                 };
                 graph.details_read = None;
+                let Ok(commits) = commits else {
+                    graph.details_failed = true;
+                    cx.notify();
+                    return;
+                };
                 // What Git did not return is not asked for again.
                 graph.details.extend(ids.into_iter().map(|id| (id, None)));
                 graph.details.extend(
                     commits
-                        .unwrap_or_default()
                         .into_iter()
                         .map(|commit| (commit.id.clone(), Some(Arc::new(commit)))),
                 );
@@ -772,15 +790,22 @@ impl GraphPane {
     }
 
     /// Branch and tag labels by commit.
-    fn labels(&self) -> HashMap<ObjectId, Vec<Label>> {
-        let mut labels = HashMap::<ObjectId, Vec<(u8, Label)>>::new();
+    fn labels(&self) -> Rc<HashMap<ObjectId, Vec<Label>>> {
         let Some(inspection) = &self.context.inspection else {
-            return HashMap::new();
+            return Rc::default();
         };
         let default = self
             .graph()
             .and_then(|graph| graph.tips.as_ref())
             .and_then(|tips| tips.default.as_deref());
+        let mut kept = self.labels.borrow_mut();
+        if let Some(kept) = &*kept
+            && Arc::ptr_eq(&kept.inspection, inspection)
+            && kept.default.as_deref() == default
+        {
+            return Rc::clone(&kept.labels);
+        }
+        let mut labels = HashMap::<ObjectId, Vec<(u8, Label)>>::new();
         for reference in &inspection.refs {
             if reference.symbolic_target.is_some() {
                 continue;
@@ -810,13 +835,21 @@ impl GraphPane {
                 ));
             }
         }
+        let labels = Rc::new(
+            labels
+                .into_iter()
+                .map(|(commit, mut labels)| {
+                    labels.sort_by_key(|(rank, _)| *rank);
+                    (commit, labels.into_iter().map(|(_, label)| label).collect())
+                })
+                .collect(),
+        );
+        *kept = Some(KeptLabels {
+            inspection: Arc::clone(inspection),
+            default: default.map(str::to_owned),
+            labels: Rc::clone(&labels),
+        });
         labels
-            .into_iter()
-            .map(|(commit, mut labels)| {
-                labels.sort_by_key(|(rank, _)| *rank);
-                (commit, labels.into_iter().map(|(_, label)| label).collect())
-            })
-            .collect()
     }
 
     fn filter_view(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -1715,5 +1748,34 @@ mod tests {
         assert_eq!(commit_count(1), "1 commit");
         assert_eq!(commit_count(1_234_567), "1,234,567 commits");
         assert_eq!(commit_count(999), "999 commits");
+    }
+
+    #[gpui::test]
+    async fn commit_texts_are_read_again_after_a_failure(cx: &mut TestAppContext) {
+        let (shell, mut view) = opened(cx).await;
+        crate::demo::GRAPH_COMMITS_FAIL.set(true);
+        view.dispatch_action(ShowGraph);
+        for _ in 0..3 {
+            draw(&mut view);
+            view.run_until_parked();
+        }
+        let state = |shell: &Entity<Shell>, view: &mut VisualTestContext| {
+            shell.update_in(view, |shell, _, cx| {
+                let graph = shell.graph.read(cx).graph().unwrap();
+                (graph.details_failed, graph.details.len())
+            })
+        };
+        // Nothing is taken for missing, and frames do not ask again.
+        assert_eq!(state(&shell, &mut view), (true, 0));
+        crate::demo::GRAPH_COMMITS_FAIL.set(false);
+        draw(&mut view);
+        view.run_until_parked();
+        assert_eq!(state(&shell, &mut view), (true, 0));
+        shell.update_in(&mut view, |shell, window, cx| shell.refresh(window, cx));
+        for _ in 0..3 {
+            view.run_until_parked();
+            draw(&mut view);
+        }
+        assert_eq!(state(&shell, &mut view), (false, 4));
     }
 }

@@ -108,8 +108,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        self.settings.copilot_app_executable = path.clone();
-        self.queue_save(window, cx);
+        // Only Save keeps the path.
         self.launch_external_tool(desktop_core::ToolLaunch::Copilot(path), window, cx);
     }
 

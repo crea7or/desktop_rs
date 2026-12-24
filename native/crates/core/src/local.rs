@@ -13,6 +13,9 @@ pub struct CreateRepository {
     pub description: String,
     pub ignore_rules: String,
     pub license: Option<LicenseTemplate>,
+    /// Desktop's `.gitattributes` and "Initial commit". Only for a new folder, whose files are
+    /// all from here; the files of an existing folder are never committed unasked.
+    pub initial_commit: bool,
 }
 
 pub enum LicenseTemplate {
@@ -317,6 +320,8 @@ pub struct RecoveryReview {
     pub blocking_reason: Option<String>,
     pub can_release_lock: bool,
     pub can_rollback_assisted: bool,
+    /// What a commit hook changed after the app prepared the commit.
+    pub hook_changes: Vec<GitPath>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

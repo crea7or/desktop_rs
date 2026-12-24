@@ -101,6 +101,8 @@ impl Shell {
             description: String::new(),
             ignore_rules: String::new(),
             license: None,
+            // Making the first commit is a step of the tutorial.
+            initial_commit: false,
         };
         let worker =
             cx.background_spawn(
@@ -111,7 +113,7 @@ impl Shell {
             let _ = weak.update_in(cx, |shell, window, cx| {
                 shell.local_task.take();
                 match result {
-                    Ok(row) => {
+                    Ok((row, _)) => {
                         let id = row.id;
                         shell.settings.github_tutorial = Some(GitHubTutorial::new(id));
                         shell.remember_registration(row);

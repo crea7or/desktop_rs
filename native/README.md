@@ -32,7 +32,7 @@ On Windows, the commit summary and description are checked with the system dicti
 
 Commit review displays when Git will sign with its configured signer. The app checks the policy again before starting the commit. Credential entry belongs to the configured signer.
 
-The repository toolbar offers **Fetch**, **Pull**, and **Push** for direct HTTPS, SSH and local bare endpoints with standard branch tracking. It shows upstream divergence and reports object transfer progress when Git supplies it. Each one checks the branch and destination, then starts at once. Only a force push asks for confirmation, which **Options ▸ Prompts** can turn off. Pull requires a clean worktree and a fast-forward. For an unpublished branch, use **Publish branch** to create its upstream.
+The repository toolbar offers **Fetch**, **Pull**, and **Push** for direct HTTPS, SSH and local bare endpoints with standard branch tracking. It shows upstream divergence and reports object transfer progress when Git supplies it. Each one checks the branch and destination, then starts at once. Only a force push asks for confirmation, which **Options ▸ Prompts** can turn off. Pull requires a clean worktree. It merges when the branches have diverged, unless `pull.rebase` or `pull.ff` in your Git configuration says otherwise. For an unpublished branch, use **Publish branch** to create its upstream.
 
 **Repository ▸ Repository settings… ▸ Remote** shows sanitized addresses and cached upstream state. It provides reviewed configuration edits, fetch with optional pruning and Push to a selected remote. Background fetch and Push after commit are off by default and can be enabled per registration. Open the branch picker to work with cached tracking branches and publish a local tag. Removing a remote from the client and deleting a server branch are separate actions.
 
@@ -109,7 +109,7 @@ The Windows UI Automation smoke runs against the extracted debug executable from
 
 ## Controls
 
-Tab and Shift+Tab move between controls. Enter or Space activates a focused button. Alt+A opens the in-window menu. On Windows, Ctrl+Shift+P opens the repository picker, Ctrl+O opens the folder picker, Ctrl+, opens Options, Ctrl+1, Ctrl+2 and Ctrl+3 switch views, and F5 refreshes the repository. After clicking the splitter, Left and Right resize the sidebar. Escape cancels an in-window picker or dialog and restores focus. Ctrl+Enter commits a nonempty draft once composition is complete.
+Tab and Shift+Tab move between controls. Enter or Space activates a focused button. Alt+A opens the in-window menu. On Windows, Ctrl+T opens the repository picker, Ctrl+P pushes, Ctrl+Shift+P pulls, Ctrl+O opens the folder picker, Ctrl+, opens Options, Ctrl+1, Ctrl+2 and Ctrl+3 switch views, and F5 refreshes the repository. After clicking the splitter, Left and Right resize the sidebar. Escape cancels an in-window picker or dialog and restores focus. Ctrl+Enter commits a nonempty draft once composition is complete.
 
 GPUI owns windowing, rendering, accessibility and command dispatch. GPUI Component supplies retained text editing, selections, IME protocol, undo, spelling hooks, a spinner and tooltips. The shell owns command admission, picker selection, and confirmation rules. [Third-party and asset provenance](THIRD-PARTY.md)
 

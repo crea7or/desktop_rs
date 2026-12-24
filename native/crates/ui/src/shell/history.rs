@@ -17,13 +17,12 @@ use desktop_core::{
     HistoryPage, HistoryReadError, Inspection,
 };
 use gpui::{
-    EventEmitter, KeyDownEvent, Modifiers, Point, ScrollHandle, ScrollStrategy,
-    UniformListScrollHandle, WeakEntity,
+    EventEmitter, KeyDownEvent, Modifiers, Point, ScrollStrategy, UniformListScrollHandle,
+    WeakEntity,
 };
 use std::collections::BTreeSet;
 
 const MAX_SELECTED_COMMITS: usize = 500;
-const MAX_HISTORY_FILES: usize = 100;
 
 /// Bounds of History's resizable changed-file list.
 pub(super) const COMMIT_FILES_MIN: f32 = 160.;
@@ -39,20 +38,16 @@ struct DraggedCommits {
 }
 
 impl Render for DraggedCommits {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .bg(self.colors.surface)
-            .border_1()
-            .border_color(self.colors.accent)
-            .rounded_md()
-            .px_2()
-            .py_1()
-            .type_small()
-            .child(if self.commits.len() == 1 {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::controls::drag_label(
+            if self.commits.len() == 1 {
                 format!("Commit {}", self.commits[0].short())
             } else {
                 format!("{} commits", self.commits.len())
-            })
+            },
+            self.colors,
+            cx,
+        )
     }
 }
 
@@ -165,7 +160,7 @@ pub(super) struct HistoryNavigation {
     avatar_read: Option<CancelToken>,
     /// Commit-list avatars by their address (see [`avatar_source`]); `None` while loading
     /// or when unavailable.
-    pub(super) avatars: std::collections::HashMap<String, Option<Arc<gpui::RenderImage>>>,
+    pub(super) avatars: Arc<HashMap<String, Option<Arc<gpui::RenderImage>>>>,
     avatar_batch: Option<CancelToken>,
 }
 
@@ -277,8 +272,10 @@ pub(super) struct HistoryLists {
     pub(super) commits: FocusHandle,
     pub(super) files: FocusHandle,
     commit_scroll: UniformListScrollHandle,
-    file_scroll: ScrollHandle,
+    file_scroll: UniformListScrollHandle,
 }
+
+type TagsByCommit = (Arc<Inspection>, Arc<HashMap<ObjectId, Vec<String>>>);
 
 pub(super) struct HistoryView {
     history: HistoryNavigation,
@@ -292,6 +289,8 @@ pub(super) struct HistoryView {
     /// The pointer x and width when a drag of the file-list splitter began.
     commit_files_drag: Option<(f32, f32)>,
     pub(super) lists: HistoryLists,
+    /// The tags by commit, and the inspection they are from.
+    tags: std::cell::RefCell<Option<TagsByCommit>>,
     diff: Entity<DiffView>,
     details: Entity<CommitDetails>,
     pub(super) context: HistoryContext,
@@ -333,8 +332,9 @@ impl HistoryView {
                 commits: cx.focus_handle(),
                 files: cx.focus_handle(),
                 commit_scroll: UniformListScrollHandle::new(),
-                file_scroll: ScrollHandle::new(),
+                file_scroll: UniformListScrollHandle::new(),
             },
+            tags: std::cell::RefCell::default(),
             diff,
             details: cx.new(|_| CommitDetails { history: weak }),
             context: HistoryContext {
@@ -683,14 +683,11 @@ impl HistoryView {
         let Some(Ok(paths)) = &self.commit_paths else {
             return;
         };
-        let count = paths.len().min(MAX_HISTORY_FILES);
+        let count = paths.len();
         let shown = self.review_query(cx);
-        let current = shown.as_ref().and_then(|query| {
-            paths
-                .iter()
-                .take(count)
-                .position(|change| &change.path == query.path())
-        });
+        let current = shown
+            .as_ref()
+            .and_then(|query| paths.iter().position(|change| &change.path == query.path()));
         if wants_row_menu(event) {
             if let Some(change) = paths.get(current.unwrap_or(0)) {
                 let path = change.path.clone();
@@ -708,11 +705,101 @@ impl HistoryView {
         {
             let path = paths[row].path.clone();
             self.open_commit_path(path, window, cx);
-            self.lists.file_scroll.scroll_to_item(row);
+            self.lists
+                .file_scroll
+                .scroll_to_item(row, ScrollStrategy::Nearest);
         } else {
             return;
         }
         cx.stop_propagation();
+    }
+
+    fn commit_file_rows(
+        &self,
+        range: std::ops::Range<usize>,
+        active: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let Some(Ok(paths)) = &self.commit_paths else {
+            return Vec::new();
+        };
+        let colors = self.context.colors;
+        let files_focused = self.lists.files.contains_focused(window, cx);
+        let reviewed_query = self.review_query(cx);
+        let reviewed_path = reviewed_query.as_ref().map(DiffQuery::path);
+        range
+            .filter_map(|index| Some((index, paths.get(index)?)))
+            .map(|(index, change)| {
+                let path = change.path.to_string();
+                let label = format!("{} · {}", change.description(), path);
+                let active_path = reviewed_path == Some(&change.path);
+                let review_path = change.path.clone();
+                let menu_path = change.path.clone();
+                // Desktop's committed-file row: path and status icon, selected
+                // in blue while the list has focus. Copy and compare live in
+                // the row's context menu.
+                let selected_focused = active_path && files_focused;
+                let row_colors = if selected_focused {
+                    colors.on_active_row()
+                } else {
+                    colors
+                };
+                crate::controls::row_frame(
+                    ("review-history-path", index),
+                    label,
+                    active,
+                    colors,
+                    cx.listener(move |this, _, window, cx| {
+                        window.focus(&this.lists.files, cx);
+                        this.open_commit_path(review_path.clone(), window, cx);
+                    }),
+                )
+                .tab_stop(false)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        if active && this.navigable() {
+                            window.focus(&this.lists.files, cx);
+                            this.open_commit_path(menu_path.clone(), window, cx);
+                            cx.emit(HistoryEvent::RowMenu(
+                                RowMenuTarget::HistoryFile(menu_path.clone()),
+                                event.position,
+                            ));
+                        }
+                    }),
+                )
+                .role(Role::ListItem)
+                .aria_selected(active_path)
+                .w_full()
+                .min_w_0()
+                .flex_none()
+                .h(px(crate::controls::metrics::LIST_ROW_HEIGHT))
+                .px(px(10.))
+                .py_0()
+                .gap(px(8.))
+                .rounded_none()
+                .border_0()
+                .bg(if selected_focused {
+                    colors.button
+                } else if active_path {
+                    colors.selected
+                } else {
+                    gpui::transparent_black()
+                })
+                .text_color(row_colors.text)
+                .when(!active_path, |row| {
+                    row.hover(|style| style.bg(colors.hover))
+                })
+                .child(
+                    crate::controls::path_label(&path, row_colors)
+                        .flex_1()
+                        .min_w_0(),
+                )
+                .child(crate::controls::change_status_icon(change, row_colors))
+                .into_any_element()
+            })
+            .collect()
     }
 
     pub(super) fn cancel_commit_details(&mut self, cx: &mut Context<Self>) {
@@ -800,7 +887,7 @@ impl HistoryView {
         }
         // Avatars outlive the page they were read for; unfinished reads are retried.
         let mut avatars = std::mem::take(&mut self.history.avatars);
-        avatars.retain(|_, image| image.is_some());
+        Arc::make_mut(&mut avatars).retain(|_, image| image.is_some());
         self.history = HistoryNavigation {
             avatars,
             ..HistoryNavigation::default()
@@ -841,12 +928,18 @@ impl HistoryView {
                 .map_or(0, |scan| scan.rows)
         });
         let mut wanted: Vec<(String, String)> = Vec::new();
-        for source in author.into_iter().chain(
-            history
-                .iter()
-                .flat_map(|page| (scanned..page.len()).filter_map(|row| page.get(row)))
-                .filter_map(|commit| self.avatar_source(&commit.author_email)),
-        ) {
+        let mut reached = scanned;
+        let rows = history.as_ref().map_or(0, LoadedHistory::len);
+        for (next, source) in
+            author
+                .map(|source| (scanned, source))
+                .into_iter()
+                .chain((scanned..rows).filter_map(|row| {
+                    let commit = history.as_ref()?.get(row)?;
+                    Some((row + 1, self.avatar_source(&commit.author_email)?))
+                }))
+        {
+            reached = next;
             if !self.history.avatars.contains_key(&source.1)
                 && !wanted.iter().any(|(_, url)| *url == source.1)
             {
@@ -856,23 +949,26 @@ impl HistoryView {
                 }
             }
         }
-        // A full batch may have stopped short of the end; the next call looks again.
-        if wanted.len() < BATCH
-            && let Some(history) = &history
-            && scanned < history.len()
+        // After a full batch the next call goes on from there.
+        if wanted.len() < BATCH {
+            reached = rows;
+        }
+        if let Some(history) = &history
+            && scanned < reached
         {
             self.history.avatar_scan = Some(AvatarScan {
                 commits: Arc::clone(&history.first.commits),
                 emails,
                 repository: repository.clone(),
-                rows: history.len(),
+                rows: reached,
             });
         }
         if wanted.is_empty() {
             return;
         }
+        let avatars = Arc::make_mut(&mut self.history.avatars);
         for (_, url) in &wanted {
-            self.history.avatars.insert(url.clone(), None);
+            avatars.insert(url.clone(), None);
         }
         let token = CancelToken::default();
         let read = token.clone();
@@ -899,7 +995,7 @@ impl HistoryView {
                     return;
                 }
                 shell.history.avatar_batch = None;
-                shell.history.avatars.extend(results);
+                Arc::make_mut(&mut shell.history.avatars).extend(results);
                 cx.notify();
             });
         })
@@ -1124,13 +1220,18 @@ impl HistoryView {
     }
 
     /// Tag names by the commit they point at.
-    fn tags(&self) -> HashMap<ObjectId, Vec<String>> {
-        let mut tags = HashMap::<ObjectId, Vec<String>>::new();
-        for reference in self
-            .inspection()
-            .iter()
-            .flat_map(|inspection| &inspection.refs)
+    fn tags(&self) -> Arc<HashMap<ObjectId, Vec<String>>> {
+        let Some(inspection) = self.inspection() else {
+            return Arc::default();
+        };
+        let mut kept = self.tags.borrow_mut();
+        if let Some((from, tags)) = &*kept
+            && Arc::ptr_eq(from, inspection)
         {
+            return Arc::clone(tags);
+        }
+        let mut tags = HashMap::<ObjectId, Vec<String>>::new();
+        for reference in &inspection.refs {
             if let (Some(commit), Some(tag)) = (
                 &reference.tag_commit,
                 reference.name.strip_prefix("refs/tags/"),
@@ -1138,6 +1239,8 @@ impl HistoryView {
                 tags.entry(commit.clone()).or_default().push(tag.to_owned());
             }
         }
+        let tags = Arc::new(tags);
+        *kept = Some((Arc::clone(inspection), Arc::clone(&tags)));
         tags
     }
 
@@ -1156,7 +1259,7 @@ impl HistoryView {
         // Drop targets show only during a drag, so they take no room otherwise.
         let dragging = cx.has_active_drag();
         let selected = self.history.selection.rows.clone();
-        let tags = Arc::new(self.tags());
+        let tags = self.tags();
         let can_navigate = active && self.history.task.is_none();
         let list_id = match self.comparison.as_ref().map(|comparison| comparison.side) {
             Some(ComparisonSide::Ahead) => "ahead-history",
@@ -1222,12 +1325,7 @@ impl HistoryView {
                     let offset = page.offset();
                     let cursor = self.history.selection.cursor;
                     let commits_focus = self.lists.commits.clone();
-                    let avatars: std::collections::HashMap<String, Arc<gpui::RenderImage>> = self
-                        .history
-                        .avatars
-                        .iter()
-                        .filter_map(|(url, image)| Some((url.clone(), image.clone()?)))
-                        .collect();
+                    let avatars = Arc::clone(&self.history.avatars);
                     let avatar_rule = (
                         self.context.author_avatars,
                         self.context.github_repository.clone(),
@@ -1305,7 +1403,7 @@ impl HistoryView {
                                 let people = avatar_users(commit);
                                 let avatar = avatar_stack(("avatars", index), &people, colors.background, |_, email| {
                                     avatar_source(email, avatar_rule.0, avatar_rule.1.as_ref())
-                                        .and_then(|(_, url)| avatars.get(&url).cloned())
+                                        .and_then(|(_, url)| avatars.get(&url).cloned().flatten())
                                 });
                                 let attribution = attribution(&people);
                                 let when = crate::time::display(&commit.authored_at, absolute_dates);
@@ -1527,7 +1625,7 @@ impl HistoryView {
             .first()
             .filter(|_| selected_count == 1)
             .and_then(|row| page.at(*row));
-        let tags = Arc::new(self.tags());
+        let tags = self.tags();
         let summary = div()
             .id("commit-details")
             .role(Role::Group)
@@ -1826,9 +1924,6 @@ impl HistoryView {
             });
         let show_files = self.history.selection.contiguous();
         let wide = window.viewport_size().width >= px(self.context.sidebar + 620.);
-        let reviewed_query = self.review_query(cx);
-        let reviewed_path = reviewed_query.as_ref().map(DiffQuery::path);
-        let files_focused = self.lists.files.contains_focused(window, cx);
         let files = div()
             .id("commit-files")
             .role(Role::List)
@@ -1900,93 +1995,20 @@ impl HistoryView {
                     .p(px(10.))
                     .child(text!("No files in commit"))
                     .into_any_element(),
-                Some(Ok(paths)) => div()
-                    .id("commit-file-rows")
-                    .min_h_0()
-                    .scroll_y()
-                    .track_scroll(&self.lists.file_scroll)
-                    .track_focus(&self.lists.files)
-                    .tab_stop(active)
-                    .on_key_down(cx.listener(Self::history_files_key))
-                    .children(paths.iter().take(MAX_HISTORY_FILES).enumerate().map(
-                        |(index, change)| {
-                            let path = change.path.to_string();
-                            let label = format!("{} · {}", change.description(), path);
-                            let active_path = reviewed_path == Some(&change.path);
-                            let review_path = change.path.clone();
-                            let menu_path = change.path.clone();
-                            // Desktop's committed-file row: path and status icon, selected
-                            // in blue while the list has focus. Copy and compare live in
-                            // the row's context menu.
-                            let selected_focused = active_path && files_focused;
-                            let row_colors = if selected_focused {
-                                colors.on_active_row()
-                            } else {
-                                colors
-                            };
-                            crate::controls::row_frame(
-                                ("review-history-path", index),
-                                label,
-                                active,
-                                colors,
-                                cx.listener(move |this, _, window, cx| {
-                                    window.focus(&this.lists.files, cx);
-                                    this.open_commit_path(review_path.clone(), window, cx);
-                                }),
-                            )
-                            .tab_stop(false)
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(
-                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
-                                        if active && this.navigable() {
-                                            window.focus(&this.lists.files, cx);
-                                            this.open_commit_path(menu_path.clone(), window, cx);
-                                            cx.emit(HistoryEvent::RowMenu(
-                                                RowMenuTarget::HistoryFile(menu_path.clone()),
-                                                event.position,
-                                            ));
-                                        }
-                                    },
-                                ),
-                            )
-                            .role(Role::ListItem)
-                            .aria_selected(active_path)
-                            .w_full()
-                            .min_w_0()
-                            .flex_none()
-                            .h(px(crate::controls::metrics::LIST_ROW_HEIGHT))
-                            .px(px(10.))
-                            .py_0()
-                            .gap(px(8.))
-                            .rounded_none()
-                            .border_0()
-                            .bg(if selected_focused {
-                                colors.button
-                            } else if active_path {
-                                colors.selected
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .text_color(row_colors.text)
-                            .when(!active_path, |row| {
-                                row.hover(|style| style.bg(colors.hover))
-                            })
-                            .child(
-                                crate::controls::path_label(&path, row_colors)
-                                    .flex_1()
-                                    .min_w_0(),
-                            )
-                            .child(crate::controls::change_status_icon(change, row_colors))
-                        },
-                    ))
-                    .when(paths.len() > MAX_HISTORY_FILES, |panel| {
-                        panel.child(text!(format!(
-                            "Showing {MAX_HISTORY_FILES} of {} files",
-                            paths.len()
-                        )))
-                    })
-                    .into_any_element(),
+                Some(Ok(paths)) => uniform_list(
+                    "commit-file-rows",
+                    paths.len(),
+                    cx.processor(move |history, range: std::ops::Range<usize>, window, cx| {
+                        history.commit_file_rows(range, active, window, cx)
+                    }),
+                )
+                .with_sizing_behavior(gpui::ListSizingBehavior::Infer)
+                .min_h_0()
+                .track_scroll(&self.lists.file_scroll)
+                .track_focus(&self.lists.files)
+                .tab_stop(active)
+                .on_key_down(cx.listener(Self::history_files_key))
+                .into_any_element(),
             });
         let details = div()
             .flex()
@@ -2849,5 +2871,49 @@ mod loaded_history_tests {
         // A page that does not follow starts over.
         history.push(page(0, 2));
         assert_eq!((history.offset(), history.len()), (0, 2));
+    }
+}
+
+#[cfg(test)]
+mod file_list_tests {
+    use super::*;
+    use crate::shell::tests::open;
+    use desktop_core::ChangeKind;
+
+    #[gpui::test]
+    async fn the_keyboard_reaches_every_file_of_a_commit(cx: &mut gpui::TestAppContext) {
+        let (shell, mut window) = open(cx).await;
+        shell.update_in(&mut window, |shell, window, cx| {
+            shell.load(RepositoryId(1), window, cx)
+        });
+        window.run_until_parked();
+        window.dispatch_action(ShowHistory);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        shell.update_in(&mut window, |shell, window, cx| {
+            shell.history.update(cx, |history, cx| {
+                history.history.selection.select(0, false, false);
+                let files = (0..101).map(|index| Change {
+                    path: GitPath::new(format!("file-{index:03}").into_bytes()),
+                    original: None,
+                    kind: ChangeKind::Tracked,
+                    index: b'.',
+                    worktree: b'M',
+                    submodule: None,
+                });
+                history.commit_paths = Some(Ok(files.collect()));
+                window.focus(&history.lists.files, cx);
+                let end = KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse("end").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                history.history_files_key(&end, window, cx);
+                let query = history.review_query(cx).unwrap();
+                assert_eq!(query.path().bytes(), b"file-100");
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
     }
 }

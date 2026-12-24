@@ -365,11 +365,12 @@ pub trait LocalWrites: Send + Sync {
         Err("The commit selection could not be captured.".into())
     }
 
+    /// Creates a repository. The text says what the user still has to do, if anything.
     fn create_local(
         &self,
         _request: crate::CreateRepository,
         _cancel: &CancelToken,
-    ) -> Result<Registration, crate::ServiceError> {
+    ) -> Result<(Registration, Option<String>), crate::ServiceError> {
         Err(crate::ServiceError::unavailable(
             "Repository creation is unavailable.",
         ))
@@ -637,6 +638,14 @@ pub enum DiffQuery {
 }
 
 impl DiffQuery {
+    /// The working change this shows, when it shows one.
+    pub fn change(&self) -> Option<&Change> {
+        match self {
+            Self::Worktree { change, .. } | Self::Staged { change, .. } => Some(change),
+            _ => None,
+        }
+    }
+
     pub fn path(&self) -> &GitPath {
         match self {
             Self::Worktree { change, .. } | Self::Staged { change, .. } => &change.path,
@@ -743,7 +752,7 @@ impl fmt::Display for GitPath {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChangeKind {
     Tracked,
     Renamed,
@@ -751,7 +760,7 @@ pub enum ChangeKind {
     Untracked,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Change {
     pub path: GitPath,
     pub original: Option<GitPath>,
@@ -761,7 +770,21 @@ pub struct Change {
     pub submodule: Option<[u8; 4]>,
 }
 
+/// What tells one status record from another. A staged deletion and a new file can share a path.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ChangeKey {
+    pub path: GitPath,
+    pub untracked: bool,
+}
+
 impl Change {
+    pub fn key(&self) -> ChangeKey {
+        ChangeKey {
+            path: self.path.clone(),
+            untracked: self.kind == ChangeKind::Untracked,
+        }
+    }
+
     pub fn is_staged(&self) -> bool {
         self.kind != ChangeKind::Untracked && self.index != b'.'
     }
@@ -803,32 +826,61 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn overlaps_staging(&self, path: &GitPath) -> bool {
-        fn overlaps(first: &[u8], second: &[u8]) -> bool {
-            first == second
-                || first
-                    .strip_prefix(second)
-                    .is_some_and(|rest| rest.starts_with(b"/"))
-                || second
-                    .strip_prefix(first)
-                    .is_some_and(|rest| rest.starts_with(b"/"))
-        }
-
-        let overlaps_path = |other: &GitPath| {
-            if cfg!(windows) {
-                let path = String::from_utf8_lossy(path.bytes()).to_lowercase();
-                let other = String::from_utf8_lossy(other.bytes()).to_lowercase();
-                overlaps(path.as_bytes(), other.as_bytes())
-            } else {
-                overlaps(path.bytes(), other.bytes())
-            }
-        };
-        self.changes
+    /// The staged paths, prepared for many comparisons.
+    pub fn staged_paths(&self) -> StagedPaths {
+        let mut staged = StagedPaths::default();
+        for path in self
+            .changes
             .iter()
             .filter(|change| change.is_staged())
-            .any(|change| {
-                overlaps_path(&change.path) || change.original.as_ref().is_some_and(overlaps_path)
-            })
+            .flat_map(|change| std::iter::once(&change.path).chain(&change.original))
+        {
+            let path = StagedPaths::comparable(path);
+            for folder in StagedPaths::folders(&path) {
+                staged.folders.insert(folder.to_vec());
+            }
+            staged.paths.insert(path);
+        }
+        staged
+    }
+}
+
+/// See [`Status::staged_paths`]. Windows ignores case in paths.
+#[derive(Default)]
+pub struct StagedPaths {
+    paths: std::collections::HashSet<Vec<u8>>,
+    /// Every folder above one of them.
+    folders: std::collections::HashSet<Vec<u8>>,
+}
+
+impl StagedPaths {
+    fn comparable(path: &GitPath) -> Vec<u8> {
+        if cfg!(windows) {
+            String::from_utf8_lossy(path.bytes())
+                .to_lowercase()
+                .into_bytes()
+        } else {
+            path.bytes().to_vec()
+        }
+    }
+
+    fn folders(path: &[u8]) -> impl Iterator<Item = &[u8]> {
+        path.iter()
+            .enumerate()
+            .filter(|(_, byte)| **byte == b'/')
+            .map(|(end, _)| &path[..end])
+    }
+
+    /// Whether a path is staged, lies in a folder with a staged file's name, or is a folder
+    /// with a staged file in it.
+    pub fn overlaps(&self, path: &GitPath) -> bool {
+        if self.paths.is_empty() {
+            return false;
+        }
+        let path = Self::comparable(path);
+        self.paths.contains(&path)
+            || self.folders.contains(&path)
+            || Self::folders(&path).any(|folder| self.paths.contains(folder))
     }
 }
 

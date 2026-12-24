@@ -16,8 +16,9 @@ pub(super) struct StashListing {
     files: Option<Result<Vec<desktop_core::StashFile>, String>>,
 }
 
-/// The new repository's folder: `name` inside `parent`, or `parent` itself without a name.
-/// A new folder's name is cleaned as Desktop cleans it; an existing folder's name is kept,
+/// The new repository's folder: `name` inside `parent`, or for an existing folder without a
+/// name, `parent` itself. A new folder's name is cleaned as Desktop cleans it
+/// (`safeDirectoryName`); an existing folder's name is kept,
 /// and refused when it would lead anywhere but directly inside `parent`.
 pub(super) fn repository_destination(
     parent: &str,
@@ -30,17 +31,17 @@ pub(super) fn repository_destination(
         return Err("Choose an absolute local path.");
     }
     if name.is_empty() {
-        return Ok(parent.to_owned());
+        return if existing {
+            Ok(parent.to_owned())
+        } else {
+            Err("Enter a name for the repository.")
+        };
     }
-    let name = if existing {
+    let name = if existing || !cfg!(windows) {
         name.to_owned()
     } else {
-        name.chars()
-            .map(|c| match c {
-                'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '.' | '-' => c,
-                _ => '-',
-            })
-            .collect()
+        name.trim_end()
+            .replace(['<', '>', ':', '"', '|', '?', '*'], "-")
     };
     let mut components = Path::new(&name).components();
     let single = matches!(
@@ -285,8 +286,23 @@ impl Shell {
                             )),
                         ))
                     })
+                    .when(!review.hook_changes.is_empty(), |panel| {
+                        const SHOWN: usize = 20;
+                        let paths = &review.hook_changes;
+                        let mut list = paths.iter().take(SHOWN).map(|path| path.to_string()).collect::<Vec<_>>().join("\n");
+                        if paths.len() > SHOWN {
+                            list.push_str(&format!("\nand {} more", paths.len() - SHOWN));
+                        }
+                        panel.child(text!(format!(
+                            "The commit was made, but it differs from what you selected. A commit hook usually does this. Changed files:\n{list}"
+                        )))
+                    })
                     .when(review.blocking_reason.is_none(), |panel| panel
-                        .child(text!("Git history and the index are consistent with the recovery record."))
+                        .child(text!(if review.hook_changes.is_empty() {
+                            "Git history and the index are consistent with the recovery record."
+                        } else {
+                            "You can keep this commit. Its files will no longer show as staged, unless you had staged other changes."
+                        }))
                         .child(button("acknowledge-recovery", "Clear resolved record…", true, colors,
                             cx.listener(move |this, _, window, cx| this.confirm_local(
                                 LocalAction::ClearRecovery(record.clone()),
@@ -574,6 +590,7 @@ impl Shell {
                 .to_owned(),
             ignore_rules: self.create_extras.ignore.read(cx).value().to_string(),
             license,
+            initial_commit: !self.create_in_existing,
         };
         self.dismiss(window, cx);
         self.notice = Some("Creating local repository…".into());
@@ -586,11 +603,15 @@ impl Shell {
             let _ = weak.update_in(cx, |shell, window, cx| {
                 shell.local_task.take();
                 match result {
-                    Ok(registration) => {
+                    Ok((registration, remaining)) => {
                         let id = registration.id;
                         shell.remember_registration(registration);
                         shell.load(id, window, cx);
-                        shell.notice = Some("Created local repository.".into());
+                        shell.notice = Some(
+                            remaining
+                                .unwrap_or_else(|| "Created local repository.".into())
+                                .into(),
+                        );
                     }
                     Err(message) => shell.notify_error(message),
                 }
@@ -683,6 +704,17 @@ impl Shell {
         }
     }
 
+    /// Whether the commit form names this author. An amend keeps the commit's own author.
+    pub(super) fn shows_author(
+        &self,
+        repository: RepositoryId,
+        author: &desktop_core::IdentityPerson,
+    ) -> bool {
+        self.commit_author
+            .as_ref()
+            .is_some_and(|(id, person)| *id == repository && person.as_ref() == Some(author))
+    }
+
     /// Reads who the next commit will be authored as, for the avatar beside the summary.
     pub(super) fn request_commit_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab != Tab::Changes || self.commit_author_pending || self.activity().busy() {
@@ -695,6 +727,7 @@ impl Shell {
             .commit_author
             .as_ref()
             .is_some_and(|(author, _)| *author == id)
+            && !self.commit_author_stale
         {
             return;
         }
@@ -707,6 +740,7 @@ impl Shell {
         let expected = inspection.status.clone();
         let service = access.service.clone();
         self.commit_author_pending = true;
+        self.commit_author_stale = false;
         let read = cx.background_spawn(async move {
             service.commit_attribution(&registration, &expected, false, &CancelToken::default())
         });
@@ -766,6 +800,50 @@ impl Shell {
             .collect()
     }
 
+    /// Desktop's summary for a commit of one file, used while none is typed.
+    pub(super) fn default_summary(&self) -> Option<String> {
+        let tutorial = self
+            .settings
+            .github_tutorial
+            .as_ref()
+            .is_some_and(|tutorial| Some(tutorial.worktree) == self.active);
+        if tutorial {
+            return None;
+        }
+        let changes = &self.inspection()?.status.changes;
+        let mut included = changes
+            .iter()
+            .filter(|change| self.changes.includes(change));
+        let (Some(change), None) = (included.next(), included.next()) else {
+            return None;
+        };
+        let either = |code| change.index == code || change.worktree == code;
+        let verb = if change.kind == ChangeKind::Untracked {
+            "Create"
+        } else if either(b'D') {
+            "Delete"
+        } else if either(b'A') {
+            "Create"
+        } else {
+            "Update"
+        };
+        let path = change.path.to_string();
+        Some(format!(
+            "{verb} {}",
+            path.rsplit('/').next().unwrap_or(&path)
+        ))
+    }
+
+    /// The summary a commit of the selected files gets.
+    pub(super) fn effective_summary(&self, cx: &App) -> Option<String> {
+        let typed = self.draft(cx).summary.read(cx).value();
+        if typed.trim().is_empty() {
+            self.default_summary()
+        } else {
+            Some(typed.to_string())
+        }
+    }
+
     pub(super) fn preview_local_commit(
         &mut self,
         scope: CommitScope,
@@ -778,11 +856,19 @@ impl Shell {
         if self.draft(cx).coauthors.read(cx).is_composing()
             || self.draft(cx).summary.read(cx).is_composing()
             || self.draft(cx).description.read(cx).is_composing()
-            || self.draft(cx).summary.read(cx).value().trim().is_empty()
         {
             return;
         }
-        let summary = self.draft(cx).summary.read(cx).value().to_string();
+        // The default names the selected file, which the staged commits may not hold.
+        let summary = if scope == CommitScope::Working {
+            self.effective_summary(cx)
+        } else {
+            let typed = self.draft(cx).summary.read(cx).value();
+            (!typed.trim().is_empty()).then(|| typed.to_string())
+        };
+        let Some(summary) = summary else {
+            return;
+        };
         let body = self.draft(cx).description.read(cx).value().to_string();
         let authors = self.draft(cx).coauthors.read(cx).value().to_string();
         let mut coauthors = Vec::new();
@@ -828,11 +914,10 @@ impl Shell {
             )
         } else {
             let preserve = scope == CommitScope::PreserveStaged;
+            let staged = inspection.status.staged_paths();
             let included = |change: &Change| {
                 self.changes.includes(change)
-                    && (!preserve
-                        || (!change.is_staged()
-                            && !inspection.status.overlaps_staging(&change.path)))
+                    && (!preserve || (!change.is_staged() && !staged.overlaps(&change.path)))
             };
             let partial: Vec<_> = self
                 .active
@@ -840,7 +925,9 @@ impl Shell {
                 .into_iter()
                 .flatten()
                 .filter(|selection| match &selection.query {
-                    DiffQuery::Worktree { change, .. } => included(change),
+                    DiffQuery::Worktree { change, .. } => {
+                        included(change) && inspection.status.changes.contains(change)
+                    }
                     _ => false,
                 })
                 .cloned()
@@ -853,7 +940,7 @@ impl Shell {
                     included(change)
                         && !partial
                             .iter()
-                            .any(|selection| change.path == *selection.query.path())
+                            .any(|selection| selection.query.change() == Some(*change))
                 })
                 .cloned()
                 .collect();
@@ -1065,7 +1152,24 @@ impl Shell {
                                 }
                             }
                             shell.notice = None;
-                            if shell.commits_without_review(&request.action, hides) {
+                            // The form promised an author. Another one needs a look first.
+                            let mut promised = true;
+                            if let LocalAction::Commit(intent) = &request.action
+                                && !intent.amend
+                                && let Some(review) = &intent.attribution
+                            {
+                                promised = shell.shows_author(registration.id, &review.author);
+                                if !promised {
+                                    if shell.commit_author.as_ref().is_some_and(|(_, person)| person.is_some()) {
+                                        detail.push_str("\n\nThe author changed since the form showed it. Check it before committing.");
+                                    }
+                                    shell.commit_author = Some((
+                                        registration.id,
+                                        Some(review.author.clone()).filter(|person| person.is_valid()),
+                                    ));
+                                }
+                            }
+                            if promised && shell.commits_without_review(&request.action, hides) {
                                 shell.execute_local_request(registration, request, window, cx);
                             } else {
                                 shell.show_local_confirmation(
@@ -1585,24 +1689,78 @@ impl Shell {
     /// a diff showing that path follows.
     pub(super) fn set_change_inclusion(
         &mut self,
-        path: desktop_core::GitPath,
+        key: desktop_core::ChangeKey,
         include: bool,
         cx: &mut Context<Self>,
     ) {
-        self.changes.include(path.clone(), include);
-        self.forget_partial(&path);
-        if self.review_query(cx).is_some_and(|query| {
-            matches!(query, DiffQuery::Worktree { .. }) && query.path() == &path
-        }) {
+        self.changes.include(key.clone(), include);
+        self.forget_partial(&key);
+        if self.review_query(cx).is_some_and(
+            |query| matches!(query, DiffQuery::Worktree { change, .. } if change.key() == key),
+        ) {
             self.seed_review_inclusion(cx);
         }
     }
 
-    fn forget_partial(&mut self, path: &desktop_core::GitPath) {
+    /// Lines chosen for a change that is gone go with it. When the change is another one now,
+    /// or the branch moved, the lines mean nothing any more: the file stays out of the commit
+    /// until they are chosen again.
+    pub(super) fn reconcile_partials(
+        &mut self,
+        repository: RepositoryId,
+        status: &desktop_core::Status,
+    ) {
+        let Some(partials) = self.local_partials.get_mut(&repository) else {
+            return;
+        };
+        let mut outdated = Vec::new();
+        partials.retain(|partial| {
+            let DiffQuery::Worktree { head, change, .. } = &partial.query else {
+                return false;
+            };
+            if status.changes.contains(change) && *head == status.head {
+                return true;
+            }
+            let key = change.key();
+            if status.changes.iter().any(|change| change.key() == key) {
+                outdated.push(key);
+            }
+            false
+        });
+        if partials.is_empty() {
+            self.local_partials.remove(&repository);
+        }
+        if let Some(first) = outdated.first() {
+            self.notice = Some(
+                if outdated.len() == 1 {
+                    format!(
+                        "{} changed after you chose lines of it, so it is not included. Choose its lines again.",
+                        first.path
+                    )
+                } else {
+                    format!(
+                        "{} files changed after you chose lines of them, so they are not included. Choose their lines again.",
+                        outdated.len()
+                    )
+                }
+                .into(),
+            );
+        }
+        for key in outdated {
+            self.changes.include(key, false);
+        }
+    }
+
+    fn forget_partial(&mut self, key: &desktop_core::ChangeKey) {
         if let Some(id) = self.active
             && let Some(partials) = self.local_partials.get_mut(&id)
         {
-            partials.retain(|prior| prior.query.path() != path);
+            partials.retain(|prior| {
+                prior
+                    .query
+                    .change()
+                    .is_none_or(|change| change.key() != *key)
+            });
             if partials.is_empty() {
                 self.local_partials.remove(&id);
             }
@@ -1627,9 +1785,12 @@ impl Shell {
             .active
             .and_then(|id| self.local_partials.get(&id))
             .and_then(|partials| {
-                partials
-                    .iter()
-                    .find(|partial| partial.query.path() == &change.path)
+                partials.iter().find(|partial| {
+                    partial
+                        .query
+                        .change()
+                        .is_some_and(|chosen| chosen.key() == change.key())
+                })
             })
             .map(|partial| {
                 (partial.reviewed_patch == review.document.raw()).then(|| partial.lines.clone())
@@ -1637,11 +1798,14 @@ impl Shell {
         let included = match partial {
             Some(Some(lines)) => lines,
             Some(None) => {
-                // The file changed since its lines were chosen: Desktop starts over with
-                // the whole file.
-                self.forget_partial(&change.path);
-                notice = Some("The diff changed. Review line inclusion again.");
-                review.document.changed_lines().collect()
+                // The file changed since its lines were chosen. Taking the whole file instead
+                // would commit lines nobody chose.
+                self.forget_partial(&change.key());
+                self.changes.include(change.key(), false);
+                notice = Some(
+                    "This file changed after you chose lines of it. Choose them again to include it.",
+                );
+                std::collections::BTreeSet::new()
             }
             None if self.changes.includes(&change) => review.document.changed_lines().collect(),
             None => Default::default(),
@@ -1673,10 +1837,9 @@ impl Shell {
         let Some(review) = review else {
             return;
         };
-        self.forget_partial(&change.path);
+        self.forget_partial(&change.key());
         let included = &included;
-        self.changes
-            .include(change.path.clone(), !included.is_empty());
+        self.changes.include(change.key(), !included.is_empty());
         if !included.is_empty()
             && review
                 .document
@@ -1689,10 +1852,17 @@ impl Shell {
     }
 
     /// Whether only some lines of the path go into the next commit.
-    pub(super) fn has_partial(&self, path: &desktop_core::GitPath) -> bool {
+    pub(super) fn has_partial(&self, key: &desktop_core::ChangeKey) -> bool {
         self.active
             .and_then(|id| self.local_partials.get(&id))
-            .is_some_and(|partials| partials.iter().any(|partial| partial.query.path() == path))
+            .is_some_and(|partials| {
+                partials.iter().any(|partial| {
+                    partial
+                        .query
+                        .change()
+                        .is_some_and(|change| change.key() == *key)
+                })
+            })
     }
 
     pub(super) fn confirm_discard_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2084,7 +2254,7 @@ impl Shell {
             let tool = if matches!(tool, Tool::Editor) {
                 desktop_core::ToolLaunch::Editor {
                     tool: custom(vec![desktop_core::TARGET_PATH.into()]),
-                    file: self.changes.focused.clone(),
+                    file: self.changes.focused.as_ref().map(|key| key.path.clone()),
                 }
             } else {
                 desktop_core::ToolLaunch::Terminal(Some(custom(Vec::new())))

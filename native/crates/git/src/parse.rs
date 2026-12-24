@@ -143,7 +143,11 @@ pub fn status<'a>(
     if !saw_head || !saw_branch {
         return Err(Error::Malformed("status branch headers"));
     }
-    changes.sort_by(|left, right| left.path.bytes().cmp(right.path.bytes()));
+    // Desktop's order ignores case.
+    changes.sort_by_cached_key(|change| {
+        let path = change.path.bytes();
+        (String::from_utf8_lossy(path).to_lowercase(), path.to_vec())
+    });
     Ok(Status {
         branch,
         head,

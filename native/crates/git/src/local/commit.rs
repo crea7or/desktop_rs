@@ -2,8 +2,8 @@ use super::{RECOVERY_MARKER, Result, arguments, checked, object, read_limited, v
 use crate::{Git, review};
 use desktop_core::{
     CancelToken, Change, ChangeKind, CommitAttribution, CommitBasis, CommitIdentity, CommitIntent,
-    CommitReceipt, CommitSelection, DiffQuery, IdentityPerson, LocalOutcome, ObjectId, StagedBasis,
-    Status, WorkingIndex, Worktree,
+    CommitReceipt, CommitSelection, DiffQuery, GitPath, IdentityPerson, LocalOutcome, ObjectId,
+    StagedBasis, Status, WorkingIndex, Worktree,
 };
 
 mod assisted;
@@ -180,12 +180,11 @@ impl Git {
         paths: &[Change],
         cancel: &CancelToken,
     ) -> Result<CommitBasis> {
+        let current: HashSet<&Change> = expected.changes.iter().collect();
         let mut seen = HashSet::new();
         let mut files = Vec::with_capacity(paths.len());
         for change in paths {
-            if !expected.changes.contains(change)
-                || change.submodule.is_some()
-                || !seen.insert(&change.path)
+            if !current.contains(change) || change.submodule.is_some() || !seen.insert(&change.path)
             {
                 return Err("The selection contains an unsupported or stale path.".into());
             }
@@ -680,13 +679,40 @@ impl Git {
                 }
             }
             (Ok(status), Ok(())) if status.branch == expected.branch => {
-                let verified = status.head.as_ref().filter(|id| {
-                    self.commit_shape(worktree, id, &reconcile).is_ok_and(|(actual_tree, actual_parents)| {
-                        actual_tree == tree && actual_parents == parents
-                    })
+                let actual = status.head.as_ref().and_then(|id| {
+                    let (actual_tree, actual_parents) = self.commit_shape(worktree, id, &reconcile).ok()?;
+                    (actual_parents == parents).then_some((id, actual_tree))
                 });
-                if let Some(id) = verified {
-                    let publish = if let Some(preserved) = &preserved {
+                // Hooks edit the private index, and Git commits what they leave there. A tip
+                // with that very tree is this commit, as its hooks changed it.
+                let hooked = actual.as_ref().is_some_and(|(_, actual_tree)| {
+                    *actual_tree != tree
+                        && self.index_tree(worktree, &private, &reconcile).as_ref() == Ok(actual_tree)
+                });
+                let verified = actual
+                    .as_ref()
+                    .filter(|(_, actual_tree)| hooked || *actual_tree == tree);
+                if let Some((id, actual_tree)) = verified {
+                    let id = *id;
+                    // Without this list the commit still stands, but it is not pushed unseen.
+                    let unselected = if hooked {
+                        self.hook_additions(worktree, expected.head.as_ref(), &tree, actual_tree, &reconcile)
+                    } else {
+                        Ok(Vec::new())
+                    };
+                    let publish = if hooked && preserved.is_some() {
+                        match self.project_hooked_commit(
+                            worktree, expected.head.as_ref(), actual_tree, intent, &original, temp.path(), &reconcile,
+                        ) {
+                            Ok(path) => path,
+                            Err(error) => {
+                                return LocalOutcome::Inspect(format!(
+                                    "Saved commit {} locally. A commit hook changed it, and your staged changes could not be carried over. {error} The staged changes were left as they were.",
+                                    id.short()
+                                ));
+                            }
+                        }
+                    } else if let Some(preserved) = &preserved {
                         if self.staged_basis(worktree, Some(&private), &reconcile).as_ref() != Ok(&preserved.commit_index) {
                             let path = temp.keep();
                             return LocalOutcome::Inspect(format!(
@@ -699,10 +725,21 @@ impl Git {
                         private
                     };
                     if index_lock.publish(&index, &original, &publish).is_ok() && fs::remove_file(&marker).is_ok() {
-                        if !intent.amend {
+                        if !intent.amend && unselected.as_ref().is_ok_and(Vec::is_empty) {
                             *receipt = Some(CommitReceipt { branch: branch.into(), tip: id.clone() });
                         }
-                        LocalOutcome::Applied(format!("Saved commit {} locally.", id.short()))
+                        let saved = format!("Saved commit {} locally.", id.short());
+                        LocalOutcome::Applied(match unselected {
+                            _ if !hooked => saved,
+                            Ok(paths) if paths.is_empty() => {
+                                format!("{saved} A commit hook changed the selected files first.")
+                            }
+                            Ok(paths) => format!(
+                                "{saved} A commit hook also added changes you had not selected: {}. Review the commit before pushing it.",
+                                listed(&paths)
+                            ),
+                            Err(_) => format!("{saved} A commit hook changed it. Review the commit before pushing it."),
+                        })
                     } else {
                         LocalOutcome::Inspect(format!("Saved commit {} locally. Updating the working index failed. Inspect the staged paths before trying another action.", id.short()))
                     }
@@ -713,6 +750,120 @@ impl Git {
             (_, Err(error)) => LocalOutcome::Inspect(format!("{error} Commit outcome needs inspection. The index was preserved and no retry was attempted.")),
             _ => LocalOutcome::Inspect("Commit outcome needs inspection. The index was preserved and no retry was attempted.".into()),
         }
+    }
+
+    /// The tree Git would commit from this index.
+    pub(super) fn index_tree(
+        &self,
+        worktree: &Worktree,
+        index: &Path,
+        cancel: &CancelToken,
+    ) -> Result<ObjectId> {
+        let output = checked(self.local_command(
+            &worktree.root,
+            &arguments(&["write-tree"]),
+            Some(index),
+            None,
+            cancel,
+        )?)?;
+        object(&output.stdout, worktree)
+    }
+
+    /// The paths that differ between two trees; without a first one, all of the second.
+    pub(super) fn tree_changes(
+        &self,
+        worktree: &Worktree,
+        from: Option<&ObjectId>,
+        to: &ObjectId,
+        cancel: &CancelToken,
+    ) -> Result<Vec<GitPath>> {
+        let mut args = match from {
+            Some(from) => vec![
+                "diff-tree",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                "-r",
+                from.as_str(),
+            ],
+            None => vec!["ls-tree", "--name-only", "-z", "-r"],
+        };
+        args.push(to.as_str());
+        let bytes = self
+            .read(&worktree.root, "changed tree paths", &args, cancel)
+            .map_err(|error| error.to_string())?;
+        Ok(bytes
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(|path| GitPath::new(path.to_vec()))
+            .collect())
+    }
+
+    /// The paths a hook put into the commit that the prepared one did not touch.
+    fn hook_additions(
+        &self,
+        worktree: &Worktree,
+        head: Option<&ObjectId>,
+        prepared: &ObjectId,
+        actual: &ObjectId,
+        cancel: &CancelToken,
+    ) -> Result<Vec<GitPath>> {
+        let base = head
+            .map(|head| self.commit_shape(worktree, head, cancel))
+            .transpose()?
+            .map(|(tree, _)| tree);
+        let selected: HashSet<_> = self
+            .tree_changes(worktree, base.as_ref(), prepared, cancel)?
+            .into_iter()
+            .collect();
+        let mut added = self.tree_changes(worktree, Some(prepared), actual, cancel)?;
+        added.retain(|path| !selected.contains(path));
+        Ok(added)
+    }
+
+    /// Carries a commit changed by its hooks into a fresh copy of the staged index.
+    #[allow(clippy::too_many_arguments)]
+    fn project_hooked_commit(
+        &self,
+        worktree: &Worktree,
+        head: Option<&ObjectId>,
+        tree: &ObjectId,
+        intent: &CommitIntent,
+        original: &Option<Vec<u8>>,
+        directory: &Path,
+        cancel: &CancelToken,
+    ) -> Result<PathBuf> {
+        let CommitSelection::Working {
+            index: WorkingIndex::Preserve(Some(basis)),
+            ..
+        } = &intent.selection
+        else {
+            return Err("The staged contents were not reviewed.".into());
+        };
+        let head = head.ok_or("The branch had no commit to compare with.")?;
+        let (baseline, _) = self.commit_shape(worktree, head, cancel)?;
+        let mut affected = Vec::new();
+        for path in self.tree_changes(worktree, Some(&baseline), tree, cancel)? {
+            affected.extend_from_slice(path.bytes());
+            affected.push(0);
+        }
+        let projected = directory.join("hooked-index");
+        fs::write(
+            &projected,
+            original.as_deref().ok_or("The staged index disappeared.")?,
+        )
+        .map_err(|_| "Could not copy the staged index.")?;
+        self.project_working_commit(
+            worktree,
+            &directory.join("index"),
+            &projected,
+            basis,
+            &baseline,
+            tree,
+            &affected,
+            cancel,
+        )?;
+        Ok(projected)
     }
 
     fn prepare_commit(
@@ -866,10 +1017,11 @@ impl Git {
                 return Err("The initial index already contains staged files.".into());
             }
         }
+        let staged = expected.staged_paths();
         let mut selected = HashSet::new();
         let mut pathspec = Vec::new();
         for change in whole {
-            if preserve.is_some() && expected.overlaps_staging(&change.path) {
+            if preserve.is_some() && staged.overlaps(&change.path) {
                 return Err(
                     "A selected path overlaps staged changes. Exclude it and review again.".into(),
                 );
@@ -898,9 +1050,12 @@ impl Git {
                 || !expected.changes.contains(change)
                 || !selected.insert(change.path.clone())
             {
-                return Err("The selected lines or working path changed.".into());
+                return Err(format!(
+                    "{} changed after you chose lines of it. Choose them again.",
+                    change.path
+                ));
             }
-            if preserve.is_some() && expected.overlaps_staging(&change.path) {
+            if preserve.is_some() && staged.overlaps(&change.path) {
                 return Err(
                     "A selected diff overlaps staged changes. Exclude it and review again.".into(),
                 );
@@ -911,10 +1066,10 @@ impl Git {
             if review.selection_unavailable.is_some()
                 || review.document.raw() != partial.reviewed_patch
             {
-                return Err(
-                    "The selected diff changed. Review the refreshed lines before committing."
-                        .into(),
-                );
+                return Err(format!(
+                    "{} changed after you chose lines of it. Choose them again.",
+                    change.path
+                ));
             }
             let patch = review
                 .document
@@ -950,7 +1105,7 @@ impl Git {
             .stdout
             .split(|byte| *byte == 0)
             .filter(|path| !path.is_empty())
-            .any(|path| !selected.iter().any(|selected| selected.bytes() == path))
+            .any(|path| !selected.contains(&GitPath::new(path.to_vec())))
         {
             return Err("The prepared tree included paths outside the commit selection.".into());
         }
@@ -1171,6 +1326,21 @@ impl Git {
         )
         .map_err(|error| error.to_string())
     }
+}
+
+/// The first few paths, and how many more there are.
+pub(super) fn listed(paths: &[GitPath]) -> String {
+    const SHOWN: usize = 5;
+    let mut text = paths
+        .iter()
+        .take(SHOWN)
+        .map(GitPath::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > SHOWN {
+        text.push_str(&format!(" and {} more", paths.len() - SHOWN));
+    }
+    text
 }
 
 struct PreparedCommit {

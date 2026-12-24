@@ -206,12 +206,13 @@ impl Git {
             .collect())
     }
 
+    /// Creates a repository. The text says what the user still has to do, if anything.
     pub fn create_repository(
         &self,
         target: &Path,
         request: &CreateRepository,
         cancel: &CancelToken,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let parent = target
             .parent()
             .ok_or("Choose a new folder inside an existing directory.")?;
@@ -340,7 +341,32 @@ impl Git {
         if let Some(license) = license {
             write("LICENSE", license.as_bytes())?;
         }
-        Ok(())
+        if !request.initial_commit || request.existing_folder {
+            return Ok(None);
+        }
+        // Desktop's default.
+        write(
+            ".gitattributes",
+            b"# Auto detect text files and perform LF normalization\n* text=auto\n",
+        )?;
+        let run = |args: &[&str]| {
+            self.local_command(target, &arguments(args), None, None, cancel)
+                .and_then(checked)
+        };
+        let committed =
+            run(&["add", "--all"]).and_then(|_| run(&["commit", "--message", "Initial commit"]));
+        let Err(error) = committed else {
+            return Ok(None);
+        };
+        // A hook that runs after the commit can fail too.
+        if run(&["rev-parse", "--quiet", "--verify", "HEAD"]).is_ok() {
+            return Ok(None);
+        }
+        // Left staged, the files would be in the way of an ordinary commit.
+        let _ = run(&["read-tree", "--empty"]);
+        Ok(Some(format!(
+            "Created the repository, but the initial commit failed. Commit the files in Changes. {error}"
+        )))
     }
 
     pub fn mutate_local(

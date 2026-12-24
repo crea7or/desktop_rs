@@ -609,12 +609,19 @@ fn a_new_repository_stays_directly_inside_its_parent() {
     let new = |name| repository_destination(base, name, false);
     let existing = |name| repository_destination(base, name, true);
     assert_eq!(new("tools"), Ok(parent.join("tools")));
-    assert_eq!(new(""), Ok(parent.clone()));
-    // Desktop's cleaning turns separators and drive colons into dashes.
-    assert_eq!(new("My tools"), Ok(parent.join("My-tools")));
-    assert_eq!(new("../out"), Ok(parent.join("..-out")));
-    assert_eq!(new("C:\\out"), Ok(parent.join("C--out")));
-    assert_eq!(new("/out"), Ok(parent.join("-out")));
+    // Only an existing folder needs no name of its own.
+    assert!(new("").is_err());
+    assert_eq!(existing(""), Ok(parent.clone()));
+    // Desktop keeps spaces and other alphabets, and on Windows replaces what a folder's name
+    // cannot hold.
+    for name in ["Field Notes", "Café", "Заметки"] {
+        assert_eq!(new(name), Ok(parent.join(name)));
+    }
+    #[cfg(windows)]
+    assert_eq!(new("what? <a|b> *"), Ok(parent.join("what- -a-b- -")));
+    for name in ["../out", "/out", "a/b"] {
+        assert!(new(name).is_err(), "{name}");
+    }
     // An existing folder's name is used as it is, or not at all.
     assert_eq!(existing("My tools"), Ok(parent.join("My tools")));
     for name in ["../out", "/out", "a/b", "a/"] {
@@ -853,4 +860,186 @@ async fn only_a_force_push_asks_first(cx: &mut TestAppContext) {
         assert_eq!(running(shell), Some(SyncKind::ForcePush));
     });
     window.run_until_parked();
+}
+
+/// The first demo repository, open on Changes.
+async fn loaded(cx: &mut TestAppContext) -> (Entity<Shell>, VisualTestContext) {
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        shell.load(RepositoryId(1), window, cx)
+    });
+    window.run_until_parked();
+    (shell, window)
+}
+
+#[gpui::test]
+async fn lines_chosen_from_a_changed_file_are_not_committed(cx: &mut TestAppContext) {
+    let (shell, mut window) = loaded(cx).await;
+    shell.update_in(&mut window, |shell, _, _| {
+        let id = RepositoryId(1);
+        let mut status = shell.inspection().unwrap().status.clone();
+        let choose = |change: &Change| desktop_core::PartialSelection {
+            query: desktop_core::DiffQuery::Worktree {
+                head: status.head.clone(),
+                change: change.clone(),
+                conflict: Default::default(),
+            },
+            reviewed_patch: Vec::new(),
+            lines: Default::default(),
+        };
+        let (gone, kept) = (status.changes[0].clone(), status.changes[1].clone());
+        let partials = vec![choose(&gone), choose(&kept)];
+        shell.local_partials.insert(id, partials);
+
+        // A file restored elsewhere takes its lines with it.
+        status.changes.remove(0);
+        shell.notice = None;
+        shell.reconcile_partials(id, &status);
+        assert!(!shell.has_partial(&gone.key()) && shell.has_partial(&kept.key()));
+        assert!(shell.notice.is_none() && shell.changes.includes(&kept));
+
+        // On another commit the lines mean nothing: the file stays out until chosen again.
+        status.head = None;
+        shell.reconcile_partials(id, &status);
+        assert!(shell.local_partials.is_empty());
+        assert!(!shell.changes.includes(&kept));
+        assert!(shell.notice.as_ref().unwrap().contains("fixture-0001.txt"));
+    });
+}
+
+#[gpui::test]
+async fn a_single_file_has_a_default_summary(cx: &mut TestAppContext) {
+    let (shell, mut window) = loaded(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        let changes = shell.inspection().unwrap().status.changes.clone();
+        assert_eq!(shell.effective_summary(cx), None);
+        for change in &changes[1..] {
+            shell.changes.include(change.key(), false);
+        }
+        assert_eq!(
+            shell.effective_summary(cx).as_deref(),
+            Some("Create fixture-0000.txt")
+        );
+        let summary = shell.draft(cx).summary.clone();
+        summary.update(cx, |field, cx| field.set_value("Mine", window, cx));
+        assert_eq!(shell.effective_summary(cx).as_deref(), Some("Mine"));
+        summary.update(cx, |field, cx| field.set_value("  ", window, cx));
+        shell.changes.include(changes[1].key(), true);
+        assert_eq!(shell.effective_summary(cx), None);
+    });
+}
+
+#[gpui::test]
+async fn only_the_displayed_author_commits_at_once(cx: &mut TestAppContext) {
+    let (shell, mut window) = loaded(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        let person = |email: &str| desktop_core::IdentityPerson {
+            name: "Mona".into(),
+            email: email.into(),
+        };
+        let id = RepositoryId(1);
+        shell.commit_author = None;
+        assert!(!shell.shows_author(id, &person("mona@example.com")));
+        shell.commit_author = Some((id, Some(person("mona@example.com"))));
+        assert!(shell.shows_author(id, &person("mona@example.com")));
+        assert!(!shell.shows_author(id, &person("work@example.com")));
+        assert!(!shell.shows_author(RepositoryId(2), &person("mona@example.com")));
+        shell.refresh(window, cx);
+    });
+    window.run_until_parked();
+    // The refresh asked again, and the demo names no author.
+    shell.update_in(&mut window, |shell, _, _| {
+        assert_eq!(shell.commit_author, Some((RepositoryId(1), None)));
+    });
+}
+
+#[gpui::test]
+async fn a_refresh_behind_a_menu_reloads_the_diff_when_it_closes(cx: &mut TestAppContext) {
+    let (shell, mut window) = loaded(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        let key = shell.inspection().unwrap().status.changes[0].key();
+        shell.changes.focused = Some(key);
+        shell.sync_worktree_review(window, cx);
+    });
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert!(shell.review_query(cx).is_some());
+        assert!(!shell.diff.read(cx).needs_reload());
+        shell.open(Overlay::Menu, window, cx);
+        shell.refresh(window, cx);
+    });
+    window.run_until_parked();
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert!(shell.diff.read(cx).needs_reload());
+        shell.dismiss(window, cx);
+        assert!(!shell.diff.read(cx).needs_reload());
+    });
+}
+
+#[gpui::test]
+async fn dialogs_show_only_notices_raised_since_they_opened(cx: &mut TestAppContext) {
+    let (shell, mut window) = open(cx).await;
+    shell.update_in(&mut window, |shell, window, cx| {
+        let overlay = Overlay::About;
+        shell.notice = Some("Pull failed.".to_owned().into());
+        shell.open(overlay, window, cx);
+        assert_eq!(shell.dialog_notice(overlay), None);
+        // The same text is news once something else was shown.
+        shell.follow_notice();
+        assert_eq!(shell.dialog_notice(overlay), None);
+        shell.notice = Some("Working…".into());
+        shell.follow_notice();
+        shell.notice = Some("Pull failed.".to_owned().into());
+        assert!(shell.dialog_notice(overlay).is_some());
+    });
+}
+
+#[test]
+fn cancelling_options_restores_the_copilot_app() {
+    let mut saved = Preferences::default();
+    saved.copilot_app_executable = Some("C:/tools/copilot.exe".into());
+    let mut edited = saved.clone();
+    edited.copilot_app_executable = Some("C:/other/copilot.exe".into());
+    restore_options(&mut edited, &saved);
+    assert_eq!(edited.copilot_app_executable, saved.copilot_app_executable);
+}
+
+#[gpui::test]
+async fn the_sidebar_handle_does_not_drag_the_commit_under_it(cx: &mut TestAppContext) {
+    let (shell, mut window) = loaded(cx).await;
+    // Commits can be dragged only while nothing is changed.
+    shell.update_in(&mut window, |shell, _, _| {
+        let id = RepositoryId(1);
+        let mut inspection = crate::demo::inspection(id);
+        inspection.status.changes.clear();
+        let (request, _) = shell.session.refresh(id);
+        let clean = desktop_core::Snapshot {
+            rows: 0,
+            inspection: Some(Arc::new(inspection)),
+        };
+        assert!(
+            shell
+                .session
+                .publish(request, desktop_core::SessionOutcome::Ready(clean))
+        );
+    });
+    window.dispatch_action(ShowHistory);
+    for _ in 0..2 {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.run_until_parked();
+    }
+    let sidebar = shell.update_in(&mut window, |shell, _, _| shell.settings.sidebar);
+    let mut drag = |from: i32| {
+        let at = |x: i32| gpui::point(px(x as f32), px(190.));
+        window.simulate_mouse_down(at(from), MouseButton::Left, gpui::Modifiers::default());
+        window.simulate_mouse_move(at(from + 30), MouseButton::Left, gpui::Modifiers::default());
+        let dragged = window.update(|_, cx| cx.has_active_drag());
+        window.simulate_mouse_up(at(from + 30), MouseButton::Left, gpui::Modifiers::default());
+        let width = shell.update_in(&mut window, |shell, _, _| shell.settings.sidebar);
+        (dragged, width)
+    };
+    // The row itself can be dragged; the handle over its edge only resizes.
+    assert_eq!(drag(sidebar / 2), (true, sidebar));
+    let (dragged, width) = drag(sidebar - 3);
+    assert!(!dragged && width > sidebar, "{dragged} {width}");
 }

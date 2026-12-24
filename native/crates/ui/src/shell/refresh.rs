@@ -42,13 +42,17 @@ impl Shell {
         let service = Arc::clone(&self.services.sessions);
         // Desktop knows a repository's remotes: read their configuration after the inspection
         // on the same worker, so it adds no Git process running alongside.
-        let remote_reader = (!self.remote_facts.contains_key(&repository))
-            .then(|| {
-                let github = self.services.github.clone()?;
-                let git = self.services.repositories.service.clone();
-                Some((github, git, registration.clone()?))
-            })
-            .flatten();
+        let known = self.remote_facts.get(&repository).copied();
+        let due = std::mem::take(&mut self.remote_facts_due) || known.is_none();
+        let remote_reader =
+            self.services
+                .github
+                .clone()
+                .zip(registration.clone())
+                .map(|(github, registration)| {
+                    let git = self.services.repositories.service.clone();
+                    (github, git, registration)
+                });
         let queued = std::time::Instant::now();
         let timings = std::env::var_os("DESKTOP_NATIVE_GIT_TIMINGS").is_some();
         let worker = cx.background_spawn(async move {
@@ -59,21 +63,41 @@ impl Shell {
                 );
             }
             let result = service.load(repository, registration.as_ref(), token);
-            let facts = remote_reader.and_then(|(github, git, registration)| {
-                remote_facts(github.as_ref(), git.as_ref(), &registration)
+            let worktree = match &result {
+                desktop_core::SessionOutcome::Ready(snapshot) => snapshot
+                    .inspection
+                    .as_ref()
+                    .map(|inspection| &inspection.worktree),
+                _ => None,
+            };
+            let config = worktree.and_then(|worktree| {
+                let file = std::fs::metadata(worktree.common_dir.join("config")).ok()?;
+                Some((file.modified().ok()?, file.len()))
             });
-            (result, facts)
+            let fetched = worktree.and_then(|worktree| fetch_time(&worktree.git_dir));
+            let facts = remote_reader
+                .filter(|_| due || known.is_some_and(|known| known.config != config))
+                .and_then(|(github, git, registration)| {
+                    remote_facts(github.as_ref(), git.as_ref(), &registration, config)
+                });
+            (result, facts, fetched)
         });
         self.session_task = Some(cx.spawn_in(window, async move |weak, cx| {
-            let (result, facts) = worker.await;
+            let (result, facts, fetched) = worker.await;
             let _ = weak.update_in(cx, |shell, window, cx| {
-                if let Some(facts) = facts {
-                    shell.remote_facts.insert(repository, facts);
-                }
                 let before = shell.inspection().cloned();
                 if !shell.session.publish(id, result) {
+                    // Nothing took what this one read.
+                    shell.remote_facts_due |= due;
                     return;
                 }
+                if let Some(facts) = facts {
+                    shell.remote_facts.insert(repository, facts);
+                    if refreshing {
+                        shell.read_github_repository(repository, window, cx);
+                    }
+                }
+                shell.last_fetch = fetched.map(|time| (repository, time));
                 shell.session_task.take();
                 let after = shell.inspection().cloned();
                 if let Some(after) = &after {
@@ -88,6 +112,8 @@ impl Shell {
                     }
                     shell.error = None;
                     shell.changes.reconcile(&after.status.changes);
+                    shell.reconcile_partials(repository, &after.status);
+                    shell.commit_author_stale = true;
                     let history_changed = before.as_ref().is_none_or(|previous| {
                         previous.worktree != after.worktree
                             || previous.status.head != after.status.head
@@ -122,7 +148,7 @@ impl Shell {
                         .as_ref()
                         .is_some_and(|before| remotes(before) != remotes(after))
                     {
-                        shell.remote_facts.remove(&repository);
+                        shell.remote_facts_due = true;
                     }
                     if shell.tab == Tab::Changes {
                         shell.sync_worktree_review(window, cx);
@@ -211,6 +237,7 @@ impl Shell {
                     .await;
                 let _ = weak.update(cx, |shell, cx| {
                     shell.background_transfer.take();
+                    shell.read_fetch_time(cx);
                     cx.notify();
                 });
                 if matches!(
@@ -229,6 +256,25 @@ impl Shell {
             }
         });
         self.background_fetch = Some((task, cancel));
+    }
+
+    /// Reads when the open repository last fetched, for the toolbar.
+    pub(super) fn read_fetch_time(&mut self, cx: &mut Context<Self>) {
+        let (Some(repository), Some(inspection)) = (self.active, self.inspection()) else {
+            return;
+        };
+        let directory = inspection.worktree.git_dir.clone();
+        let worker = cx.background_spawn(async move { fetch_time(&directory) });
+        cx.spawn(async move |weak, cx| {
+            let time = worker.await;
+            let _ = weak.update(cx, |shell, cx| {
+                if shell.active == Some(repository) {
+                    shell.last_fetch = time.map(|time| (repository, time));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn stop_background_fetch(&mut self) {
@@ -310,16 +356,32 @@ impl Shell {
     }
 }
 
+/// When a repository last fetched, in seconds since 1970. Git leaves the file empty when a
+/// fetch fails.
+fn fetch_time(git_dir: &std::path::Path) -> Option<i64> {
+    let file = std::fs::metadata(git_dir.join("FETCH_HEAD"))
+        .ok()
+        .filter(|file| file.len() > 0)?;
+    let since = file
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(since.as_secs() as i64)
+}
+
 /// Whether a repository has remotes, and whether one is on GitHub, from its configuration.
 fn remote_facts(
     github: &dyn desktop_core::GitHubService,
     git: &dyn desktop_core::RepositoryService,
     registration: &Registration,
+    config: Option<(std::time::SystemTime, u64)>,
 ) -> Option<RemoteFacts> {
     let inventory = git
         .remote_inventory(registration, &CancelToken::default())
         .ok()?;
     Some(RemoteFacts {
+        config,
         any: !inventory.remotes.is_empty(),
         github: inventory.remotes.iter().any(|remote| {
             remote

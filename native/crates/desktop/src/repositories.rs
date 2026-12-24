@@ -1057,10 +1057,10 @@ impl LocalWrites for GitRepositories {
         &self,
         request: CreateRepository,
         cancel: &CancelToken,
-    ) -> Result<Registration, desktop_core::ServiceError> {
+    ) -> Result<(Registration, Option<String>), desktop_core::ServiceError> {
         self.with_destination(&request.path, |target| {
-            self.git.create_repository(target, &request, cancel)?;
-            self.open(target, cancel).map_err(|error| desktop_core::ServiceError::new(error.kind, format!("Git initialized the folder, but registration failed. Open the folder to retry registration. {error}")))
+            let remaining = self.git.create_repository(target, &request, cancel)?;
+            self.open(target, cancel).map(|registration| (registration, remaining)).map_err(|error| desktop_core::ServiceError::new(error.kind, format!("Git initialized the folder, but registration failed. Open the folder to retry registration. {error}")))
         })
     }
 

@@ -401,6 +401,12 @@ impl DiffView {
         }
     }
 
+    /// The shown diff is out of date and nothing is reading it again, as after a refresh
+    /// behind an open menu.
+    pub(super) fn needs_reload(&self) -> bool {
+        self.state.query.is_some() && self.state.stale && self.state.pending.is_none()
+    }
+
     pub(super) fn open(
         &mut self,
         query: DiffQuery,
@@ -426,6 +432,13 @@ impl DiffView {
         let cancel = CancelToken::default();
         let token = cancel.clone();
         let worker_query = query.clone();
+        // Dropped with the task when another diff takes its place, so it is what is shown.
+        let previous = self
+            .state
+            .result
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .cloned();
         let worker = cx.background_spawn(async move {
             let started = std::time::Instant::now();
             let result = service.diff(&registration, &worker_query, expanded_limit, &token);
@@ -437,6 +450,13 @@ impl DiffView {
                         .as_ref()
                         .map_or(0, |review| review.document.raw().len())
                 );
+            }
+            if let (Some(a), Ok(b)) = (&previous, &result)
+                && a.document.raw() == b.document.raw()
+                && a.selection_unavailable == b.selection_unavailable
+                && a.images == b.images
+            {
+                return (result, None);
             }
             let images = result
                 .as_ref()
@@ -460,11 +480,14 @@ impl DiffView {
                 .as_ref()
                 .map(|review| review.document.inner_changes())
                 .unwrap_or_default();
-            (result, images, Arc::new(highlights), Arc::new(inner))
+            (
+                result,
+                Some((images, Arc::new(highlights), Arc::new(inner))),
+            )
         });
         let token = cancel.clone();
         let task = cx.spawn_in(window, async move |weak, cx| {
-            let (result, images, highlights, inner) = worker.await;
+            let (result, changed) = worker.await;
             let result = result.map(Arc::new);
             if token.is_cancelled() {
                 return;
@@ -475,10 +498,11 @@ impl DiffView {
                 {
                     return;
                 }
-                let unchanged = matches!((&view.state.result, &result), (Some(Ok(a)), Ok(b))
-                    if a.document.raw() == b.document.raw() && a.selection_unavailable == b.selection_unavailable
-                        && a.images == b.images);
-                if !unchanged {
+                view.state.result = Some(result);
+                view.state.stale = false;
+                view.state.pending.take();
+                // The same diff keeps its rows, the match on screen and the scroll position.
+                if let Some((images, highlights, inner)) = changed {
                     view.state.highlights = highlights;
                     view.state.inner = inner;
                     view.state.notice = None;
@@ -486,18 +510,12 @@ impl DiffView {
                     view.state.include_anchor = None;
                     view.state.text_rows = None;
                     view.state.text_anchor = None;
-                }
-                view.state.result = Some(result);
-                view.state.stale = false;
-                view.state.pending.take();
-                if !unchanged {
                     view.state.images.set_sources(images);
                     view.compose_image(view.state.images.amount, window, cx);
-                }
-                view.refresh_options(cx);
-                if !unchanged {
+                    view.refresh_options(cx);
                     cx.emit(DiffEvent::Loaded);
                 }
+                cx.notify();
             });
         });
         self.state.pending = Some((task, cancel));
@@ -889,7 +907,7 @@ impl Shell {
             .status
             .changes
             .iter()
-            .filter(|change| Some(&change.path) == selected);
+            .filter(|change| Some(&change.key()) == selected);
         let change = previous
             .and_then(|(old, _)| available.clone().find(|change| change.kind == old.kind))
             .or_else(|| available.next());
@@ -979,5 +997,57 @@ mod changed_runs_tests {
             assert_eq!(*runs.totals(&lines[..4].iter().copied().collect()), [3, 1]);
             assert_eq!(*runs.totals(&lines[3..].iter().copied().collect()), [0, 2]);
         }
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+    use crate::shell::tests::open;
+
+    #[gpui::test]
+    async fn an_unchanged_diff_keeps_the_match_on_screen(cx: &mut gpui::TestAppContext) {
+        const PATCH: &[u8] = b"diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1,3 @@\n+word 1\n+word 2\n+word 3\n";
+        crate::demo::PATCH.set(Some(PATCH.to_vec()));
+        let (shell, mut window) = open(cx).await;
+        shell.update_in(&mut window, |shell, window, cx| {
+            shell.load(RepositoryId(1), window, cx)
+        });
+        window.run_until_parked();
+        shell.update_in(&mut window, |shell, window, cx| {
+            let key = shell.inspection().unwrap().status.changes[0].key();
+            shell.changes.focused = Some(key);
+            shell.sync_worktree_review(window, cx);
+        });
+        window.run_until_parked();
+        shell.update_in(&mut window, |shell, window, cx| {
+            shell.diff.update(cx, |diff, cx| {
+                diff.find
+                    .update(cx, |field, cx| field.set_value("word", window, cx));
+                diff.update_search(cx);
+                assert_eq!(diff.state.matches.len(), 3);
+                diff.move_match(true, cx);
+                diff.move_match(true, cx);
+            });
+            shell.refresh(window, cx);
+        });
+        window.run_until_parked();
+        let current = |shell: &Entity<Shell>, window: &mut gpui::VisualTestContext| {
+            shell.update_in(window, |shell, _, cx| {
+                let state = &shell.diff.read(cx).state;
+                assert!(!state.stale);
+                (state.matches.len(), state.current_match)
+            })
+        };
+        assert_eq!(current(&shell, &mut window), (3, 2));
+
+        // Another diff is searched from its start.
+        let shorter = PATCH.strip_suffix(b"+word 3\n").unwrap().to_vec();
+        let shorter = String::from_utf8(shorter).unwrap().replace("+1,3", "+1,2");
+        crate::demo::PATCH.set(Some(shorter.into_bytes()));
+        shell.update_in(&mut window, |shell, window, cx| shell.refresh(window, cx));
+        window.run_until_parked();
+        assert_eq!(current(&shell, &mut window), (2, 0));
+        crate::demo::PATCH.set(None);
     }
 }

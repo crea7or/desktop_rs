@@ -6294,6 +6294,7 @@ fn local_tools_preserve_dirty_files_and_stashes_and_escape_ignore_rules() {
             year: 2026,
             holder: "Fixture Holder".into(),
         }),
+        initial_commit: false,
     };
     fixture
         .git
@@ -6320,6 +6321,7 @@ fn local_tools_preserve_dirty_files_and_stashes_and_escape_ignore_rules() {
         description: String::new(),
         ignore_rules: String::new(),
         license: None,
+        initial_commit: false,
     };
     assert!(
         fixture
@@ -7818,4 +7820,292 @@ fn discarding_some_lines_keeps_the_other_changes() {
     );
     // A line without an ending cannot be put back in front of another.
     discard(&["end"], None);
+}
+
+/// Commits the named changes as the app does, keeping what is staged when `preserve` is set.
+fn commit_changes(
+    fixture: &Fixture,
+    git: &Git,
+    worktree: &desktop_core::Worktree,
+    names: &[&str],
+    preserve: bool,
+) -> desktop_core::LocalOutcome {
+    use desktop_core::{CommitIntent, CommitSelection, LocalAction, LocalRequest, WorkingIndex};
+    let cancel = CancelToken::default();
+    let expected = fixture.git.status(worktree, &cancel).unwrap();
+    let whole: Vec<_> = expected
+        .changes
+        .iter()
+        .filter(|change| {
+            names
+                .iter()
+                .any(|name| change.path.bytes() == name.as_bytes())
+        })
+        .cloned()
+        .collect();
+    assert_eq!(whole.len(), names.len());
+    let basis = git
+        .capture_commit(worktree, &expected, &whole, &cancel)
+        .unwrap();
+    let index = if preserve {
+        WorkingIndex::Preserve(Some(
+            git.capture_index(worktree, &expected, &cancel).unwrap(),
+        ))
+    } else {
+        WorkingIndex::Clean
+    };
+    git.mutate_local(
+        worktree,
+        &LocalRequest {
+            expected,
+            action: LocalAction::Commit(CommitIntent {
+                attribution: None,
+                summary: "Commit with hooks".into(),
+                body: String::new(),
+                coauthors: Vec::new(),
+                sign_off: false,
+                amend: false,
+                allow_empty: false,
+                selection: CommitSelection::Working {
+                    whole,
+                    basis: Some(basis),
+                    partial: Vec::new(),
+                    index,
+                },
+            }),
+        },
+        &cancel,
+    )
+}
+
+fn install_hook(fixture: &Fixture, root: &Path, name: &str, script: &str) {
+    fixture.run(root, &["config", "--local", "core.hooksPath", ".git/hooks"]);
+    let hook = root.join(".git/hooks").join(name);
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn a_commit_hook_may_change_the_commit() {
+    use desktop_core::LocalOutcome;
+    let fixture = Fixture::new();
+    let (root, worktree) = local_repository(
+        &fixture,
+        "hooked commit",
+        &[("a.txt", "one\n"), ("b.txt", "base\n"), ("c.txt", "base\n")],
+    );
+    // As a formatter does, the hook rewrites the committed file.
+    install_hook(
+        &fixture,
+        &root,
+        "pre-commit",
+        "printf 'FORMATTED\\n' > a.txt\ngit add a.txt",
+    );
+    fs::write(root.join("a.txt"), "two\n").unwrap();
+    let outcome = commit_changes(&fixture, &fixture.git, &worktree, &["a.txt"], false);
+    assert!(
+        matches!(&outcome, LocalOutcome::Applied(message)
+            if message.contains("hook") && !message.contains("not selected")),
+        "{outcome:?}"
+    );
+    assert_eq!(fixture.run(&root, &["show", "HEAD:a.txt"]), b"FORMATTED\n");
+    assert_eq!(fixture.run(&root, &["status", "--porcelain"]), b"");
+
+    // Staged work the commit leaves out stays staged.
+    fs::write(root.join("a.txt"), "three\n").unwrap();
+    fs::write(root.join("b.txt"), "staged\n").unwrap();
+    fixture.run(&root, &["add", "b.txt"]);
+    install_hook(
+        &fixture,
+        &root,
+        "pre-commit",
+        "printf 'FORMATTED AGAIN\\n' > a.txt\ngit add a.txt",
+    );
+    let outcome = commit_changes(&fixture, &fixture.git, &worktree, &["a.txt"], true);
+    assert!(matches!(outcome, LocalOutcome::Applied(_)), "{outcome:?}");
+    assert_eq!(
+        fixture.run(&root, &["show", "HEAD:a.txt"]),
+        b"FORMATTED AGAIN\n"
+    );
+    assert_eq!(
+        fixture.run(&root, &["status", "--porcelain"]),
+        b"M  b.txt\n"
+    );
+    fixture.run(&root, &["reset", "--hard"]);
+
+    // A file the hook adds is named.
+    fs::write(root.join("a.txt"), "four\n").unwrap();
+    fs::write(root.join("c.txt"), "hook\n").unwrap();
+    install_hook(&fixture, &root, "pre-commit", "git add c.txt");
+    let outcome = commit_changes(&fixture, &fixture.git, &worktree, &["a.txt"], false);
+    assert!(
+        matches!(&outcome, LocalOutcome::Applied(message)
+            if message.contains("not selected") && message.contains("c.txt")),
+        "{outcome:?}"
+    );
+    assert_eq!(fixture.run(&root, &["show", "HEAD:c.txt"]), b"hook\n");
+    assert_eq!(fixture.run(&root, &["status", "--porcelain"]), b"");
+    assert!(!root.join(".git/desktop-native-index-recovery").exists());
+
+    // Another commit on top is not the one that was asked for.
+    fs::remove_file(root.join(".git/hooks/pre-commit")).unwrap();
+    install_hook(
+        &fixture,
+        &root,
+        "post-commit",
+        "git -c core.hooksPath=none commit --quiet --allow-empty -m foreign",
+    );
+    fs::write(root.join("a.txt"), "five\n").unwrap();
+    let outcome = commit_changes(&fixture, &fixture.git, &worktree, &["a.txt"], false);
+    assert!(matches!(outcome, LocalOutcome::Inspect(_)), "{outcome:?}");
+}
+
+#[test]
+fn recovery_accepts_a_commit_its_hook_changed() {
+    use desktop_core::{LocalAction, LocalOutcome};
+    let fixture = Fixture::new();
+    let cancel = CancelToken::default();
+    let (root, worktree) = local_repository(
+        &fixture,
+        "hooked recovery",
+        &[("a.txt", "one\n"), ("b.txt", "base\n")],
+    );
+    install_hook(
+        &fixture,
+        &root,
+        "pre-commit",
+        "printf 'FORMATTED\\n' > a.txt\ngit add a.txt",
+    );
+    fs::write(root.join("a.txt"), "two\n").unwrap();
+    let interrupted = Git::new(fixture.executable.clone(), Arc::new(LostCommitResult));
+    let outcome = commit_changes(&fixture, &interrupted, &worktree, &["a.txt"], false);
+    assert!(matches!(outcome, LocalOutcome::Inspect(_)), "{outcome:?}");
+    let tip = fixture.git.status(&worktree, &cancel).unwrap().head;
+
+    // Other staged work is not the app's to drop.
+    fs::write(root.join("b.txt"), "staged\n").unwrap();
+    fixture.run(&root, &["add", "b.txt"]);
+    let review = fixture.git.recovery_review(&worktree, &cancel).unwrap();
+    assert!(review.blocking_reason.is_some());
+    fixture.run(&root, &["reset", "HEAD~1", "--", "b.txt"]);
+    fs::write(root.join("b.txt"), "base\n").unwrap();
+
+    let review = fixture.git.recovery_review(&worktree, &cancel).unwrap();
+    assert_eq!(review.blocking_reason, None);
+    assert_eq!(review.hook_changes.len(), 1);
+    assert_eq!(review.hook_changes[0].bytes(), b"a.txt");
+    let outcome = act(
+        &fixture,
+        &worktree,
+        LocalAction::ClearRecovery(review.record),
+    );
+    assert!(matches!(outcome, LocalOutcome::Applied(_)), "{outcome:?}");
+    assert_eq!(fixture.git.status(&worktree, &cancel).unwrap().head, tip);
+    assert_eq!(fixture.run(&root, &["status", "--porcelain"]), b"");
+    assert!(!root.join(".git/desktop-native-index-recovery").exists());
+}
+
+#[test]
+fn a_new_file_at_a_staged_deletion_shows_its_own_contents() {
+    use desktop_core::{ConflictSide, DiffQuery};
+    let fixture = Fixture::new();
+    let cancel = CancelToken::default();
+    let (root, worktree) = local_repository(&fixture, "twin records", &[("main.txt", "old\n")]);
+    fixture.run(&root, &["rm", "--cached", "main.txt"]);
+    fs::write(root.join("main.txt"), "new contents\n").unwrap();
+    let status = fixture.git.status(&worktree, &cancel).unwrap();
+    assert_eq!(status.changes.len(), 2);
+    assert_ne!(status.changes[0].key(), status.changes[1].key());
+    let change = status
+        .changes
+        .iter()
+        .find(|change| change.kind == ChangeKind::Untracked)
+        .unwrap()
+        .clone();
+    let review = fixture
+        .git
+        .diff_review(
+            &worktree,
+            &DiffQuery::Worktree {
+                head: status.head.clone(),
+                change,
+                conflict: ConflictSide::default(),
+            },
+            &cancel,
+        )
+        .unwrap();
+    let patch = String::from_utf8_lossy(review.document.raw());
+    assert!(patch.contains("+new contents"), "{patch}");
+    assert!(!patch.contains("-old"), "{patch}");
+}
+
+#[test]
+fn changes_are_sorted_without_regard_to_case() {
+    let fixture = Fixture::new();
+    let (root, worktree) = local_repository(&fixture, "sorted", &[("base.txt", "base\n")]);
+    for name in ["Zebra.txt", "fresh.txt", "Alpha.txt"] {
+        fs::write(root.join(name), "new\n").unwrap();
+    }
+    let status = fixture
+        .git
+        .status(&worktree, &CancelToken::default())
+        .unwrap();
+    let names: Vec<_> = status
+        .changes
+        .iter()
+        .map(|change| change.path.to_string())
+        .collect();
+    assert_eq!(names, ["Alpha.txt", "fresh.txt", "Zebra.txt"]);
+}
+
+#[test]
+fn a_new_repository_starts_with_a_commit() {
+    let fixture = Fixture::new();
+    let cancel = CancelToken::default();
+    let folder = fixture.scratch.path().canonicalize().unwrap();
+    let create = |git: &Git, name: &str| {
+        let path = folder.join(name);
+        let request = desktop_core::CreateRepository {
+            path: path.clone(),
+            title: name.into(),
+            branch: "main".into(),
+            readme: true,
+            description: String::new(),
+            existing_folder: false,
+            ignore_rules: String::new(),
+            license: None,
+            initial_commit: true,
+        };
+        let remaining = git.create_repository(&path, &request, &cancel).unwrap();
+        (path, remaining)
+    };
+    let (root, remaining) = create(&fixture.git, "Field Notes");
+    assert_eq!(remaining, None);
+    assert_eq!(
+        fixture.run(&root, &["log", "--format=%s"]),
+        b"Initial commit\n"
+    );
+    assert_eq!(
+        fixture.run(&root, &["ls-files"]),
+        b".gitattributes\nREADME.md\n"
+    );
+    assert_eq!(fixture.run(&root, &["status", "--porcelain"]), b"");
+
+    // Without the commit the repository stays, and nothing is left staged.
+    let refused = Git::new(
+        fixture.executable.clone(),
+        Arc::new(InterruptGit {
+            command: "commit",
+            after: false,
+        }),
+    );
+    let (root, remaining) = create(&refused, "No author");
+    assert!(remaining.is_some_and(|text| text.contains("initial commit failed")));
+    assert_eq!(fixture.run(&root, &["ls-files"]), b"");
+    assert!(root.join("README.md").exists());
 }

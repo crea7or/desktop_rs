@@ -895,13 +895,10 @@ impl Shell {
             SyncKind::ForcePush => format!("Force push {remote}"),
             SyncKind::Fetch | SyncKind::FetchPrune => format!("Fetch {remote}"),
         };
-        let fetched = std::fs::metadata(inspection.worktree.git_dir.join("FETCH_HEAD"))
-            .ok()
-            // Git leaves the file empty when a fetch fails.
-            .filter(|meta| meta.len() > 0)
-            .and_then(|meta| meta.modified().ok())
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|since| since.as_secs() as i64);
+        let fetched = self
+            .last_fetch
+            .filter(|(repository, _)| self.active == Some(*repository))
+            .map(|(_, time)| time);
         let last_fetched = match fetched {
             Some(then) => format!(
                 "Last fetched {}",

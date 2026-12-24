@@ -430,22 +430,14 @@ impl Shell {
                         .flex_col()
                         .gap_3()
                         .scroll_y()
-                        .when_some(
-                            self.notice.clone().filter(|_| {
-                                !matches!(
-                                    overlay,
-                                    Overlay::CloneLocal | Overlay::Error | Overlay::CommitIdentity
-                                )
-                            }),
-                            |body, notice| {
-                                body.child(crate::controls::banner(
-                                    "dialog-notice",
-                                    notice,
-                                    crate::controls::BannerKind::Info,
-                                    colors,
-                                ))
-                            },
-                        )
+                        .when_some(self.dialog_notice(overlay), |body, notice| {
+                            body.child(crate::controls::banner(
+                                "dialog-notice",
+                                notice,
+                                crate::controls::BannerKind::Info,
+                                colors,
+                            ))
+                        })
                         .child(content),
                 )
                 .child(
@@ -2657,6 +2649,25 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Once the notice changed, the same text again is news to the open dialog.
+    pub(super) fn follow_notice(&mut self) {
+        if self.earlier_notice != self.notice {
+            self.earlier_notice = None;
+        }
+    }
+
+    /// The notice a dialog shows: one raised since it opened, unless it has its own place
+    /// for them.
+    pub(super) fn dialog_notice(&self, overlay: Overlay) -> Option<SharedString> {
+        self.notice.clone().filter(|notice| {
+            self.earlier_notice.as_ref() != Some(notice)
+                && !matches!(
+                    overlay,
+                    Overlay::CloneLocal | Overlay::Error | Overlay::CommitIdentity
+                )
+        })
+    }
+
     pub(super) fn active_remote_facts(&self) -> Option<RemoteFacts> {
         self.active
             .and_then(|id| self.remote_facts.get(&id))
@@ -2754,6 +2765,8 @@ impl Shell {
                         cx.listener(|this, _, window, cx| {
                             this.dragging = true;
                             window.focus(&this.splitter_focus, cx);
+                            // The handle lies over the list, whose row would start a drag too.
+                            cx.stop_propagation();
                         }),
                     )
                     .on_action(cx.listener(|this, _: &GrowSidebar, window, cx| {
@@ -2775,10 +2788,11 @@ impl Render for Shell {
             self.is_dark(window),
             self.settings.theme() == Theme::HighContrast,
         );
+        self.follow_notice();
         // History reads the window's state in what follows and renders as its own entity.
         self.push_history_context(colors, cx);
         self.push_graph_context(colors, cx);
-        self.push_commit_context(colors, cx);
+        self.push_commit_context(colors, window, cx);
         self.request_history_avatars(window, cx);
         self.select_default_rows(window, cx);
         if self.overlay.is_none() {
@@ -3298,16 +3312,12 @@ struct DraggedBranch {
 }
 
 impl Render for DraggedBranch {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .bg(self.colors.surface)
-            .border_1()
-            .border_color(self.colors.accent)
-            .rounded_md()
-            .px_2()
-            .py_1()
-            .type_small()
-            .child(format!("Merge {} into {}", self.label, self.into))
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::controls::drag_label(
+            format!("Merge {} into {}", self.label, self.into),
+            self.colors,
+            cx,
+        )
     }
 }
 

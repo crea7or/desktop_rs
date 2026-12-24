@@ -229,8 +229,13 @@ pub struct RepositoryAccess {
 
 pub type GitHubToast = Arc<dyn Fn(&str, bool) -> bool + Send + Sync>;
 
+/// Desktop's placeholder while a summary has to be typed.
+const SUMMARY_PLACEHOLDER: &str = "Summary (required)";
+
 struct CommitDraft {
     summary: Entity<InputState>,
+    /// What the empty summary shows.
+    summary_placeholder: SharedString,
     description: Entity<TextareaState>,
     coauthors: Entity<InputState>,
     sign_off: bool,
@@ -242,7 +247,7 @@ struct CommitDraft {
 
 impl CommitDraft {
     fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let summary = cx.new(|cx| InputState::new(window, cx).placeholder("Summary (required)"));
+        let summary = cx.new(|cx| InputState::new(window, cx).placeholder(SUMMARY_PLACEHOLDER));
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(4)
@@ -252,6 +257,7 @@ impl CommitDraft {
             cx.subscribe_in(&summary, window, |_, _, _: &InputEvent, _, cx| cx.notify());
         Self {
             summary,
+            summary_placeholder: SUMMARY_PLACEHOLDER.into(),
             description,
             coauthors: cx.new(|cx| InputState::new(window, cx).placeholder("Name <email>, …")),
             sign_off: false,
@@ -273,6 +279,8 @@ pub struct Shell {
     /// The resolved commit author for the active repository, shown as the commit avatar.
     commit_author: Option<(RepositoryId, Option<desktop_core::IdentityPerson>)>,
     commit_author_pending: bool,
+    /// The repository was read again since; the author may be another one now.
+    commit_author_stale: bool,
     /// State that lives only while a dialog, menu or picker is open.
     dialog: dialog::DialogState,
     tab: Tab,
@@ -297,6 +305,12 @@ pub struct Shell {
     /// What each repository's remotes are, as Desktop uses to choose between Publish
     /// repository and push/pull, and to offer the Pull requests tab.
     remote_facts: HashMap<RepositoryId, RemoteFacts>,
+    /// The user asked for a refresh: read the remotes whether or not they changed.
+    remote_facts_due: bool,
+    /// When the open repository last fetched, in seconds since 1970.
+    last_fetch: Option<(RepositoryId, i64)>,
+    /// The notice that was there before the open dialog; it belongs to the window behind.
+    earlier_notice: Option<SharedString>,
     menu_section: app_menu::MenuSection,
     menu_focus: app_menu::MenuFocus,
     search: Entity<InputState>,
@@ -310,6 +324,7 @@ pub struct Shell {
     github_repository: Option<desktop_core::GitHubRepository>,
     /// The remotes were read, so no `github_repository` means it is not on GitHub.
     github_repository_known: bool,
+    github_repository_task: Option<Task<()>>,
     /// Where the first repository read and diff are recorded, until both are.
     startup_log: Option<(StartupSink, Vec<&'static str>)>,
     local_task: Option<Task<()>>,
@@ -363,6 +378,7 @@ pub struct Shell {
     changes_filter: Entity<InputState>,
     changes: ChangesState,
     inactive_changes: HashMap<RepositoryId, ChangesState>,
+    changed_rows: std::cell::RefCell<Option<std::rc::Rc<inspection::ChangedRows>>>,
     unavailable_repositories: HashSet<RepositoryId>,
     /// What the repository list shows for repositories that are not open.
     repository_summaries: HashMap<RepositoryId, desktop_core::RepositorySummary>,
@@ -496,6 +512,8 @@ pub(super) struct RemoteFacts {
     pub any: bool,
     /// One of its remotes is on GitHub (or a configured GitHub Enterprise host).
     pub github: bool,
+    /// When the configuration these came from was written, and its size.
+    pub config: Option<(std::time::SystemTime, u64)>,
 }
 
 /// Puts back everything Options previews; other settings keep their current values.
@@ -510,6 +528,9 @@ fn restore_options(settings: &mut Preferences, saved: &Preferences) {
     settings
         .copilot_conflict_account
         .clone_from(&saved.copilot_conflict_account);
+    settings
+        .copilot_app_executable
+        .clone_from(&saved.copilot_app_executable);
 }
 
 impl Shell {
@@ -617,6 +638,7 @@ impl Shell {
             active: None,
             commit_author: None,
             commit_author_pending: false,
+            commit_author_stale: false,
             dialog: dialog::DialogState::default(),
             tab: Tab::Changes,
             overlay: None,
@@ -630,6 +652,9 @@ impl Shell {
             pointer_menu_focus: cx.focus_handle(),
             reference_menu_at: None,
             remote_facts: HashMap::new(),
+            remote_facts_due: false,
+            last_fetch: None,
+            earlier_notice: None,
             menu_section: app_menu::MenuSection::File,
             menu_focus: app_menu::MenuFocus::new(cx),
             search,
@@ -639,6 +664,7 @@ impl Shell {
             inactive_drafts: HashMap::new(),
             github_repository: None,
             github_repository_known: false,
+            github_repository_task: None,
             startup_log: None,
             local_task: None,
             sync_operation: None,
@@ -684,6 +710,7 @@ impl Shell {
             changes_filter,
             changes: ChangesState::default(),
             inactive_changes: HashMap::new(),
+            changed_rows: std::cell::RefCell::default(),
             unavailable_repositories: HashSet::new(),
             repository_summaries: HashMap::new(),
             summaries_task: None,
@@ -931,13 +958,14 @@ impl Shell {
                     self.graph
                         .update(cx, |graph, cx| graph.request(request, cx));
                 }
+                self.remote_facts_due = true;
                 self.refresh(window, cx)
             }
             Command::Submit => {
                 let summary = self.draft(cx).summary.read(cx);
                 if !summary.is_composing()
                     && !self.draft(cx).description.read(cx).is_composing()
-                    && !summary.value().trim().is_empty()
+                    && self.effective_summary(cx).is_some()
                     && self.tab == Tab::Changes
                 {
                     self.preview_local_commit(local::CommitScope::Working, window, cx);
@@ -1002,6 +1030,8 @@ impl Shell {
             self.settings.last_repository = Some(repository);
             self.queue_save(window, cx);
         }
+        self.github_repository = None;
+        self.github_repository_known = false;
         self.read_github_repository(repository, window, cx);
         self.read_session(repository, false, window, cx);
     }
@@ -1033,8 +1063,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.github_repository = None;
-        self.github_repository_known = false;
         let (Some(github), Some(registration)) = (
             self.services.github.clone(),
             self.registration(repository).cloned(),
@@ -1064,17 +1092,20 @@ impl Shell {
                 .map(|remote| remote.repository);
             Some(found)
         });
-        cx.spawn_in(window, async move |weak, cx| {
+        // A later read replaces this one.
+        self.github_repository_task = Some(cx.spawn_in(window, async move |weak, cx| {
             let found = worker.await;
             let _ = weak.update(cx, |shell, cx| {
-                if shell.active == Some(repository) {
-                    shell.github_repository_known = found.is_some();
-                    shell.github_repository = found.flatten();
+                // After a failure, what was known stays.
+                if shell.active == Some(repository)
+                    && let Some(found) = found
+                {
+                    shell.github_repository_known = true;
+                    shell.github_repository = found;
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     fn open_folder(
@@ -1199,7 +1230,11 @@ impl Shell {
         self.clear_review(cx);
         if let Some(id) = self.active.take() {
             self.inactive_changes.remove(&id);
+            // Another folder may take this registration's place.
+            self.local_partials.remove(&id);
+            self.remote_facts.remove(&id);
         }
+        self.commit_author = None;
         self.session.clear();
         self.session_task.take();
         self.monitoring.take();
@@ -1300,6 +1335,9 @@ impl Shell {
         if overlay != Overlay::PullRequests {
             self.dialog.github.take();
         }
+        if !reopened {
+            self.earlier_notice = self.notice.clone();
+        }
         self.overlay = Some(overlay);
         self.dialog.merge_choice = None;
         self.dialog.merge_options_open = false;
@@ -1398,6 +1436,10 @@ impl Shell {
         );
         if restore_review {
             self.restore_history_review(window, cx);
+        }
+        // A refresh behind the overlay left the diff waiting. One still running opens it.
+        if self.session_task.is_none() && self.diff.read(cx).needs_reload() {
+            self.sync_worktree_review(window, cx);
         }
         if closed_preferences && let Some(repository) = self.active {
             self.maybe_auto_suggest_conflicts(repository, window, cx);

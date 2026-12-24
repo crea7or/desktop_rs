@@ -28,6 +28,8 @@ pub(super) struct CommitFormContext {
     pub(super) preserve_ready: bool,
     /// Desktop's hint for summaries over 50 characters is on.
     pub(super) summary_hint: bool,
+    /// The commit has a summary, typed or Desktop's for a single file.
+    pub(super) summarized: bool,
     pub(super) github: bool,
     /// Whether "Propose commits" is offered, and if so whether it is available.
     pub(super) assisted: Option<bool>,
@@ -318,7 +320,7 @@ impl CommitForm {
             .child(crate::controls::primary_button_frame(
                 "commit-local",
                 context.label.clone(),
-                enabled && !self.draft.summary.read(cx).value().trim().is_empty(),
+                enabled && context.summarized,
                 colors,
                 cx.listener(|_, _, _, cx| cx.emit(CommitEvent::Commit)),
             )
@@ -501,11 +503,16 @@ impl Shell {
                     .any(|change| change.kind == desktop_core::ChangeKind::Conflicted)
         });
         let preserve_ready = inspection.is_some_and(|inspection| {
-            inspection.status.changes.iter().any(|change| {
-                self.changes.includes(change)
-                    && !change.is_staged()
-                    && !inspection.status.overlaps_staging(&change.path)
-            })
+            // Offered only beside staged changes.
+            let changes = &inspection.status.changes;
+            changes.iter().any(Change::is_staged) && {
+                let staged = inspection.status.staged_paths();
+                changes.iter().any(|change| {
+                    self.changes.includes(change)
+                        && !change.is_staged()
+                        && !staged.overlaps(&change.path)
+                })
+            }
         });
         let author = self
             .commit_author
@@ -530,6 +537,7 @@ impl Shell {
                 .is_some_and(|inspection| inspection.status.changes.iter().any(Change::is_staged)),
             staged_ready,
             preserve_ready,
+            summarized: self.effective_summary(cx).is_some(),
             summary_hint: matches!(self.settings.value(Key::CommitLength), Value::Toggle(true)),
             github: self.services.github.is_some(),
             assisted: self
@@ -551,9 +559,25 @@ impl Shell {
     }
 
     /// Gives the commit form this frame's state.
-    pub(super) fn push_commit_context(&mut self, colors: Palette, cx: &mut Context<Self>) {
+    pub(super) fn push_commit_context(
+        &mut self,
+        colors: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let context = self.commit_form_context(colors, cx);
-        self.commit.update(cx, |form, _| form.set_context(context));
+        let placeholder: SharedString = self
+            .default_summary()
+            .map_or_else(|| SUMMARY_PLACEHOLDER.into(), Into::into);
+        self.commit.update(cx, |form, cx| {
+            form.set_context(context);
+            if form.draft.summary_placeholder != placeholder {
+                form.draft.summary_placeholder = placeholder.clone();
+                form.draft.summary.update(cx, |field, cx| {
+                    field.set_placeholder(placeholder, window, cx)
+                });
+            }
+        });
     }
 
     /// Desktop's undo bar under the commit button: the newest commit that is not on a remote,

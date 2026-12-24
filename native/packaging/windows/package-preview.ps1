@@ -14,10 +14,8 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $exe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 $native = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).ProviderPath
-$resources = Join-Path $native 'resources'
 $license = Join-Path $native '../LICENSE'
 $notices = Join-Path $native 'THIRD-PARTY.md'
-$linkRegistration = Join-Path $PSScriptRoot 'register-preview-link.ps1'
 $destinationPath = Get-NativeAbsolutePath $Destination
 if ((Test-Path -LiteralPath $destinationPath) -or [IO.Path]::GetExtension($destinationPath) -ine '.zip') {
     throw 'Choose a new .zip archive path.'
@@ -53,7 +51,7 @@ try {
     $payload = Join-Path $root 'payload'
     New-Item -ItemType Directory -Path $payload | Out-Null
     Copy-Item -LiteralPath $exe -Destination (Join-Path $payload $NativeExecutable)
-    Copy-Item -LiteralPath @($resources, $license, $notices, $linkRegistration) -Destination $payload -Recurse
+    Copy-Item -LiteralPath @($license, $notices) -Destination $payload
     if ($DependencyInventory) {
         Copy-Item -LiteralPath $DependencyInventory -Destination (Join-Path $payload 'dependencies.json')
     }

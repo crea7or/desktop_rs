@@ -1852,7 +1852,6 @@ mod tests {
         assert!(flipped.contains("matrix(-1 0 0 1 16 0)") && flipped.ends_with("</g></svg>"));
         assert!(load_asset("octicons/not-a-symbol.svg").is_none());
         assert!(load_asset(&Octicon::ADD_AUTHOR.path()).is_some());
-        assert!(load_asset("refresh.svg").is_none());
         assert!(load_asset(BRAND_LOGO).is_some_and(|svg| svg.starts_with(b"<svg")));
         assert!(app_icon().is_some(), "octorust.ico holds a PNG image");
         assert_eq!(list_assets().len(), octicons_generated::SYMBOLS.len());

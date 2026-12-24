@@ -1,6 +1,6 @@
 # Phase 01 asset and library provenance
 
-The native workspace is covered by the parent [MIT license](../LICENSE). The refresh icon in [refresh.svg](resources/refresh.svg) was drawn for the native preview. It contains no upstream product artwork or fonts. The preview uses fonts resolved by the OS and GPUI.
+The native workspace is covered by the parent [MIT license](../LICENSE). The preview uses fonts resolved by the OS and GPUI.
 
 - GPUI and its platform crates are published by Zed Industries. The official 0.3.0 sources and license files are in the release tree. [GPUI v0.3.0](https://github.com/zed-industries/gpui/tree/v0.3.0)
 - GPUI Component 1.0.0 and its base and asset dependencies come from GPUI Kit. The component is MIT or Apache-2.0 as published in its Cargo manifest. Its asset set has separate provenance in the upstream asset crate. [GPUI Kit](https://github.com/longbridge/gpui-kit)

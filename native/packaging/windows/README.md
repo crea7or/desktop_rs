@@ -8,7 +8,7 @@ From the source checkout, run the locked preview build with PowerShell 7 and the
 .\build-release.ps1 -CandidateDirectory $candidate -GitArchive $portableGit -Architecture x64
 ~~~
 
-The candidate directory contains the preview ZIP, its SHA-256, a locked Windows dependency inventory and a PDB for private symbol retention. The ZIP includes resources, notices and the pinned Git, LFS, SSH and Credential Manager components supplied by PortableGit. Keep the three maintenance scripts together. Trusted distribution must provide the ZIP hash and the maintenance scripts through an approved channel. A hash supplied alongside an untrusted download cannot establish publisher identity.
+The candidate directory contains the preview ZIP, its SHA-256, a locked Windows dependency inventory and a PDB for private symbol retention. The ZIP includes the app, notices and the pinned Git, LFS, SSH and Credential Manager components supplied by PortableGit. Keep the three maintenance scripts together. Trusted distribution must provide the ZIP hash and the maintenance scripts through an approved channel. A hash supplied alongside an untrusted download cannot establish publisher identity.
 
 The optional stable packaging path accepts a separately signed executable, bundled Git and the dependency inventory. Stable installation requires a valid Authenticode signature and the previously trusted certificate thumbprint. Production signing, distribution rights and controlled enrollment remain release qualifications. [Microsoft Authenticode verification](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature)
 
@@ -24,7 +24,7 @@ The per-user install defaults to Local AppData under Programs/Desktop Native. Th
 .\install-native.ps1 -Action Uninstall
 ~~~
 
-Quit the app before maintenance. The installer keeps one verified previous payload, tests the staged resource layout before activation and verifies the newly active installation. Repair uses the original package hash. Uninstall refuses unknown entries under the installation folder and leaves native profiles, repositories and credentials available. Repair or rollback that restores an older binary may require a compatible profile schema. Keep a separate profile backup before changing versions. No repository reset is part of rollback.
+Quit the app before maintenance. The installer keeps one verified previous payload, checks that the staged app starts before activation and verifies the newly active installation. Repair uses the original package hash. Uninstall refuses unknown entries under the installation folder and leaves native profiles, repositories and credentials available. Repair or rollback that restores an older binary may require a compatible profile schema. Keep a separate profile backup before changing versions. No repository reset is part of rollback.
 
 The preview uses explicit archive selection for updates. Enterprise distribution can stage and approve ZIPs through existing management tooling. Automatic discovery, background update banners, an MSI/MSIX deployment and a machine-wide installer are outside this preview's supported distribution surfaces.
 

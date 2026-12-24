@@ -13,7 +13,7 @@ mod repositories;
 use anyhow::{Context, Result, bail};
 use desktop_core::{Activation, CancelToken, RepositoryReads, SessionService};
 use desktop_git::Git;
-use desktop_platform::{Instance, NativeProcess, Paths, Resource, resolve_git};
+use desktop_platform::{Instance, NativeProcess, Paths, resolve_git};
 use desktop_storage::Store;
 use desktop_ui::{RepositoryAccess, Shell, ShellServices};
 use gpui::{
@@ -29,22 +29,15 @@ use std::{
     time::Duration,
 };
 
-struct Assets(Vec<u8>);
+struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if path == "refresh.svg" {
-            return Ok(Some(Cow::Owned(self.0.clone())));
-        }
         Ok(desktop_ui::load_asset(path))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        Ok(if path.is_empty() {
-            let mut names = vec!["refresh.svg".into()];
-            names.extend(desktop_ui::list_assets());
-            names
-        } else if path == "octicons" || path == "octicons/" {
+        Ok(if matches!(path, "" | "octicons" | "octicons/") {
             desktop_ui::list_assets()
         } else {
             Vec::new()
@@ -282,15 +275,6 @@ impl Diagnostics {
     }
 }
 
-fn read_resources(paths: &Paths, diagnostic: &Diagnostics) -> Result<Assets> {
-    paths
-        .resource(Resource::RefreshIcon)
-        .map(Assets)
-        .inspect_err(|_| {
-            diagnostic.event("startup_resource_missing");
-        })
-}
-
 fn run() -> Result<()> {
     let options = Options::parse()?;
     if options.help {
@@ -304,8 +288,15 @@ fn run() -> Result<()> {
     let executable = std::env::current_exe()?;
     let paths = Paths::resolve(options.profile, &executable)?;
     if options.check_install {
-        paths.resource(Resource::RefreshIcon)?;
-        println!("Required resource found beside executable.");
+        // Packages may leave Git out, but one that is there has to be usable.
+        if paths.resources.join("git").exists() {
+            let git = resolve_git(None, &paths.resources)?;
+            anyhow::ensure!(
+                git.path.starts_with(paths.resources.canonicalize()?),
+                "The bundled Git is incomplete. Repair the installation."
+            );
+        }
+        println!("The installation is complete.");
         return Ok(());
     }
     let initial_action = options
@@ -344,7 +335,6 @@ fn run() -> Result<()> {
         None => "unknown",
     };
     diagnostics.event(&format!("display_session={remote}"));
-    let assets = read_resources(&paths, &diagnostics)?;
     if options.fail_graphics {
         diagnostics.event("startup_graphics_unavailable injected=true");
         bail!(
@@ -632,7 +622,7 @@ fn run() -> Result<()> {
         diagnostics.event("startup_graphics_unavailable");
         anyhow::anyhow!("Could not initialize the GPUI backend. Check the display or graphics driver, then retry.")
     })?;
-    app.with_assets(assets).run(move |cx| {
+    app.with_assets(Assets).run(move |cx| {
         cx.set_app_identity(app_identity, "Desktop Native");
         gpui_component_init(cx);
         follow_animation_setting(cx);

@@ -53,7 +53,7 @@ jobs:
           Push-Location $env:RUNNER_TEMP
           try {
             & (Join-Path $install 'desktop-native.exe') --check-install
-            if ($LASTEXITCODE) { throw 'Installed resources were not found' }
+            if ($LASTEXITCODE) { throw 'The installation check failed' }
           } finally {
             Pop-Location
           }

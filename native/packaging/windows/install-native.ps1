@@ -119,14 +119,14 @@ function Remove-Integration($Receipt) {
     if ($Receipt.shortcut -and (Test-Path -LiteralPath $Receipt.shortcut)) { Remove-Item -LiteralPath $Receipt.shortcut }
 }
 
-function Test-InstalledResources([string]$Directory) {
+function Test-InstalledApp([string]$Directory) {
     $process = Start-Process -FilePath (Join-Path $Directory $NativeExecutable) -ArgumentList '--check-install' -WorkingDirectory $Directory -WindowStyle Hidden -PassThru
     try {
         if (!$process.WaitForExit(15000)) {
             Stop-Process -InputObject $process -Force
-            throw 'The application resource check timed out.'
+            throw 'The installation check timed out.'
         }
-        if ($process.ExitCode -ne 0) { throw 'The app could not load its installed resources.' }
+        if ($process.ExitCode -ne 0) { throw 'The installed app failed its startup check.' }
     } finally {
         $process.Dispose()
     }
@@ -186,7 +186,7 @@ try {
         $activatedReceipt = Read-Receipt $root
         try {
             if ($activatedReceipt.channel -eq 'stable') { Assert-SignedCandidate $root $activatedReceipt.publisher }
-            Test-InstalledResources $root
+            Test-InstalledApp $root
             Set-Integration $activatedReceipt
         } catch {
             if (!(Test-Path -LiteralPath $previous) -and !(Test-Path -LiteralPath $repairOriginal)) {
@@ -210,7 +210,7 @@ try {
         $restored = Read-Receipt $previous
         Assert-Integration $restored
         if ($restored.channel -eq 'stable') { Assert-SignedCandidate $previous $restored.publisher }
-        Test-InstalledResources $previous
+        Test-InstalledApp $previous
         Move-Item -LiteralPath $previous -Destination $root
         Set-Integration $restored
     }
@@ -296,7 +296,7 @@ try {
         $candidate | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage $NativeReceipt) -Encoding UTF8
     }
     Assert-Integration $candidate
-    Test-InstalledResources $stage
+    Test-InstalledApp $stage
     Assert-Closed
     $journal = Join-Path $scratch 'pending.json'
     @{ product = $NativeProduct; root = $root; name = (Split-Path $scratch -Leaf) } |
@@ -318,7 +318,7 @@ try {
         }
         Move-Item -LiteralPath $stage -Destination $root
         $activated = $true
-        Test-InstalledResources $root
+        Test-InstalledApp $root
         Set-Integration $candidate
     } catch {
         $keepScratch = $true

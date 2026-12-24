@@ -162,7 +162,7 @@ try {
     if (@(Select-String -LiteralPath $log '^activation_show_window$').Count -ne 1) {
         throw 'Startup activation was not delivered exactly once.'
     }
-    Write-Output 'PASS startup activation and installed resource lookup'
+    Write-Output 'PASS startup activation and installation check'
 
     Invoke-Control 'Skip this step' 'welcome-skip'
     Invoke-Control 'Finish' 'identity-next'

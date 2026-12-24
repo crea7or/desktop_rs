@@ -78,25 +78,6 @@ impl Paths {
             resources,
         })
     }
-
-    pub fn resource(&self, known_name: Resource) -> Result<Vec<u8>> {
-        fs::read(self.resources.join(known_name.filename())).context(
-            "A required native resource is missing or unreadable. Restore the resources folder next to the executable.",
-        )
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum Resource {
-    RefreshIcon,
-}
-
-impl Resource {
-    pub fn filename(self) -> &'static str {
-        match self {
-            Self::RefreshIcon => "refresh.svg",
-        }
-    }
 }
 
 pub enum Instance {
@@ -334,13 +315,7 @@ mod tests {
             &sandbox.path().join("app.exe"),
         )?;
         assert_eq!(paths.cache, paths.profile.join("cache"));
-        assert!(paths.resource(Resource::RefreshIcon).is_err());
-        fs::create_dir(&paths.resources)?;
-        fs::write(
-            paths.resources.join(Resource::RefreshIcon.filename()),
-            b"test",
-        )?;
-        assert_eq!(paths.resource(Resource::RefreshIcon)?, b"test");
+        assert_eq!(paths.resources, sandbox.path().join("resources"));
         Ok(())
     }
 }

@@ -99,7 +99,7 @@ function Assert-NativeTree([string]$Root, $Manifest, [switch]$Installed, [switch
         Assert-NativePath $path
         if (!$directories.Add($path) -or $expected.ContainsKey($path)) { throw 'Invalid manifest directory.' }
     }
-    $required = @($NativeExecutable, 'resources/refresh.svg', 'LICENSE', 'THIRD-PARTY.md')
+    $required = @($NativeExecutable, 'LICENSE', 'THIRD-PARTY.md')
     if ($Manifest.bundledGit) { $required += 'resources/git/cmd/git.exe' }
     if ($Manifest.channel -eq 'stable') { $required += 'dependencies.json' }
     foreach ($path in $required) {

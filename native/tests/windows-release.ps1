@@ -22,7 +22,7 @@ $install = Join-Path $root 'installed'
 $shortcuts = Join-Path $root 'shortcuts'
 $profile = Join-Path $root 'native-profile'
 $exe = Join-Path $install 'desktop-native.exe'
-$icon = Join-Path $install 'resources/refresh.svg'
+$notices = Join-Path $install 'THIRD-PARTY.md'
 $shortcut = Join-Path $shortcuts 'Desktop Native.lnk'
 $fixture = Join-Path $PSScriptRoot 'legacy-profile-fixture.cjs'
 $exporter = Join-Path $PSScriptRoot '../packaging/windows/legacy-profile-export.js'
@@ -187,11 +187,11 @@ try {
     Change-Manifest $unsigned { param($manifest) $manifest.channel = 'stable' }
     Reject { & $installer -Action Install -InstallRoot (Join-Path $root 'stable') -Archive $unsigned -ExpectedSha256 ((Get-FileHash $unsigned).Hash) -PublisherThumbprint ('0' * 40) -NoShortcut } 'unsigned stable package' 'not signed'
 
-    $resourceHash = (Get-FileHash -LiteralPath $icon).Hash
-    Set-Content -LiteralPath $icon 'damaged resource'
+    $noticesHash = (Get-FileHash -LiteralPath $notices).Hash
+    Set-Content -LiteralPath $notices 'damaged file'
     Move-Item -LiteralPath $install -Destination "$install.repair"
     & $installer -Action Repair -InstallRoot $install -Archive $archive -ExpectedSha256 $hash
-    Require ((Get-FileHash -LiteralPath $icon).Hash -eq $resourceHash) 'Repair failed to recover the installed resource.'
+    Require ((Get-FileHash -LiteralPath $notices).Hash -eq $noticesHash) 'Repair failed to recover the damaged file.'
     Require (!(Test-Path -LiteralPath "$install.repair")) 'Repair left a pending original.'
     $unrelated = Join-Path $install 'unrelated.txt'
     Set-Content -LiteralPath $unrelated 'keep'
@@ -259,7 +259,7 @@ try {
         $zip.GetEntry('desktop-native.exe').Delete()
         $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $probe, 'desktop-native.exe')
     }
-    Reject { & $installer -Action Upgrade -InstallRoot $install -Archive $unhealthy -ExpectedSha256 ((Get-FileHash $unhealthy).Hash) } 'new version that fails its startup health check' 'load its installed resources'
+    Reject { & $installer -Action Upgrade -InstallRoot $install -Archive $unhealthy -ExpectedSha256 ((Get-FileHash $unhealthy).Hash) } 'new version that fails its startup health check' 'failed its startup check'
     Require ((Receipt-Version) -eq $version) 'A failed candidate displaced a usable installation.'
     Change-Manifest $next { param($manifest) $manifest.version = $nextVersion }
     $nextHash = (Get-FileHash -LiteralPath $next).Hash

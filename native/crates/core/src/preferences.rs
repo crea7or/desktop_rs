@@ -134,6 +134,10 @@ pub enum Key {
     UseCustomEditor,
     UseCustomShell,
     ReviewCommits,
+    Editor,
+    Shell,
+    CustomEditorArguments,
+    CustomShellArguments,
 }
 
 pub struct Setting {
@@ -176,7 +180,7 @@ impl Setting {
 
 impl Key {
     /// Every setting, in the order Preferences lists them.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 37] = [
         Self::Theme,
         // Desktop's Prompts order (`app/src/ui/preferences/prompts.tsx`).
         Self::PromptRemove,
@@ -212,6 +216,10 @@ impl Key {
         Self::UseCustomEditor,
         Self::UseCustomShell,
         Self::ReviewCommits,
+        Self::Editor,
+        Self::Shell,
+        Self::CustomEditorArguments,
+        Self::CustomShellArguments,
     ];
 
     pub fn setting(self) -> Setting {
@@ -426,6 +434,35 @@ impl Key {
                 Scope::Profile,
                 Some(Capability::ExternalTools),
                 Toggle(false),
+            ),
+            // The chosen program's name in `InstalledTools`; empty until one is chosen.
+            Editor => (
+                "External editor",
+                Integrations,
+                Scope::Profile,
+                Some(Capability::ExternalTools),
+                Text(String::new()),
+            ),
+            Shell => (
+                "Shell",
+                Integrations,
+                Scope::Profile,
+                Some(Capability::ExternalTools),
+                Text(String::new()),
+            ),
+            CustomEditorArguments => (
+                "Custom editor arguments",
+                Integrations,
+                Scope::Profile,
+                Some(Capability::ExternalTools),
+                Text(crate::TARGET_PATH.into()),
+            ),
+            CustomShellArguments => (
+                "Custom shell arguments",
+                Integrations,
+                Scope::Profile,
+                Some(Capability::ExternalTools),
+                Text(String::new()),
             ),
             // Desktop commits directly; the native review step is opt-in.
             ReviewCommits => (

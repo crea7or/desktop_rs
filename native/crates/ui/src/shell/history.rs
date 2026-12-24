@@ -584,7 +584,7 @@ impl HistoryView {
                 .and_then(|paths| paths.first())
                 .map(|change| change.path.clone())
         {
-            self.open_commit_path(path, false, window, cx);
+            self.open_commit_path(path, window, cx);
         }
     }
 
@@ -707,7 +707,7 @@ impl HistoryView {
                 })
         {
             let path = paths[row].path.clone();
-            self.open_commit_path(path, false, window, cx);
+            self.open_commit_path(path, window, cx);
             self.lists.file_scroll.scroll_to_item(row);
         } else {
             return;
@@ -739,7 +739,6 @@ impl HistoryView {
     pub(super) fn open_commit_path(
         &mut self,
         path: GitPath,
-        merge_base: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -753,53 +752,40 @@ impl HistoryView {
         }) {
             return;
         }
-        let query = if merge_base {
-            let Some(comparison) = &self.comparison else {
-                return;
-            };
-            let range = &comparison.range;
-            let (base, tip) = match comparison.side {
-                ComparisonSide::Ahead => (&range.base, &range.head),
-                ComparisonSide::Behind => (&range.head, &range.base),
-            };
-            DiffQuery::MergeBase {
-                base: base.clone(),
-                tip: tip.clone(),
+        let Some(page) = self.current_history() else {
+            return;
+        };
+        let commits: Vec<_> = self
+            .history
+            .selection
+            .rows
+            .iter()
+            .filter_map(|row| page.at(*row))
+            .collect();
+        let query = match commits.as_slice() {
+            [commit] => DiffQuery::Commit {
+                id: commit.id.clone(),
+                first_parent: commit.parents.first().cloned(),
                 path,
-            }
-        } else {
-            let Some(page) = self.current_history() else {
-                return;
-            };
-            let commits: Vec<_> = self
-                .history
-                .selection
-                .rows
-                .iter()
-                .filter_map(|row| page.at(*row))
-                .collect();
-            match commits.as_slice() {
-                [commit] => DiffQuery::Commit {
-                    id: commit.id.clone(),
-                    first_parent: commit.parents.first().cloned(),
+            },
+            [tip, .., oldest]
+                if commits
+                    .windows(2)
+                    .all(|pair| pair[0].parents.first() == Some(&pair[1].id)) =>
+            {
+                DiffQuery::Revisions {
+                    base: oldest.parents.first().cloned(),
+                    tip: tip.id.clone(),
                     path,
-                },
-                [tip, .., oldest]
-                    if commits
-                        .windows(2)
-                        .all(|pair| pair[0].parents.first() == Some(&pair[1].id)) =>
-                {
-                    DiffQuery::Revisions {
-                        base: oldest.parents.first().cloned(),
-                        tip: tip.id.clone(),
-                        path,
-                    }
                 }
-                _ => {
-                    cx.emit(HistoryEvent::Notice(Some("Select one commit or a consecutive first-parent range to review a file diff.".into())));
-                    cx.notify();
-                    return;
-                }
+            }
+            _ => {
+                cx.emit(HistoryEvent::Notice(Some(
+                    "Select one commit or a consecutive first-parent range to review a file diff."
+                        .into(),
+                )));
+                cx.notify();
+                return;
             }
         };
         self.open_review(query, window, cx);
@@ -1945,7 +1931,7 @@ impl HistoryView {
                                 colors,
                                 cx.listener(move |this, _, window, cx| {
                                     window.focus(&this.lists.files, cx);
-                                    this.open_commit_path(review_path.clone(), false, window, cx);
+                                    this.open_commit_path(review_path.clone(), window, cx);
                                 }),
                             )
                             .tab_stop(false)
@@ -1955,12 +1941,7 @@ impl HistoryView {
                                     move |this, event: &gpui::MouseDownEvent, window, cx| {
                                         if active && this.navigable() {
                                             window.focus(&this.lists.files, cx);
-                                            this.open_commit_path(
-                                                menu_path.clone(),
-                                                false,
-                                                window,
-                                                cx,
-                                            );
+                                            this.open_commit_path(menu_path.clone(), window, cx);
                                             cx.emit(HistoryEvent::RowMenu(
                                                 RowMenuTarget::HistoryFile(menu_path.clone()),
                                                 event.position,
@@ -2577,17 +2558,6 @@ impl Shell {
                 history.request_history_avatars(window, cx)
             });
         }
-    }
-
-    pub(super) fn open_compared_file(
-        &mut self,
-        path: GitPath,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.with_history(cx, |history, cx| {
-            history.open_commit_path(path, true, window, cx)
-        });
     }
 
     pub(super) fn history_view(&self) -> gpui::AnyElement {

@@ -79,7 +79,7 @@ impl Shell {
     fn action_item(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         enabled: bool,
         colors: Palette,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
@@ -414,23 +414,16 @@ impl Shell {
                         .child(accelerator(keys("Ctrl+Shift+F", "⇧⌘F")))
                         .into_any_element(),
                     );
-                    if cfg!(windows)
-                        || self
-                            .configured_tool(Key::UseCustomShell, Key::CustomShell)
-                            .is_some()
-                    {
+                    if self.terminal_available() {
                         items.push(
                             self.action_item(
                                 "open-terminal",
-                                "Open in terminal",
+                                self.terminal_label(),
                                 true,
                                 colors,
                                 |this, window, cx| {
                                     this.launch_external_tool(
-                                        desktop_core::ToolLaunch::Terminal(this.configured_tool(
-                                            Key::UseCustomShell,
-                                            Key::CustomShell,
-                                        )),
+                                        desktop_core::ToolLaunch::Terminal(this.terminal()),
                                         window,
                                         cx,
                                     )
@@ -441,19 +434,17 @@ impl Shell {
                             .into_any_element(),
                         );
                     }
-                    if let Some(executable) =
-                        self.configured_tool(Key::UseCustomEditor, Key::CustomEditor)
-                    {
+                    if let Some(tool) = self.editor() {
                         items.push(
                             self.action_item(
                                 "open-configured-editor",
-                                "Open in editor",
+                                self.editor_label(),
                                 true,
                                 colors,
                                 move |this, window, cx| {
                                     this.launch_external_tool(
                                         desktop_core::ToolLaunch::Editor {
-                                            executable: executable.clone(),
+                                            tool: tool.clone(),
                                             file: None,
                                         },
                                         window,

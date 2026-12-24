@@ -8,7 +8,8 @@ pub(super) struct CopilotSettings {
     model: Entity<InputState>,
     endpoint: Entity<InputState>,
     credential: Entity<InputState>,
-    app_executable: Entity<InputState>,
+    /// Shown on the Integrations tab, as in Desktop.
+    pub app_executable: Entity<InputState>,
     message: Option<String>,
     pub busy: bool,
 }
@@ -31,10 +32,8 @@ impl CopilotSettings {
                     .masked(true)
                     .placeholder("Provider access token")
             }),
-            app_executable: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Optional installed Copilot executable path")
-            }),
+            app_executable: cx
+                .new(|cx| InputState::new(window, cx).placeholder("path to github.exe")),
             message: None,
             busy: false,
         }
@@ -418,12 +417,6 @@ impl Shell {
                         colors,
                         cx.listener(|shell, _, window, cx| shell.save_copilot_settings(window, cx)),
                     ))
-            })
-            .when(cfg!(windows), |panel| {
-                panel.child(
-                    crate::controls::text_input(&fields.app_executable, colors)
-                        .aria_label("Installed Copilot app path"),
-                )
             })
             .into_any_element()
     }

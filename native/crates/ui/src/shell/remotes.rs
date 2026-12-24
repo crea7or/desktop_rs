@@ -1066,7 +1066,7 @@ impl Shell {
                 )),
             )
             .when_some(self.sync_operation.as_ref(), |panel, (_, token)| {
-                panel.child(button(
+                panel.child(div().ml(px(10.)).self_center().flex_none().child(button(
                     "cancel-sync",
                     "Cancel sync",
                     enabled && !token.is_cancelled(),
@@ -1078,7 +1078,7 @@ impl Shell {
                             cx.notify();
                         }
                     }),
-                ))
+                )))
             })
             .into_any_element()
     }

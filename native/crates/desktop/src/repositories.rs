@@ -1022,16 +1022,15 @@ impl LocalWrites for GitRepositories {
         }
         self.read_worktree(registration, cancel, |worktree| {
             Ok::<_, Error>(match tool {
-                desktop_core::ToolLaunch::Terminal(executable) => {
-                    desktop_platform::launch_terminal(executable.as_deref(), &worktree.root)
-                        .map_err(failed)
+                desktop_core::ToolLaunch::Terminal(tool) => {
+                    desktop_platform::launch_terminal(tool.as_ref(), &worktree.root).map_err(failed)
                 }
-                desktop_core::ToolLaunch::Editor { executable, file } => self
+                desktop_core::ToolLaunch::Editor { tool, file } => self
                     .git
                     .local_path(&worktree, file.as_ref())
                     .map_err(desktop_core::ServiceError::from)
                     .and_then(|target| {
-                        desktop_platform::launch_editor(&executable, &worktree.root, &target)
+                        desktop_platform::launch_editor(&tool, &worktree.root, &target)
                             .map_err(failed)
                     }),
                 desktop_core::ToolLaunch::Copilot(_) => unreachable!(),

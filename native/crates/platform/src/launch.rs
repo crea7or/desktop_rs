@@ -1,12 +1,36 @@
+use desktop_core::{ExternalTool, TARGET_PATH};
 use std::{
+    ffi::OsString,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-pub fn launch_editor(executable: &Path, worktree: &Path, target: &Path) -> io::Result<()> {
-    let executable = program(executable)?;
-    launch(Command::new(executable).current_dir(worktree).arg(target))
+pub fn launch_editor(tool: &ExternalTool, worktree: &Path, target: &Path) -> io::Result<()> {
+    let executable = program(&tool.program)?;
+    launch(
+        Command::new(executable)
+            .current_dir(worktree)
+            .args(arguments(tool, target)),
+    )
+}
+
+fn arguments(tool: &ExternalTool, target: &Path) -> Vec<OsString> {
+    // Canonical Windows paths start with `\\?\`, which many programs don't understand.
+    #[cfg(windows)]
+    let target = dunce::simplified(target);
+    tool.arguments
+        .iter()
+        .map(|argument| {
+            if argument == TARGET_PATH {
+                target.into()
+            } else {
+                argument
+                    .replace(TARGET_PATH, &target.to_string_lossy())
+                    .into()
+            }
+        })
+        .collect()
 }
 
 #[cfg(windows)]
@@ -114,15 +138,23 @@ fn find_copilot_app() -> io::Result<PathBuf> {
         })
 }
 
-pub fn launch_terminal(executable: Option<&Path>, worktree: &Path) -> io::Result<()> {
-    let executable = executable.map_or_else(default_terminal, program)?;
+pub fn launch_terminal(tool: Option<&ExternalTool>, worktree: &Path) -> io::Result<()> {
+    let executable = tool.map_or_else(default_terminal, |tool| program(&tool.program))?;
     let mut command = Command::new(executable);
     command.current_dir(worktree);
+    if let Some(tool) = tool {
+        command.args(arguments(tool, worktree));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
         command.creation_flags(CREATE_NEW_CONSOLE);
+        // Cygwin's shell takes the folder from here, so its name can't become part of a script.
+        command.env(
+            crate::tools::CYGWIN_FOLDER,
+            dunce::simplified(worktree).as_os_str(),
+        );
         // Command Prompt should start in the requested folder without user AutoRun commands.
         if command
             .get_program()
@@ -155,7 +187,8 @@ fn detach_and_reap(mut child: std::process::Child) {
 }
 
 fn program(path: &Path) -> io::Result<PathBuf> {
-    if !path.is_absolute() || !path.is_file() {
+    // Not `is_file`: the shortcuts of Store apps, such as Windows Terminal's, can't be followed.
+    if !path.is_absolute() || !path.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
             "Choose an absolute executable file.",
@@ -171,7 +204,7 @@ fn program(path: &Path) -> io::Result<PathBuf> {
             "Choose a Windows .exe file.",
         ));
     }
-    path.canonicalize()
+    Ok(path.canonicalize().unwrap_or_else(|_| path.into()))
 }
 
 #[cfg(windows)]
@@ -205,4 +238,30 @@ fn default_terminal() -> io::Result<PathBuf> {
         ErrorKind::Unsupported,
         "Choose a terminal application's absolute path on this platform.",
     ))
+}
+
+#[cfg(test)]
+mod argument_tests {
+    use super::*;
+
+    #[test]
+    fn arguments_name_the_opened_path() {
+        let folder = std::env::current_dir().unwrap();
+        let tool = ExternalTool {
+            name: String::new(),
+            program: "editor".into(),
+            arguments: ["--wait", TARGET_PATH, "--file=%TARGET_PATH%"]
+                .map(String::from)
+                .to_vec(),
+        };
+        let expected = [
+            "--wait".into(),
+            folder.clone().into_os_string(),
+            format!("--file={}", folder.display()).into(),
+        ];
+        // Canonical, so on Windows it starts with a prefix that must not be passed on.
+        #[cfg(windows)]
+        assert_eq!(arguments(&tool, &folder.canonicalize().unwrap()), expected);
+        assert_eq!(arguments(&tool, &folder), expected);
+    }
 }

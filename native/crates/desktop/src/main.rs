@@ -607,6 +607,8 @@ fn run() -> Result<()> {
             spellcheck: cfg!(windows),
             external_tools: !options.exercise_simulated,
         },
+        tools: (!options.exercise_simulated)
+            .then(|| std::sync::Arc::new(desktop_platform::installed_tools) as _),
         #[cfg(windows)]
         spelling: Some(Box::new(desktop_platform::system_spelling)),
         #[cfg(not(windows))]

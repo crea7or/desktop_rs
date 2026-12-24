@@ -29,6 +29,10 @@ pub(super) enum RowMenuTarget {
 pub(super) struct RowMenu {
     target: RowMenuTarget,
     pub(super) position: Point<Pixels>,
+    /// The committed file is still in the working folder.
+    on_disk: bool,
+    /// The changed file's folders are listed beside "Ignore folder".
+    folders_open: bool,
 }
 
 impl RowMenu {
@@ -51,6 +55,38 @@ pub(super) fn navigation_row(key: &str, current: Option<usize>, count: usize) ->
         "end" => Some(last),
         _ => None,
     }
+}
+
+/// Desktop doesn't open these with their default program, which would run them
+/// (`app/src/ui/lib/default-file-action.ts`).
+fn runs_when_opened(path: &GitPath) -> bool {
+    let name = path.to_string().to_lowercase();
+    if cfg!(windows) {
+        [".cmd", ".exe", ".bat", ".sh", ".lnk"]
+            .iter()
+            .any(|extension| name.ends_with(extension))
+    } else {
+        cfg!(target_os = "macos") && name.ends_with(".terminal")
+    }
+}
+
+/// The name after the last slash.
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The extension with its dot, as in ignore patterns; names such as `.env` have none.
+fn dotted_extension(path: &str) -> Option<&str> {
+    let name = file_name(path);
+    let dot = name.rfind('.').filter(|dot| *dot > 0)?;
+    (dot + 1 < name.len()).then(|| &name[dot..])
+}
+
+/// The folders holding a file, nearest first, as Desktop's Ignore folder menu lists them.
+fn parent_folders(path: &str) -> Vec<String> {
+    path.rmatch_indices('/')
+        .map(|(end, _)| format!("/{}", &path[..end]))
+        .collect()
 }
 
 pub(super) fn wants_row_menu(event: &KeyDownEvent) -> bool {
@@ -465,78 +501,167 @@ impl Shell {
                     .into_any_element()
             }
             RowMenuTarget::HistoryFile(path) => {
-                let open = path.clone();
-                let reveal = path.clone();
-                let compare = path.clone();
-                let relative = std::str::from_utf8(path.bytes()).ok().map(str::to_owned);
-                panel
-                    .when(self.comparing(cx), |menu| {
-                        menu.child(self.inspection_action(
-                            "menu-compare-committed-file",
-                            "Compare file",
-                            active,
-                            colors,
-                            cx.listener(move |this, _, window, cx| {
-                                this.dismiss_row_menu(window, cx);
-                                this.open_compared_file(compare.clone(), window, cx);
-                            }),
-                        ))
-                    })
-                    .child(self.inspection_action(
-                        "menu-open-committed-file",
-                        "Open working file",
-                        active,
-                        colors,
-                        cx.listener(move |this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                            this.launch_local_path(Some(open.clone()), false, window, cx);
-                        }),
-                    ))
-                    .child(self.inspection_action(
-                        "menu-reveal-committed-file",
-                        "Reveal working file",
-                        active,
-                        colors,
-                        cx.listener(move |this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                            this.launch_local_path(Some(reveal.clone()), true, window, cx);
-                        }),
-                    ))
-                    .when_some(relative, |menu, relative| {
-                        let absolute = inspection
-                            .worktree
-                            .root
-                            .join(&relative)
-                            .to_string_lossy()
-                            .into_owned();
-                        menu.child(self.inspection_action(
-                            "menu-copy-committed-file-path",
-                            "Copy relative path",
-                            active,
-                            colors,
-                            cx.listener(move |this, _, window, cx| {
-                                this.dismiss_row_menu(window, cx);
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    relative.clone(),
-                                ));
-                            }),
-                        ))
-                        .child(self.inspection_action(
-                            "menu-copy-committed-file-absolute",
-                            "Copy absolute path",
-                            active,
-                            colors,
-                            cx.listener(move |this, _, window, cx| {
-                                this.dismiss_row_menu(window, cx);
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    absolute.clone(),
-                                ));
-                            }),
-                        ))
-                    })
-                    .into_any_element()
+                self.committed_file_actions(path, menu.on_disk, active, colors, cx)
             }
         }
+    }
+
+    /// Desktop's menu on a commit's file (`app/src/ui/history/selected-commits.tsx`).
+    fn committed_file_actions(
+        &self,
+        path: &GitPath,
+        on_disk: bool,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let panel = div().flex().flex_col().min_w_0();
+        if !on_disk {
+            return panel
+                .child(self.inspection_action(
+                    "menu-file-missing",
+                    "File does not exist on disk",
+                    false,
+                    colors,
+                    |_, _, _| {},
+                ))
+                .into_any_element();
+        }
+        let history = self.commit_view().read(cx);
+        let commits = history.selected_commits();
+        let published = match commits.as_slice() {
+            [commit] => !history
+                .current_history()
+                .is_some_and(|page| page.is_local(&commit.id)),
+            _ => false,
+        };
+        let page = published
+            .then(|| {
+                let file = std::str::from_utf8(path.bytes()).ok()?.to_owned();
+                Some((commits[0].id.clone(), file))
+            })
+            .flatten();
+        panel
+            .children(self.open_file_actions(path, active, colors, cx))
+            .child(crate::controls::menu_separator(colors))
+            .children(self.copy_path_actions(std::slice::from_ref(path), active, colors, cx))
+            .child(crate::controls::menu_separator(colors))
+            .child(self.inspection_action(
+                "menu-file-on-github",
+                "View on GitHub",
+                active && page.is_some() && self.github_page_available(),
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.dismiss_row_menu(window, cx);
+                    if let Some((commit, file)) = &page {
+                        this.open_github_page(desktop_core::GitHubPage::File(commit, file), cx);
+                    }
+                }),
+            ))
+            .into_any_element()
+    }
+
+    /// Show in Explorer, then the editor and the default program, as both file menus list them.
+    fn open_file_actions(
+        &self,
+        path: &GitPath,
+        enabled: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> [gpui::AnyElement; 3] {
+        let (reveal, edit, open) = (path.clone(), path.clone(), path.clone());
+        [
+            self.inspection_action(
+                "menu-reveal-file",
+                if cfg!(windows) {
+                    "Show in Explorer"
+                } else if cfg!(target_os = "macos") {
+                    "Reveal in Finder"
+                } else {
+                    "Show in your File Manager"
+                },
+                enabled,
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.dismiss_row_menu(window, cx);
+                    this.launch_local_path(Some(reveal.clone()), true, window, cx);
+                }),
+            )
+            .into_any_element(),
+            self.inspection_action(
+                "menu-edit-file",
+                self.editor_label(),
+                enabled,
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.dismiss_row_menu(window, cx);
+                    this.launch_editor(Some(edit.clone()), window, cx);
+                }),
+            )
+            .into_any_element(),
+            self.inspection_action(
+                "menu-open-file",
+                "Open with default program",
+                enabled && !runs_when_opened(path),
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.dismiss_row_menu(window, cx);
+                    this.launch_local_path(Some(open.clone()), false, window, cx);
+                }),
+            )
+            .into_any_element(),
+        ]
+    }
+
+    /// Copies the files' full paths, or their paths in the repository, one to a line.
+    fn copy_path_actions(
+        &self,
+        paths: &[GitPath],
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> [gpui::AnyElement; 2] {
+        let root = self
+            .inspection()
+            .map(|inspection| inspection.worktree.root.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let root = root.strip_prefix(r"\\?\").unwrap_or(&root);
+        let relative = paths
+            .iter()
+            .map(|path| path.to_string().replace('/', std::path::MAIN_SEPARATOR_STR))
+            .collect::<Vec<_>>();
+        let full = relative
+            .iter()
+            .map(|path| {
+                std::path::Path::new(root)
+                    .join(path)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<Vec<_>>();
+        let line = if cfg!(windows) { "\r\n" } else { "\n" };
+        let labels = if paths.len() == 1 {
+            ["Copy file path", "Copy relative file path"]
+        } else {
+            ["Copy paths", "Copy relative paths"]
+        };
+        [
+            ("menu-copy-path", labels[0], full.join(line)),
+            ("menu-copy-relative-path", labels[1], relative.join(line)),
+        ]
+        .map(|(id, label, text)| {
+            self.inspection_action(
+                id,
+                label,
+                active && !paths.is_empty(),
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.dismiss_row_menu(window, cx);
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                }),
+            )
+            .into_any_element()
+        })
     }
 
     fn can_navigate_inspection(&self, tab: Tab) -> bool {
@@ -550,7 +675,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dialog.row_menu = Some(RowMenu { target, position });
+        let on_disk = match &target {
+            RowMenuTarget::HistoryFile(path) => self.inspection().is_some_and(|inspection| {
+                std::str::from_utf8(path.bytes())
+                    .is_ok_and(|path| inspection.worktree.root.join(path).exists())
+            }),
+            _ => true,
+        };
+        self.dialog.row_menu = Some(RowMenu {
+            target,
+            position,
+            on_disk,
+            folders_open: false,
+        });
         self.open(Overlay::RowMenu, window, cx);
         cx.defer_in(window, |this, window, cx| {
             if this.overlay == Some(Overlay::RowMenu) {
@@ -1328,17 +1465,14 @@ impl Shell {
         colors: Palette,
         click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        if self.overlay == Some(Overlay::RowMenu) {
-            // A context menu: compact items, like the native menus Desktop shows.
-            crate::controls::menu_item(id, label, enabled, colors, click)
-                .min_h(px(26.))
-                .pl(px(12.))
-                .rounded(px(3.))
-        } else {
-            button(id, label, enabled, colors, click)
-        }
+        // A context menu: compact items, like the native menus Desktop shows.
+        crate::controls::menu_item(id, label, enabled, colors, click)
+            .min_h(px(26.))
+            .pl(px(12.))
+            .rounded(px(3.))
     }
 
+    /// Desktop's menu on a changed file (`app/src/ui/changes/filter-changes-list.tsx`).
     fn change_file_actions(
         &self,
         inspection: &Inspection,
@@ -1347,236 +1481,285 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let changes = &inspection.status.changes;
-        let menu = self.overlay == Some(Overlay::RowMenu);
-        let panel = div()
-            .flex()
-            .gap_1()
-            .bg(colors.surface)
-            .when(menu, |panel| panel.flex_col().gap_0().bg(colors.background))
-            .when(!menu, |panel| panel.flex_wrap().items_center().p_2());
-        let file_to_open = change.path.clone();
-        let file_to_reveal = change.path.clone();
-        let details = change.original.as_ref().map_or_else(
-            || change.path.to_string(),
-            |original| format!("{original} → {}", change.path),
-        );
-        let submodule = if change.submodule.is_some() {
-            " · Submodule"
-        } else {
-            ""
-        };
+        use crate::controls::menu_separator;
         let selected = self.selected_visible_changes(cx);
-        let included = selected.iter().all(|change| self.changes.includes(change));
-        let single = selected.len() == 1 && selected[0].path == change.path;
-        panel
-            .when(!menu, |panel| panel.child(
-                div()
-                    .id("selected-path")
-                    .role(Role::Status)
-                    .truncate()
-                    .child(format!("{details} · {}{submodule}", change.description())),
-            ))
-            .when(change.is_staged() && change.kind != desktop_core::ChangeKind::Conflicted, |panel| {
-                let staged = matches!(&self.review_query(cx), Some(DiffQuery::Staged { change: previous, .. }) if previous.path == change.path);
-                let head = inspection.status.head.clone();
-                let file = change.clone();
-                panel.child(self.inspection_action("toggle-staged-review", if staged { "Review working diff" } else { "Review staged diff" },
-                    active, colors, cx.listener(move |this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                        let query = if staged {
-                            DiffQuery::Worktree { head: head.clone(), change: file.clone(), conflict: ConflictSide::default() }
-                        } else {
-                            DiffQuery::Staged { head: head.clone(), change: file.clone() }
-                        };
-                        this.open_review(query, window, cx);
-                    })))
-            })
-            .child(self.inspection_action(
-                "toggle-path-inclusion",
-                if included {
-                    "Exclude from selection"
-                } else {
-                    "Include in selection"
-                },
-                active && !selected.is_empty(),
-                colors,
-                cx.listener(|this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                    if this.overlay.is_some() || !this.command_enabled(Command::Changes) {
-                        return;
-                    }
-                    let selected = this.selected_visible_changes(cx);
-                    this.toggle_selected_change_inclusion(&selected, cx);
-                }),
-            ))
-            .child(self.inspection_action(
-                "copy-changed-path",
-                if single { "Copy relative path" } else { "Copy selected paths" },
-                active && !selected.is_empty(),
-                colors,
-                cx.listener(|this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                    let paths = this.selected_visible_changes(cx)
-                        .iter()
-                        .map(|change| change.path.to_string())
-                        .collect::<Vec<_>>();
-                    if !paths.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            paths.join("\n"),
-                        ));
-                    }
-                }),
-            ))
-            .when_some(
-                (menu && single).then(|| std::str::from_utf8(change.path.bytes()).ok()).flatten(),
-                |panel, relative| {
-                    let absolute = inspection.worktree.root.join(relative).to_string_lossy().into_owned();
-                    panel.child(self.inspection_action(
-                        "copy-changed-absolute-path", "Copy absolute path", active, colors,
-                        cx.listener(move |this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(absolute.clone()));
-                        }),
-                    ))
-                },
-            )
-            .when(
-                single && change.worktree != b'D' && change.submodule.is_none(),
-                |panel| {
-                    panel.child(
-                        div()
-                            .flex()
-                            .when(menu, |group| group.flex_col()).when(!menu, |group| group.flex_wrap())
-                            .gap_1()
-                            .child(self.inspection_action(
-                                "open-selected-local",
-                                "Open file",
-                                active,
-                                colors,
-                                cx.listener(move |this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                                    this.launch_local_path(
-                                        Some(file_to_open.clone()),
-                                        false,
-                                        window,
-                                        cx,
-                                    )
-                                }),
-                            ))
-                            .child(self.inspection_action(
-                                "reveal-selected-local",
-                                "Reveal file",
-                                active,
-                                colors,
-                                cx.listener(move |this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                                    this.launch_local_path(
-                                        Some(file_to_reveal.clone()),
-                                        true,
-                                        window,
-                                        cx,
-                                    )
-                                }),
-                            )),
-                    )
-                },
-            )
-            .when(
-                cfg!(windows)
-                    && inspection.operation.is_none()
-                    && !selected.is_empty()
-                    && selected.iter().all(|change| desktop_core::DiscardSource::Index.supports(change)),
-                |panel| {
-                    panel.child(self.inspection_action(
-                        "discard-selected-files",
-                        "Discard unstaged changes…",
-                        active,
-                        colors,
-                        cx.listener(|this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                            this.preview_discard_files(desktop_core::DiscardSource::Index, false, window, cx)
-                        }),
-                    ))
-                },
-            )
-            .when(
-                cfg!(windows) && inspection.operation.is_none()
-                    && selected.iter().any(Change::is_staged)
-                    && selected.iter().all(|change| desktop_core::DiscardSource::Head.supports(change)),
-                |panel| panel.child(self.inspection_action(
-                    "discard-staged-files",
-                    "Discard staged and working changes…",
-                    active,
+        let paths = selected
+            .iter()
+            .map(|change| change.path.clone())
+            .collect::<Vec<_>>();
+        let count = selected.len();
+        let writable = active && count > 0 && inspection.operation.is_none();
+        // Restoring what is staged takes the version before it was staged.
+        let source = if selected.iter().any(Change::is_staged) {
+            desktop_core::DiscardSource::Head
+        } else {
+            desktop_core::DiscardSource::Index
+        };
+        let deleted = change.worktree == b'D' || (change.index == b'D' && change.worktree == b'.');
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .when(cfg!(windows), |menu| {
+                menu.child(self.inspection_action(
+                    "discard-selected-files",
+                    if count > 1 {
+                        format!("Discard {count} selected changes…")
+                    } else {
+                        "Discard changes…".into()
+                    },
+                    writable && selected.iter().all(|change| source.supports(change)),
                     colors,
-                    cx.listener(|this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                        this.preview_discard_files(desktop_core::DiscardSource::Head, false, window, cx)
+                    cx.listener(move |this, _, window, cx| {
+                        this.dismiss_row_menu(window, cx);
+                        this.preview_discard_files(source, false, window, cx)
                     }),
-                )),
-            )
+                ))
+                .child(menu_separator(colors))
+            })
+            .children(self.ignore_actions(&paths, writable, colors, cx))
+            .child(menu_separator(colors))
+            .when(count > 1, |menu| {
+                menu.children(
+                    [
+                        ("include-selected-files", "Include selected files", true),
+                        ("exclude-selected-files", "Exclude selected files", false),
+                    ]
+                    .map(|(id, label, include)| {
+                        let paths = paths.clone();
+                        self.inspection_action(
+                            id,
+                            label,
+                            active,
+                            colors,
+                            cx.listener(move |this, _, window, cx| {
+                                this.dismiss_row_menu(window, cx);
+                                if this.overlay.is_some() || !this.command_enabled(Command::Changes)
+                                {
+                                    return;
+                                }
+                                for path in &paths {
+                                    this.set_change_inclusion(path.clone(), include, cx);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                    }),
+                )
+                .child(menu_separator(colors))
+            })
+            .children(self.copy_path_actions(&paths, active, colors, cx))
+            .child(menu_separator(colors))
+            .children(self.open_file_actions(&change.path, active && !deleted, colors, cx))
             .when(
-                !selected.is_empty()
-                    && inspection.operation.is_none()
-                    && selected.iter().all(|change| matches!(
-                        change.kind,
-                        desktop_core::ChangeKind::Untracked | desktop_core::ChangeKind::Tracked
-                    ) && change.submodule.is_none())
-                    && changes.iter().all(|change| change.index == b'.'),
-                |panel| {
-                    panel.child(self.inspection_action(
-                        "stash-selected-files",
-                        "Stash selected files…",
-                        active,
-                        colors,
-                        cx.listener(|this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                            this.preview_stash_files(window, cx)
-                        }),
-                    ))
-                },
-            )
-            .when(
-                single && change.kind == desktop_core::ChangeKind::Untracked,
-                |panel| {
-                    panel.child(
-                        div().flex().when(menu, |group| group.flex_col()).when(!menu, |group| group.flex_wrap()).gap_1().children(
-                            [
-                                (
-                                    "ignore-path",
-                                    "Ignore path…",
-                                    desktop_core::IgnoreScope::Path,
-                                ),
-                                (
-                                    "ignore-parent",
-                                    "Ignore folder…",
-                                    desktop_core::IgnoreScope::Parent,
-                                ),
-                                (
-                                    "ignore-extension",
-                                    "Ignore extension…",
-                                    desktop_core::IgnoreScope::Extension,
-                                ),
-                            ]
-                            .map(
-                                |(id, label, scope)| {
-                                    self.inspection_action(
-                                        id,
-                                        label,
-                                        active,
-                                        colors,
-                                        cx.listener(move |this, _, window, cx| {
-                            this.dismiss_row_menu(window, cx);
-                                            this.preview_ignore(scope, window, cx)
-                                        }),
-                                    )
-                                },
-                            ),
-                        ),
-                    )
+                change.is_staged() && change.kind != desktop_core::ChangeKind::Conflicted,
+                |menu| {
+                    menu.child(menu_separator(colors))
+                        .child(self.staged_review_action(inspection, change, active, colors, cx))
                 },
             )
             .into_any_element()
+    }
+
+    /// Desktop has no staging, so its menu has nothing like this: what another Git client staged
+    /// can be told apart here.
+    fn staged_review_action(
+        &self,
+        inspection: &Inspection,
+        change: &Change,
+        active: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let staged = matches!(
+            &self.review_query(cx),
+            Some(DiffQuery::Staged { change: previous, .. }) if previous.path == change.path
+        );
+        let head = inspection.status.head.clone();
+        let file = change.clone();
+        self.inspection_action(
+            "toggle-staged-review",
+            if staged {
+                "Review working diff"
+            } else {
+                "Review staged diff"
+            },
+            active,
+            colors,
+            cx.listener(move |this, _, window, cx| {
+                this.dismiss_row_menu(window, cx);
+                let query = if staged {
+                    DiffQuery::Worktree {
+                        head: head.clone(),
+                        change: file.clone(),
+                        conflict: ConflictSide::default(),
+                    }
+                } else {
+                    DiffQuery::Staged {
+                        head: head.clone(),
+                        change: file.clone(),
+                    }
+                };
+                this.open_review(query, window, cx);
+            }),
+        )
+    }
+
+    /// The commands that add to `.gitignore`: the files, one file's folders, and up to five
+    /// of the extensions.
+    fn ignore_actions(
+        &self,
+        paths: &[GitPath],
+        enabled: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        use desktop_core::IgnoreScope;
+        let names = paths.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let ignorable = names.iter().any(|name| file_name(name) != ".gitignore");
+        let ignore = |id: ElementId,
+                      label: SharedString,
+                      enabled: bool,
+                      paths: Vec<GitPath>,
+                      scope: IgnoreScope| {
+            self.inspection_action(
+                id,
+                label,
+                enabled,
+                colors,
+                cx.listener(move |this, _, window, cx| {
+                    this.dismiss_row_menu(window, cx);
+                    this.ignore_changes(paths.clone(), scope, window, cx);
+                }),
+            )
+        };
+        let mut items = vec![
+            ignore(
+                "ignore-path".into(),
+                if paths.len() > 1 {
+                    format!("Ignore {} selected files (add to .gitignore)", paths.len()).into()
+                } else {
+                    "Ignore file (add to .gitignore)".into()
+                },
+                enabled && ignorable,
+                paths.to_vec(),
+                IgnoreScope::Path,
+            )
+            .into_any_element(),
+        ];
+        if let [name] = names.as_slice()
+            && name.contains('/')
+        {
+            let enabled = enabled && ignorable;
+            let open = self
+                .dialog
+                .row_menu
+                .as_ref()
+                .is_some_and(|menu| menu.folders_open);
+            let shell = cx.weak_entity();
+            let show = std::rc::Rc::new(move |cx: &mut App| {
+                let _ = shell.update(cx, |this, cx| {
+                    if let Some(menu) = &mut this.dialog.row_menu
+                        && !menu.folders_open
+                    {
+                        menu.folders_open = true;
+                        cx.notify();
+                    }
+                });
+            });
+            let hovered = show.clone();
+            let folders = parent_folders(name)
+                .into_iter()
+                .enumerate()
+                .map(|(up, folder)| {
+                    ignore(
+                        ("ignore-folder", up).into(),
+                        folder.into(),
+                        enabled,
+                        paths.to_vec(),
+                        IgnoreScope::Folder { up },
+                    )
+                    .into_any_element()
+                })
+                .collect::<Vec<_>>();
+            items.push(
+                div()
+                    .relative()
+                    .child(
+                        self.inspection_action(
+                            "ignore-folders",
+                            "Ignore folder (add to .gitignore)",
+                            enabled,
+                            colors,
+                            move |_, _, cx| show(cx),
+                        )
+                        .aria_expanded(open)
+                        .when(enabled, |item| {
+                            item.on_hover(move |inside, _, cx| {
+                                if *inside {
+                                    hovered(cx)
+                                }
+                            })
+                        })
+                        .child(octicon(Octicon::CHEVRON_RIGHT, colors.muted).size(px(12.))),
+                    )
+                    .when(open && enabled, |item| {
+                        item.child(
+                            gpui::deferred(
+                                gpui::anchored()
+                                    .position_mode(gpui::AnchoredPositionMode::Local)
+                                    .position(point(px(276.), px(-5.)))
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(
+                                        div()
+                                            .id("ignore-folder-list")
+                                            .role(Role::Menu)
+                                            .aria_label("Ignore folder")
+                                            .occlude()
+                                            .min_w(px(140.))
+                                            .max_w(px(360.))
+                                            .p_1()
+                                            .flex()
+                                            .flex_col()
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(colors.border_strong)
+                                            .bg(colors.background)
+                                            .shadow_lg()
+                                            .children(folders),
+                                    ),
+                            )
+                            .with_priority(1),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        let mut extensions: Vec<&str> = Vec::new();
+        for extension in names.iter().filter_map(|name| dotted_extension(name)) {
+            if !extensions.contains(&extension) {
+                extensions.push(extension);
+            }
+        }
+        for (index, extension) in extensions.into_iter().take(5).enumerate() {
+            let matching = paths
+                .iter()
+                .zip(&names)
+                .filter(|(_, name)| dotted_extension(name) == Some(extension))
+                .map(|(path, _)| path.clone())
+                .collect();
+            items.push(
+                ignore(
+                    ("ignore-extension", index).into(),
+                    format!("Ignore all {extension} files (add to .gitignore)").into(),
+                    enabled,
+                    matching,
+                    IgnoreScope::Extension,
+                )
+                .into_any_element(),
+            );
+        }
+        items
     }
 
     /// Desktop's filter options button: a filter icon and a caret, with a dot while any
@@ -1838,5 +2021,15 @@ mod tests {
         commit.committer = "Dee".into();
         commit.committer_email = "dee@example.com".into();
         assert_eq!(names(&commit), ["Ann", "Bo", "Dee"]);
+    }
+
+    #[test]
+    fn ignore_commands_name_folders_and_extensions() {
+        assert_eq!(super::parent_folders("a/b/c.txt"), ["/a/b", "/a"]);
+        assert!(super::parent_folders("c.txt").is_empty());
+        assert_eq!(super::dotted_extension("a.b/page.tar.gz"), Some(".gz"));
+        for name in [".env", "a.b/Makefile", "ends."] {
+            assert_eq!(super::dotted_extension(name), None, "{name}");
+        }
     }
 }

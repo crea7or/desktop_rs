@@ -14,6 +14,7 @@ mod process;
 mod proxy;
 #[cfg(windows)]
 mod spelling;
+mod tools;
 mod trash;
 mod watch;
 use desktop_core::Activation;
@@ -27,6 +28,7 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     path::{Path, PathBuf},
 };
+pub use tools::installed_tools;
 pub use trash::recycle_file;
 pub use watch::watch_worktree;
 #[cfg(windows)]

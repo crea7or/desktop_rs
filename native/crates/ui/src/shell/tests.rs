@@ -96,6 +96,7 @@ async fn open_at(
                     save: Arc::new(|_| Ok(())),
                     capabilities: Capabilities::default(),
                     spelling: None,
+                    tools: None,
                 };
                 let shell = cx.new(|cx| Shell::new(settings, services, window, cx));
                 crate::component_root(shell, window, cx)

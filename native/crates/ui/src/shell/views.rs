@@ -64,7 +64,7 @@ impl Shell {
                 (
                     position.x.max(px(0.)),
                     position.y.clamp(px(0.), max_top),
-                    px(270.),
+                    px(290.),
                 )
             }),
             _ => None,
@@ -524,10 +524,16 @@ impl Shell {
         // other menus and the window can still be dragged by its caption.
         let below_title_bar = overlay == Overlay::Menu && super::title_bar::TITLE_BAR;
         let dim = self.overlay_background(window);
-        // Desktop dims everything under the toolbar while a toolbar foldout is open.
+        // Desktop dims everything under the toolbar while a toolbar foldout is open, and
+        // everything under the title bar while one of its menus is.
         let foldout = matches!(
             overlay,
-            Overlay::Repositories | Overlay::Worktrees | Overlay::Branches | Overlay::PullRequests
+            Overlay::Menu
+                | Overlay::Repositories
+                | Overlay::Worktrees
+                | Overlay::Branches
+                | Overlay::PullRequests
+                | Overlay::SyncActions
         );
         // Desktop zooms a dialog in from three quarters of its size. Here it rises into place
         // on the same curve while it fades in.
@@ -585,7 +591,7 @@ impl Shell {
                             layer.child(
                                 div()
                                     .absolute()
-                                    .top(toolbar_top)
+                                    .top(if below_title_bar { px(0.) } else { toolbar_top })
                                     .left_0()
                                     .right_0()
                                     .bottom_0()
@@ -668,6 +674,11 @@ impl Shell {
             }
             // Desktop's Options keep what changed only on Save.
             Overlay::Preferences => action("save-preferences", "Save", true, |this, window, cx| {
+                if !this.keep_integrations(cx) {
+                    this.section = Section::Integrations;
+                    cx.notify();
+                    return;
+                }
                 this.saved_preferences = None;
                 this.queue_save(window, cx);
                 this.dismiss(window, cx);
@@ -1696,7 +1707,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings.set(key, value);
+        if matches!(key, Key::Editor | Key::Shell) {
+            self.choose_tool(key, value, window, cx);
+        } else {
+            self.settings.set(key, value);
+        }
         self.update_kit_theme(window, cx);
         if key == Key::Spellcheck {
             self.configure_spelling(cx);
@@ -1749,8 +1764,7 @@ impl Shell {
                 let setting = key.setting();
                 setting.section == self.section
                     && setting.visible_on(cfg!(target_os = "macos"))
-                    && !(self.services.capabilities.external_tools
-                        && matches!(key, Key::CustomEditor | Key::CustomShell))
+                    && setting.section != Section::Integrations
             })
             .map(|key| (key, {
                 let setting = key.setting();
@@ -1996,7 +2010,7 @@ impl Shell {
                                 this.configure_spelling(cx);
                             }
                             if this.section == Section::Integrations {
-                                this.load_tool_paths(window, cx);
+                                this.load_integrations(window, cx);
                             }
                             this.queue_save(window, cx);
                             cx.notify();
@@ -2080,30 +2094,9 @@ impl Shell {
                     )
                     .child(self.copilot_settings_view(colors, cx))
             })
-            .when(
-                self.section == Section::Integrations && self.services.capabilities.external_tools,
-                |panel| {
-                    panel
-                        .child(
-                            field("Editor executable", colors)
-                                .child(crate::controls::text_input(&self.search, colors).aria_label("Editor executable")),
-                        )
-                        .child(
-                            field("Terminal executable", colors).child(
-                                crate::controls::text_input(&self.local_optional, colors).aria_label("Terminal executable"),
-                            ),
-                        )
-                        .child(
-                            div().flex().child(button(
-                                "save-external-tools",
-                                "Save executable paths",
-                                true,
-                                colors,
-                                cx.listener(|this, _, window, cx| this.save_tool_paths(window, cx)),
-                            )),
-                        )
-                },
-            );
+            .when(self.section == Section::Integrations, |panel| {
+                panel.child(self.integrations_view(colors, cx))
+            });
         div()
             .flex()
             .gap_4()
@@ -2230,31 +2223,27 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let item = |item_id: (&'static str, usize),
-                    label: &'static str,
-                    enabled: bool,
-                    action: ShellAction| {
-            crate::controls::menu_item(
-                item_id,
-                label,
-                enabled,
-                colors,
-                cx.listener(move |this, _, window, cx| {
-                    this.dialog.repository_menu = None;
-                    action(this, window, cx);
-                    cx.notify();
-                }),
-            )
-        };
+        let item =
+            |item_id: (&'static str, usize), label: &str, enabled: bool, action: ShellAction| {
+                crate::controls::menu_item(
+                    item_id,
+                    label,
+                    enabled,
+                    colors,
+                    cx.listener(move |this, _, window, cx| {
+                        this.dialog.repository_menu = None;
+                        action(this, window, cx);
+                        cx.notify();
+                    }),
+                )
+            };
         let index = id.0 as usize;
         let shown_path = {
             let text = path.to_string_lossy();
             text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
         };
         let reveal = path.clone();
-        let editor = self
-            .configured_tool(Key::UseCustomEditor, Key::CustomEditor)
-            .is_some();
+        let editor = self.editor().is_some();
         let menu = div()
             .id(("repository-menu", index))
             .track_focus(&self.pointer_menu_focus)
@@ -2317,7 +2306,7 @@ impl Shell {
             .when(self.terminal_available(), |menu| {
                 menu.child(item(
                     ("repository-terminal", index),
-                    "Open in Command Prompt",
+                    &self.terminal_label(),
                     active,
                     Box::new(|this, window, cx| {
                         this.dismiss(window, cx);
@@ -2339,7 +2328,7 @@ impl Shell {
             ))
             .child(item(
                 ("repository-editor", index),
-                "Open in external editor",
+                &self.editor_label(),
                 active && editor,
                 Box::new(|this, window, cx| {
                     this.dismiss(window, cx);
@@ -2430,6 +2419,23 @@ impl Shell {
         colors: Palette,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
+        crate::controls::field(label, colors)
+            .child(self.preference_select_box(key, label, current, choices, available, colors, cx))
+            .into_any_element()
+    }
+
+    /// [`Self::preference_select`] without its visible label.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn preference_select_box(
+        &self,
+        key: Key,
+        label: &'static str,
+        current: &Value,
+        choices: Vec<(Value, String)>,
+        available: bool,
+        colors: Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
         let open = self.open_select == Some(key);
         let shell = cx.weak_entity();
         let toggle: crate::controls::SelectToggle = std::rc::Rc::new(move |_, cx| {
@@ -2475,28 +2481,24 @@ impl Shell {
                 .into_any_element()
             })
             .collect::<Vec<_>>();
-        crate::controls::field(label, colors)
+        div()
+            .relative()
+            .flex()
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .child(
-                        crate::controls::select_box(
-                            ElementId::Name(format!("pref-{key:?}-select").into()),
-                            label,
-                            shown,
-                            open,
-                            available,
-                            colors,
-                            toggle,
-                        )
-                        .flex_1(),
-                    )
-                    .when(open, |select| {
-                        select.child(crate::controls::select_options(colors, options))
-                    }),
+                crate::controls::select_box(
+                    ElementId::Name(format!("pref-{key:?}-select").into()),
+                    label,
+                    shown,
+                    open,
+                    available,
+                    colors,
+                    toggle,
+                )
+                .flex_1(),
             )
-            .into_any_element()
+            .when(open, |select| {
+                select.child(crate::controls::select_options(colors, options))
+            })
     }
 
     /// The date and time patterns for absolute dates, when Appearance prefers them.
@@ -3461,7 +3463,7 @@ fn theme_picture(theme: Theme) -> gpui::AnyElement {
 }
 
 /// Desktop's h2 inside an Options section (Theme, Formatting, Miscellaneous).
-fn preference_group_heading(id: &'static str, label: &'static str) -> gpui::AnyElement {
+pub(super) fn preference_group_heading(id: &'static str, label: &'static str) -> gpui::AnyElement {
     div()
         .id(id)
         .role(Role::Heading)

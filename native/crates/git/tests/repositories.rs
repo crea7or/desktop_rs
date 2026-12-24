@@ -7548,3 +7548,42 @@ fn undo_takes_back_unpushed_commits_on_a_tracking_branch_and_merges() {
     assert!(matches!(refused, LocalOutcome::Refused(_)), "{refused:?}");
     assert_eq!(fixture.run(&root, &["rev-parse", "HEAD"]), published);
 }
+
+#[test]
+fn ignoring_folders_and_changed_files_adds_rules() {
+    use desktop_core::{GitPath, IgnoreScope, LocalAction, LocalOutcome, LocalRequest};
+    let fixture = Fixture::new();
+    let root = fixture.scratch.path().join("ignore rules");
+    fs::create_dir_all(root.join("one/two")).unwrap();
+    fixture.run(&root, &["init", "-b", "main"]);
+    fs::write(root.join("one/two/tracked.log"), "first\n").unwrap();
+    fixture.run(&root, &["add", "."]);
+    fixture.run(&root, &["commit", "-m", "base"]);
+    fs::write(root.join("one/two/tracked.log"), "changed\n").unwrap();
+    let cancel = CancelToken::default();
+    let worktree = fixture.git.discover(&root, &cancel).unwrap();
+    let ignore = |scope| {
+        let request = LocalRequest {
+            expected: fixture.git.status(&worktree, &cancel).unwrap(),
+            action: LocalAction::Ignore {
+                paths: vec![GitPath::new(b"one/two/tracked.log".to_vec())],
+                scope,
+            },
+        };
+        fixture.git.mutate_local(&worktree, &request, &cancel)
+    };
+    for scope in [
+        IgnoreScope::Folder { up: 0 },
+        IgnoreScope::Folder { up: 1 },
+        IgnoreScope::Extension,
+    ] {
+        let outcome = ignore(scope);
+        assert!(matches!(outcome, LocalOutcome::Applied(_)), "{outcome:?}");
+    }
+    let outcome = ignore(IgnoreScope::Folder { up: 2 });
+    assert!(matches!(outcome, LocalOutcome::Refused(_)), "{outcome:?}");
+    assert_eq!(
+        fs::read(root.join(".gitignore")).unwrap(),
+        b"/one/two/\n/one/\n*.log\n"
+    );
+}

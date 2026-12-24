@@ -1104,10 +1104,7 @@ impl Git {
         for path in paths {
             let raw = std::str::from_utf8(path.bytes())
                 .map_err(|_| "This name cannot be expressed as a text ignore rule.")?;
-            if !expected
-                .changes
-                .iter()
-                .any(|change| change.path == *path && change.kind == ChangeKind::Untracked)
+            if !expected.changes.iter().any(|change| change.path == *path)
                 || raw
                     .rsplit('/')
                     .next()
@@ -1124,8 +1121,9 @@ impl Git {
             }
             let pattern = match scope {
                 IgnoreScope::Path => format!("/{}", escape_ignore(raw)),
-                IgnoreScope::Parent => {
-                    let Some((parent, _)) = raw.rsplit_once('/') else {
+                IgnoreScope::Folder { up } => {
+                    let Some(parent) = raw.rmatch_indices('/').nth(up).map(|(end, _)| &raw[..end])
+                    else {
                         continue;
                     };
                     format!("/{}/", escape_ignore(parent))
@@ -1144,7 +1142,7 @@ impl Git {
             patterns.insert(pattern);
         }
         if patterns.is_empty() {
-            return Err("Select eligible untracked files. Ignore files are skipped.".into());
+            return Err("Select files that can be ignored. A .gitignore file is skipped.".into());
         }
         let ignore = worktree.root.join(".gitignore");
         let original = read_limited(&ignore, 1024 * 1024)

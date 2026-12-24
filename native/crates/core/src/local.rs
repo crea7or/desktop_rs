@@ -20,10 +20,10 @@ pub enum LicenseTemplate {
 }
 
 pub enum ToolLaunch {
-    Terminal(Option<PathBuf>),
+    Terminal(Option<crate::ExternalTool>),
     Copilot(Option<PathBuf>),
     Editor {
-        executable: PathBuf,
+        tool: crate::ExternalTool,
         file: Option<GitPath>,
     },
 }
@@ -368,7 +368,10 @@ pub struct CommitAttribution {
 #[derive(Clone, Copy)]
 pub enum IgnoreScope {
     Path,
-    Parent,
+    /// The folder holding the file, or one `up` levels above that.
+    Folder {
+        up: usize,
+    },
     Extension,
 }
 

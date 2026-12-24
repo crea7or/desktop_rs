@@ -43,34 +43,33 @@ impl Shell {
         if !self.repository_command_ready() {
             return;
         }
-        match self.configured_tool(Key::UseCustomEditor, Key::CustomEditor) {
-            Some(executable) => self.launch_external_tool(
-                ToolLaunch::Editor {
-                    executable,
-                    file: None,
-                },
-                window,
-                cx,
-            ),
+        self.launch_editor(None, window, cx);
+    }
+
+    /// Opens a file, or the whole repository, in the chosen editor.
+    pub(super) fn launch_editor(
+        &mut self,
+        file: Option<desktop_core::GitPath>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.editor() {
+            Some(tool) => self.launch_external_tool(ToolLaunch::Editor { tool, file }, window, cx),
             None => {
                 self.notice =
-                    Some("Choose an external editor in Preferences, under Integrations.".into());
+                    Some("Choose an external editor in Options, under Integrations.".into());
                 cx.notify();
             }
         }
     }
 
     pub(super) fn terminal_available(&self) -> bool {
-        cfg!(windows)
-            || self
-                .configured_tool(Key::UseCustomShell, Key::CustomShell)
-                .is_some()
+        cfg!(windows) || self.terminal().is_some()
     }
 
     pub(super) fn open_in_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.repository_command_ready() && self.terminal_available() {
-            let shell = self.configured_tool(Key::UseCustomShell, Key::CustomShell);
-            self.launch_external_tool(ToolLaunch::Terminal(shell), window, cx);
+            self.launch_external_tool(ToolLaunch::Terminal(self.terminal()), window, cx);
         }
     }
 
@@ -239,17 +238,14 @@ impl Shell {
             "your File Manager"
         };
         let mut secondary: Vec<gpui::AnyElement> = Vec::new();
-        if self
-            .configured_tool(Key::UseCustomEditor, Key::CustomEditor)
-            .is_some()
-        {
+        if self.editor().is_some() {
             secondary.push(
                 suggested_action(
                     "suggested-open-editor",
                     "Open the repository in your external editor".into(),
                     None,
                     format!("Repository menu or {}", shortcut("Ctrl+Shift+A", "⇧⌘A")),
-                    "Open in editor",
+                    &self.editor_label(),
                     false,
                     active,
                     colors,

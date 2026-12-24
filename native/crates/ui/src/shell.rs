@@ -33,6 +33,7 @@ mod graph;
 mod history;
 mod image_review;
 mod inspection;
+mod integrations;
 mod local;
 mod operations;
 mod preference_sections;
@@ -215,6 +216,8 @@ pub struct ShellServices {
     pub save: Arc<dyn Fn(Preferences) -> Result<()> + Send + Sync>,
     pub capabilities: Capabilities,
     pub spelling: Option<desktop_core::LoadSpelling>,
+    /// Finds the installed editors and shells.
+    pub tools: Option<desktop_core::FindTools>,
 }
 
 pub struct RepositoryAccess {
@@ -319,6 +322,7 @@ pub struct Shell {
     commit_publication: Option<CancelToken>,
     transfer_watch: Option<Task<()>>,
     copilot_settings: copilot_settings::CopilotSettings,
+    integrations: integrations::Integrations,
     recent_pull_context: Option<github::PullContext>,
     auto_conflict_attempts: HashMap<RepositoryId, suggestions::ConflictStep>,
     assisted_apply_cancel: Option<CancelToken>,
@@ -644,6 +648,7 @@ impl Shell {
             commit_publication: None,
             transfer_watch: None,
             copilot_settings: copilot_settings::CopilotSettings::new(window, cx),
+            integrations: integrations::Integrations::new(window, cx),
             recent_pull_context: None,
             auto_conflict_attempts: HashMap::new(),
             assisted_apply_cancel: None,
@@ -698,6 +703,7 @@ impl Shell {
         };
         shell.update_kit_theme(window, cx);
         shell.load_spelling(cx);
+        shell.find_tools(cx);
         shell.open_initial(window, cx);
         shell.start_check_clock(window, cx);
         shell
@@ -1307,7 +1313,8 @@ impl Shell {
             if !reopened {
                 self.saved_preferences = Some(self.settings.clone());
             }
-            self.load_tool_paths(window, cx);
+            self.load_integrations(window, cx);
+            self.find_tools(cx);
             self.load_active_copilot_settings(window, cx);
         }
         if matches!(

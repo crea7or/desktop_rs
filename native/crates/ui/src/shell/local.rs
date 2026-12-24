@@ -99,55 +99,6 @@ enum Tool {
 }
 
 impl Shell {
-    fn tool_path_setting(&self, key: Key) -> String {
-        match self.settings.value(key) {
-            Value::Text(path) => path,
-            _ => String::new(),
-        }
-    }
-
-    pub(super) fn configured_tool(&self, enabled: Key, path: Key) -> Option<std::path::PathBuf> {
-        let path: std::path::PathBuf = self.tool_path_setting(path).into();
-        (self.settings.value(enabled) == Value::Toggle(true) && path.is_absolute()).then_some(path)
-    }
-
-    pub(super) fn load_tool_paths(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = self.tool_path_setting(Key::CustomEditor);
-        let terminal = self.tool_path_setting(Key::CustomShell);
-        self.search
-            .update(cx, |field, cx| field.set_value(editor, window, cx));
-        self.local_optional
-            .update(cx, |field, cx| field.set_value(terminal, window, cx));
-    }
-
-    pub(super) fn save_tool_paths(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = self.search.read(cx).value().trim().to_owned();
-        let terminal = self.local_optional.read(cx).value().trim().to_owned();
-        if [&editor, &terminal]
-            .iter()
-            .any(|path| !path.is_empty() && !std::path::Path::new(path).is_absolute())
-        {
-            self.notice = Some("Enter absolute executable paths for external tools.".into());
-        } else if editor.len() > 4096
-            || terminal.len() > 4096
-            || editor.contains('\0')
-            || terminal.contains('\0')
-        {
-            self.notice = Some("The external tool path is invalid.".into());
-        } else {
-            // This button saves by itself, so cancelling Options keeps the paths.
-            for settings in
-                std::iter::once(&mut self.settings).chain(self.saved_preferences.as_mut())
-            {
-                settings.set(Key::CustomEditor, Value::Text(editor.clone()));
-                settings.set(Key::CustomShell, Value::Text(terminal.clone()));
-            }
-            self.queue_save(window, cx);
-            self.notice = Some("External tool paths saved.".into());
-        }
-        cx.notify();
-    }
-
     pub(super) fn open_commit_identity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
             return;
@@ -1211,28 +1162,6 @@ impl Shell {
         );
     }
 
-    pub(super) fn preview_stash_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = self.selected_visible_changes(cx);
-        if paths.is_empty() {
-            return;
-        }
-        let listed = paths
-            .iter()
-            .map(|change| change.path.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let detail = format!(
-            "Stash changes to {} selected files. The remaining working files will stay in place.\n\n{listed}",
-            paths.len()
-        );
-        self.confirm_local(
-            LocalAction::StashFiles { paths, basis: None },
-            detail,
-            window,
-            cx,
-        );
-    }
-
     pub(super) fn show_local_confirmation(
         &mut self,
         registration: Registration,
@@ -2109,48 +2038,32 @@ impl Shell {
         panel.into_any_element()
     }
 
-    pub(super) fn preview_ignore(
+    /// Desktop's Ignore commands: adds rules for `paths` to the root `.gitignore`.
+    pub(super) fn ignore_changes(
         &mut self,
+        paths: Vec<desktop_core::GitPath>,
         scope: desktop_core::IgnoreScope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(inspection) = self.inspection() else {
-            return;
-        };
-        let paths: Vec<_> = inspection
-            .status
-            .changes
-            .iter()
-            .filter(|change| {
-                self.changes.highlighted.contains(&change.path)
-                    && change.kind == ChangeKind::Untracked
-            })
-            .map(|change| change.path.clone())
-            .collect();
-        if paths.is_empty() {
+        if self.activity().busy() || paths.is_empty() {
             return;
         }
-        let label = match scope {
-            desktop_core::IgnoreScope::Path => "Add ignore rules for these untracked paths",
-            desktop_core::IgnoreScope::Parent => {
-                "Add ignore rules for the folders containing these paths"
-            }
-            desktop_core::IgnoreScope::Extension => {
-                "Ignore matching extensions throughout this repository"
-            }
+        let Some(expected) = self
+            .inspection()
+            .filter(|inspection| inspection.operation.is_none())
+            .map(|inspection| inspection.status.clone())
+        else {
+            return;
         };
-        let listed = paths
-            .iter()
-            .take(12)
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let detail = format!(
-            "{label}. The root .gitignore will be updated. Selected untracked paths ({})\n\n{listed}",
-            paths.len()
-        );
-        self.confirm_local(LocalAction::Ignore { paths, scope }, detail, window, cx);
+        let Some(registration) = self.active.and_then(|id| self.registration(id)).cloned() else {
+            return;
+        };
+        let request = LocalRequest {
+            expected,
+            action: LocalAction::Ignore { paths, scope },
+        };
+        self.execute_local_request(registration, request, window, cx);
     }
 
     pub(super) fn assign_managed_identity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2163,13 +2076,18 @@ impl Shell {
         };
         let value = self.search.read(cx).value().trim().to_owned();
         if matches!(tool, Tool::Editor | Tool::Terminal) {
+            let custom = |arguments| desktop_core::ExternalTool {
+                name: String::new(),
+                program: value.into(),
+                arguments,
+            };
             let tool = if matches!(tool, Tool::Editor) {
                 desktop_core::ToolLaunch::Editor {
-                    executable: value.into(),
+                    tool: custom(vec![desktop_core::TARGET_PATH.into()]),
                     file: self.changes.focused.clone(),
                 }
             } else {
-                desktop_core::ToolLaunch::Terminal(Some(value.into()))
+                desktop_core::ToolLaunch::Terminal(Some(custom(Vec::new())))
             };
             self.launch_external_tool(tool, window, cx);
             return;

@@ -779,6 +779,7 @@ impl Git {
                 };
                 let switched = call(&[
                     "switch",
+                    "--no-overwrite-ignore",
                     "--no-guess",
                     "--no-recurse-submodules",
                     "--",
@@ -864,6 +865,7 @@ impl Git {
                 clean()?;
                 call(&[
                     "switch",
+                    "--no-overwrite-ignore",
                     "--detach",
                     "--no-recurse-submodules",
                     "--",
@@ -1227,14 +1229,14 @@ impl Git {
         let review = recheck()?;
         let patch = review
             .document
-            .selected_patch(&selection.lines)
+            .discard_patch(&selection.lines)
             .map_err(|_| "The selected lines cannot be discarded independently.")?
             .ok_or("Select at least one changed line.")?;
         checked(self.local_command(
             root,
             &arguments(&["apply", "--check", "--whitespace=nowarn", "-"]),
             None,
-            Some(patch.reverse.clone()),
+            Some(patch.clone()),
             cancel,
         )?)?;
         let bytes = read_limited(&path, desktop_core::diff::MAX_BYTES as u64)?
@@ -1249,7 +1251,7 @@ impl Git {
                 root,
                 &arguments(&["apply", "--whitespace=nowarn", "-"]),
                 None,
-                Some(patch.reverse),
+                Some(patch),
                 cancel,
             )
             .and_then(checked);

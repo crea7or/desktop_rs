@@ -1058,7 +1058,8 @@ impl Git {
             "--no-prune",
             "--no-prune-tags",
             "--no-recurse-submodules",
-            "--no-write-fetch-head",
+            // The time of FETCH_HEAD is the "Last fetched" time, as in Desktop.
+            "--write-fetch-head",
             "--no-auto-maintenance",
             "--refmap=",
             "--stdin",

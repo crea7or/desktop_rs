@@ -71,6 +71,7 @@ impl Git {
             self.check_pull_paths(worktree, old, &tracking.object, cancel)?;
             call(&[
                 "switch",
+                "--no-overwrite-ignore",
                 "--no-track",
                 "--no-recurse-submodules",
                 "--create",

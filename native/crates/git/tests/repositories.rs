@@ -2319,6 +2319,23 @@ fn native_worktree_create_lists_main_and_linked_checkout() {
     );
     assert_eq!(fs::read(&ignored).unwrap(), b"preserve\n");
     fs::remove_file(ignored).unwrap();
+    for (mark, clear) in [
+        ("--assume-unchanged", "--no-assume-unchanged"),
+        ("--skip-worktree", "--no-skip-worktree"),
+    ] {
+        fixture.run(&renamed, &["update-index", mark, "tracked.txt"]);
+        fs::write(renamed.join("tracked.txt"), "hidden change\n").unwrap();
+        let error = git
+            .edit_linked_worktree(&main, &selected, &remove, &cancel)
+            .unwrap_err();
+        assert!(error.contains("assume-unchanged"), "{error}");
+        assert_eq!(
+            fs::read(renamed.join("tracked.txt")).unwrap(),
+            b"hidden change\n"
+        );
+        fs::write(renamed.join("tracked.txt"), "working contents\n").unwrap();
+        fixture.run(&renamed, &["update-index", clear, "tracked.txt"]);
+    }
     assert!(
         git.edit_linked_worktree(&main, &selected, &remove, &cancel)
             .unwrap()
@@ -4288,10 +4305,14 @@ fn synchronize_two_clients_with_a_guarded_local_remote() {
     fs::write(second.join("file.txt"), b"second update\n").unwrap();
     fixture.run(&second, &["commit", "-am", "Second update"]);
     fixture.run(&second, &["push", "origin", "main"]);
+    // The toolbar takes its "Last fetched" time from this file.
+    let fetch_head = worktree.git_dir.join("FETCH_HEAD");
+    assert!(!fetch_head.exists());
     applied(submit(request(SyncKind::Fetch)));
     let fetched = inspect();
     assert_eq!(fetched.head.as_ref(), Some(&first_tip));
     assert_eq!(fetched.divergence, Some((0, 1)));
+    assert!(fs::metadata(&fetch_head).unwrap().len() > 0);
     assert_eq!(fs::read(first.join("file.txt")).unwrap(), b"base\n");
 
     fixture.run(&first, &["config", "--local", "pull.rebase", "true"]);
@@ -7586,4 +7607,215 @@ fn ignoring_folders_and_changed_files_adds_rules() {
         fs::read(root.join(".gitignore")).unwrap(),
         b"/one/two/\n/one/\n*.log\n"
     );
+}
+
+/// A repository on `main` with the given files committed, and a way to run local actions in it.
+fn local_repository(
+    fixture: &Fixture,
+    name: &str,
+    files: &[(&str, &str)],
+) -> (PathBuf, desktop_core::Worktree) {
+    let root = fixture.scratch.path().join(name);
+    fs::create_dir(&root).unwrap();
+    fixture.run(&root, &["init", "-b", "main"]);
+    for (key, value) in [
+        ("user.name", "Fixture Author"),
+        ("user.email", "fixture@example.invalid"),
+        ("core.autocrlf", "false"),
+    ] {
+        fixture.run(&root, &["config", "--local", key, value]);
+    }
+    for (path, contents) in files {
+        fs::write(root.join(path), contents).unwrap();
+    }
+    fixture.run(&root, &["add", "."]);
+    fixture.run(&root, &["commit", "-m", "base"]);
+    let worktree = fixture
+        .git
+        .discover(&root, &CancelToken::default())
+        .unwrap();
+    (root, worktree)
+}
+
+fn act(
+    fixture: &Fixture,
+    worktree: &desktop_core::Worktree,
+    action: desktop_core::LocalAction,
+) -> desktop_core::LocalOutcome {
+    let cancel = CancelToken::default();
+    let expected = fixture.git.status(worktree, &cancel).unwrap();
+    fixture.git.mutate_local(
+        worktree,
+        &desktop_core::LocalRequest { expected, action },
+        &cancel,
+    )
+}
+
+#[test]
+fn checkouts_keep_ignored_files_that_the_target_tracks() {
+    use desktop_core::{LocalAction, LocalOutcome};
+    let fixture = Fixture::new();
+    let (root, worktree) = local_repository(
+        &fixture,
+        "ignored checkout",
+        &[(".gitignore", "local.json\n"), ("file.txt", "base\n")],
+    );
+    let origin = fixture.scratch.path().join("ignored origin");
+    fs::create_dir(&origin).unwrap();
+    fixture.run(&origin, &["init", "--bare", "-b", "main"]);
+    fixture.run(
+        &root,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    fixture.run(&root, &["switch", "-c", "other"]);
+    fs::write(root.join("local.json"), "tracked\n").unwrap();
+    fixture.run(&root, &["add", "--force", "local.json"]);
+    fixture.run(&root, &["commit", "-m", "track it"]);
+    fixture.run(&root, &["push", "origin", "other:remote-only"]);
+    fixture.run(&root, &["switch", "main"]);
+    fs::write(root.join("local.json"), "mine\n").unwrap();
+
+    let refs = fixture
+        .git
+        .inspect(worktree.clone(), &CancelToken::default())
+        .unwrap()
+        .refs;
+    let find = |name: &str| {
+        refs.iter()
+            .find(|reference| reference.name == name)
+            .unwrap()
+            .clone()
+    };
+    let other = find("refs/heads/other");
+    let refused = |action| {
+        let outcome = act(&fixture, &worktree, action);
+        assert!(
+            matches!(outcome, LocalOutcome::Refused(_) | LocalOutcome::Inspect(_)),
+            "{outcome:?}"
+        );
+        assert_eq!(fs::read(root.join("local.json")).unwrap(), b"mine\n");
+        assert_eq!(fixture.run(&root, &["branch", "--show-current"]), b"main\n");
+    };
+    refused(LocalAction::SwitchBranch {
+        branch: other.clone(),
+        carry_changes: false,
+    });
+    refused(LocalAction::Detach(other.object.clone()));
+    refused(LocalAction::CheckoutTracking(find(
+        "refs/remotes/origin/remote-only",
+    )));
+    fs::write(root.join("file.txt"), "changed\n").unwrap();
+    refused(LocalAction::StashAndSwitch(other.clone()));
+
+    fs::remove_file(root.join("local.json")).unwrap();
+    let outcome = act(
+        &fixture,
+        &worktree,
+        LocalAction::SwitchBranch {
+            branch: other,
+            carry_changes: false,
+        },
+    );
+    assert!(matches!(outcome, LocalOutcome::Applied(_)), "{outcome:?}");
+    assert_eq!(fs::read(root.join("local.json")).unwrap(), b"tracked\n");
+}
+
+#[test]
+fn undo_keeps_index_flags() {
+    use desktop_core::{LocalAction, LocalOutcome};
+    let fixture = Fixture::new();
+    let (root, worktree) = local_repository(
+        &fixture,
+        "undo flags",
+        &[
+            ("assumed", "a\n"),
+            ("skipped", "s\n"),
+            ("file.txt", "base\n"),
+        ],
+    );
+    fixture.run(&root, &["update-index", "--assume-unchanged", "assumed"]);
+    fixture.run(&root, &["update-index", "--skip-worktree", "skipped"]);
+    fs::write(root.join("assumed"), "local\n").unwrap();
+    fs::remove_file(root.join("skipped")).unwrap();
+    fs::write(root.join("file.txt"), "changed\n").unwrap();
+    fs::write(root.join("new.txt"), "new\n").unwrap();
+    fixture.run(&root, &["add", "file.txt", "new.txt"]);
+    fixture.run(&root, &["commit", "-m", "change"]);
+
+    let outcome = act(&fixture, &worktree, LocalAction::UndoCommit);
+    assert!(
+        matches!(outcome, LocalOutcome::Undone { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        fixture.run(&root, &["ls-files", "-v"]),
+        b"h assumed\nH file.txt\nS skipped\n"
+    );
+    assert_eq!(
+        fixture.run(&root, &["status", "--porcelain"]),
+        b" M file.txt\n?? new.txt\n"
+    );
+    assert_eq!(fs::read(root.join("assumed")).unwrap(), b"local\n");
+}
+
+#[test]
+fn discarding_some_lines_keeps_the_other_changes() {
+    use desktop_core::{ConflictSide, DiffQuery, LocalAction, LocalOutcome, PartialSelection};
+    let fixture = Fixture::new();
+    let far = "far\n".repeat(200);
+    let original = format!("first\nold A\nmiddle\nold B\nlast\n{far}old C\nkeep\nend");
+    let (root, worktree) = local_repository(&fixture, "discard lines", &[("file.txt", &original)]);
+    let changed =
+        format!("top\nfirst\nnew A\nmiddle\nnew B\nmore B\nlast\n{far}new C\nkeep\nlast end");
+    // The changed lines to discard, and the file that leaves.
+    let discard = |lines: &[&str], expected: Option<String>| {
+        fs::write(root.join("file.txt"), &changed).unwrap();
+        let cancel = CancelToken::default();
+        let status = fixture.git.status(&worktree, &cancel).unwrap();
+        let query = DiffQuery::Worktree {
+            head: status.head.clone(),
+            change: status.changes[0].clone(),
+            conflict: ConflictSide::default(),
+        };
+        let review = fixture.git.diff_review(&worktree, &query, &cancel).unwrap();
+        let document = &review.document;
+        let selected = document
+            .changed_lines()
+            .filter(|id| {
+                let content = document.content(document.line(*id).unwrap());
+                lines.iter().any(|line| line.as_bytes() == content)
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(selected.len(), lines.len());
+        let outcome = act(
+            &fixture,
+            &worktree,
+            LocalAction::DiscardLines(PartialSelection {
+                query,
+                reviewed_patch: document.raw().to_vec(),
+                lines: selected,
+            }),
+        );
+        let file = fs::read_to_string(root.join("file.txt")).unwrap();
+        if let Some(expected) = expected {
+            assert!(matches!(outcome, LocalOutcome::Applied(_)), "{outcome:?}");
+            assert_eq!(file, expected);
+        } else {
+            assert!(matches!(outcome, LocalOutcome::Refused(_)), "{outcome:?}");
+            assert_eq!(file, changed);
+        }
+    };
+    discard(&["old A", "new A"], Some(changed.replace("new A", "old A")));
+    discard(&["more B"], Some(changed.replace("more B\n", "")));
+    discard(
+        &["old B"],
+        Some(changed.replace("new B\n", "old B\nnew B\n")),
+    );
+    // Two separate parts of the file, the second one at its end.
+    discard(
+        &["top", "end", "last end"],
+        Some(changed.replace("top\n", "").replace("last end", "end")),
+    );
+    // A line without an ending cannot be put back in front of another.
+    discard(&["end"], None);
 }

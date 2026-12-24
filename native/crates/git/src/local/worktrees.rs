@@ -107,6 +107,10 @@ impl Git {
                 if !ignored.is_empty() {
                     return Err("The linked checkout contains ignored files. Preserve them before removing it.".into());
                 }
+                // Neither status nor Git's own check sees changes to these files.
+                if self.has_hidden_entries(&linked, cancel)? {
+                    return Err("The linked checkout has files marked assume-unchanged or skip-worktree, so their changes would be lost unseen. Clear the marks in Git and review those files before removing it.".into());
+                }
                 arguments(&["worktree", "remove", "--"])
             }
         };

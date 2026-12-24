@@ -56,6 +56,28 @@ impl Git {
         .map(|output| output.stdout)
     }
 
+    /// Whether the index marks paths `assume-unchanged` or `skip-worktree`. Status leaves
+    /// changes to those files out.
+    pub(super) fn has_hidden_entries(
+        &self,
+        worktree: &Worktree,
+        cancel: &CancelToken,
+    ) -> Result<bool> {
+        let entries = self
+            .read(
+                &worktree.root,
+                "index flags",
+                &["ls-files", "-v", "-z"],
+                cancel,
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(entries.split(|byte| *byte == 0).any(|entry| {
+            entry
+                .first()
+                .is_some_and(|tag| *tag == b'S' || tag.is_ascii_lowercase())
+        }))
+    }
+
     pub fn commit_attribution(
         &self,
         worktree: &Worktree,
@@ -324,19 +346,7 @@ impl Git {
         if expected.changes.iter().any(Change::is_staged) {
             return Err("The reset would replace the index. Keep your staged changes before reviewing a reset.".into());
         }
-        let entries = self
-            .read(
-                &worktree.root,
-                "reset index flags",
-                &["ls-files", "-v", "-z"],
-                cancel,
-            )
-            .map_err(|error| error.to_string())?;
-        if entries.split(|byte| *byte == 0).any(|entry| {
-            entry
-                .first()
-                .is_some_and(|tag| *tag == b'S' || tag.is_ascii_lowercase())
-        }) {
+        if self.has_hidden_entries(worktree, cancel)? {
             return Err(
                 "Reset here requires an index without sparse or assume-unchanged paths.".into(),
             );
@@ -434,14 +444,17 @@ impl Git {
         let temp = tempfile::tempdir_in(&worktree.git_dir)
             .map_err(|_| "Could not prepare the parent index.")?;
         let private = temp.path().join("index");
-        let target = parent.map_or("--empty", ObjectId::as_str);
-        checked(self.local_command(
-            root,
-            &arguments(&["read-tree", target]),
-            Some(&private),
-            None,
-            cancel,
-        )?)?;
+        // Merging into a copy of the index keeps the flags of the entries that stay, such as
+        // `assume-unchanged` and `skip-worktree`.
+        let args = match (parent, &original) {
+            (Some(parent), Some(bytes)) => {
+                fs::write(&private, bytes).map_err(|_| "Could not prepare the parent index.")?;
+                arguments(&["read-tree", "-i", "-m", parent.as_str()])
+            }
+            (Some(parent), None) => arguments(&["read-tree", parent.as_str()]),
+            (None, _) => arguments(&["read-tree", "--empty"]),
+        };
+        checked(self.local_command(root, &args, Some(&private), None, cancel)?)?;
         let recovery = format!("refs/desktop-native/{action}/{}", head.as_str());
         let transaction = format!(
             "start\nupdate {recovery} {}\n{}\nprepare\ncommit\n",

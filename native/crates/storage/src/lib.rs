@@ -323,6 +323,8 @@ impl Store {
         })
     }
 
+    /// Points a registration at a repository's new folder. Only the same Git folder, moved,
+    /// keeps the publishing and commit identity settings: they must not reach another repository.
     pub fn relocate(
         &self,
         registration: &Registration,
@@ -333,7 +335,14 @@ impl Store {
             .0
             .query_row(
                 "UPDATE repositories SET path = ?1, git_dir = ?2, git_identity = ?3,
-                 common_identity = ?4, main_path = ?5
+                 common_identity = ?4, main_path = ?5,
+                 push_after_commit = CASE WHEN git_identity IS ?3 THEN push_after_commit ELSE 0 END,
+                 background_fetch = CASE WHEN git_identity IS ?3 THEN background_fetch ELSE 0 END,
+                 managed_identity = CASE WHEN git_identity IS ?3 THEN managed_identity ELSE 0 END,
+                 commit_name = CASE WHEN git_identity IS ?3 THEN commit_name END,
+                 commit_email = CASE WHEN git_identity IS ?3 THEN commit_email END,
+                 commit_github_origin = CASE WHEN git_identity IS ?3 THEN commit_github_origin END,
+                 commit_github_account = CASE WHEN git_identity IS ?3 THEN commit_github_account END
              WHERE id = ?6 AND path = ?7 AND NOT EXISTS (
                  SELECT 1 FROM repositories WHERE path = ?1 AND id <> ?6
              )
@@ -918,6 +927,51 @@ mod tests {
         drop(db);
         assert!(Store::open(profile.path())?.registrations()?.is_empty());
         assert_eq!(std::fs::read(content)?, b"preserved");
+        Ok(())
+    }
+
+    #[test]
+    fn relocate_keeps_publishing_settings_only_for_the_same_git_folder() -> Result<()> {
+        let profile = tempfile::tempdir()?;
+        let worktree = |name: &str| desktop_core::Worktree {
+            root: profile.path().join(name),
+            git_dir: profile.path().join(name).join(".git"),
+            common_dir: profile.path().join(name).join(".git"),
+            object_format: desktop_core::ObjectFormat::Sha1,
+            shallow: false,
+        };
+        let db = Store::open(profile.path())?;
+        let original = db.register_worktree(&worktree("work"), location())?;
+        let enabled = SyncPreferences {
+            push_after_commit: true,
+            background_fetch: true,
+        };
+        let identity = CommitIdentity::Managed(Some(IdentityPerson {
+            name: "Mona".into(),
+            email: "mona@example.com".into(),
+        }));
+        db.set_sync_preferences(&original, enabled)?;
+        db.set_commit_identity(&original, &identity)?;
+
+        let moved = db.relocate(&original, &worktree("moved"), location())?;
+        assert_eq!(db.sync_preferences(&moved)?, enabled);
+        assert_eq!(db.commit_identity(&moved)?, identity);
+
+        let other = RegistrationLocation {
+            git_identity: [3; 16],
+            common_identity: [3; 16],
+            main_path: None,
+        };
+        let replaced = db.relocate(&moved, &worktree("unrelated"), other)?;
+        assert_eq!(replaced.id, original.id);
+        assert_eq!(
+            db.sync_preferences(&replaced)?,
+            SyncPreferences {
+                push_after_commit: false,
+                background_fetch: false,
+            }
+        );
+        assert_eq!(db.commit_identity(&replaced)?, CommitIdentity::Git);
         Ok(())
     }
 

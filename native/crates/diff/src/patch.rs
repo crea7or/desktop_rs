@@ -162,6 +162,83 @@ impl Document {
         Ok(Some(PatchPlan { forward, reverse }))
     }
 
+    /// A patch that takes the selected changes out of the working file. Its context is that
+    /// file, which also holds the changes that are not selected.
+    pub fn discard_patch(
+        &self,
+        selected: &BTreeSet<LineId>,
+    ) -> Result<Option<Vec<u8>>, PatchError> {
+        if !self.supports_lines() {
+            return Err(PatchError::Unsupported);
+        }
+        if selected
+            .iter()
+            .any(|id| self.line(*id).is_none_or(|line| line.kind == Kind::Context))
+        {
+            return Err(PatchError::InvalidSelection);
+        }
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        let file = &self.files[0];
+        let mut patch = Vec::new();
+        for range in &file.header {
+            let row = &self.raw[range.clone()];
+            if !row.starts_with(b"index ") {
+                patch.extend_from_slice(row);
+                patch.push(b'\n');
+            }
+        }
+        let mut delta = 0_i64;
+        for (hunk, data) in file.hunks.iter().enumerate() {
+            let mut rows = Vec::new();
+            for (line, entry) in data.lines.iter().enumerate() {
+                let included = selected.contains(&LineId {
+                    file: 0,
+                    hunk,
+                    line,
+                });
+                match (entry.kind, included) {
+                    (Kind::Removed, false) => (),
+                    (Kind::Removed, true) => rows.push((Kind::Added, entry)),
+                    (Kind::Added, true) => rows.push((Kind::Removed, entry)),
+                    (Kind::Added, false) | (Kind::Context, _) => {
+                        rows.push((Kind::Context, entry));
+                    }
+                }
+            }
+            if rows.iter().all(|(kind, _)| *kind == Kind::Context) {
+                continue;
+            }
+            // Only the last line of either side can lack its line ending.
+            for side in [Kind::Removed, Kind::Added] {
+                let mut lines = rows
+                    .iter()
+                    .filter(|(kind, _)| *kind == Kind::Context || *kind == side)
+                    .rev();
+                lines.next();
+                if lines.any(|(_, line)| line.no_newline) {
+                    return Err(PatchError::EndOfFile);
+                }
+            }
+            let count = |other| rows.iter().filter(|(kind, _)| *kind != other).count() as i64;
+            let (before, after) = (count(Kind::Added), count(Kind::Removed));
+            let start = i64::from(data.new.before());
+            writeln!(
+                &mut patch,
+                "@@ -{},{before} +{},{after} @@",
+                start + i64::from(before != 0),
+                start + delta + i64::from(after != 0),
+            )
+            .unwrap();
+            for (kind, line) in rows {
+                self.write_line(&mut patch, kind, line);
+            }
+            delta += after - before;
+        }
+        Ok(Some(patch))
+    }
+
     fn write_line(&self, output: &mut Vec<u8>, kind: Kind, line: &Line) {
         output.push(match kind {
             Kind::Added => b'+',

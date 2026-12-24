@@ -296,6 +296,8 @@ pub struct Shell {
     root_focus: FocusHandle,
     overlay_focus: FocusHandle,
     splitter_focus: FocusHandle,
+    /// The window's current width, which limits the panes.
+    window_width: i32,
     inspection_lists: inspection::InspectionLists,
     /// Focus for the context menus that open at the pointer, so Escape reaches them.
     pointer_menu_focus: FocusHandle,
@@ -505,6 +507,10 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
     }
 }
 
+fn window_width(window: &Window) -> i32 {
+    f32::from(window.viewport_size().width).round() as i32
+}
+
 /// What a repository's remotes are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RemoteFacts {
@@ -525,6 +531,7 @@ fn restore_options(settings: &mut Preferences, saved: &Preferences) {
         }
     }
     settings.sidebar = saved.sidebar;
+    settings.commit_files = saved.commit_files;
     settings
         .copilot_conflict_account
         .clone_from(&saved.copilot_conflict_account);
@@ -585,8 +592,7 @@ impl Shell {
                 cx.notify();
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
-                let width = rect(window.bounds()).width;
-                this.settings.sidebar = sidebar_width(this.settings.sidebar, width);
+                this.window_width = window_width(window);
                 cx.notify();
             }),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -648,6 +654,7 @@ impl Shell {
             root_focus,
             overlay_focus: cx.focus_handle(),
             splitter_focus: cx.focus_handle(),
+            window_width: window_width(window),
             inspection_lists: inspection::InspectionLists::new(cx),
             pointer_menu_focus: cx.focus_handle(),
             reference_menu_at: None,
@@ -978,8 +985,8 @@ impl Shell {
                 }
                 self.open_folder(RepositoryFolder::Picker(None), window, cx);
             }
-            Command::MoreWidth => self.resize(self.settings.sidebar + 16, window, cx),
-            Command::LessWidth => self.resize(self.settings.sidebar - 16, window, cx),
+            Command::MoreWidth => self.resize(self.sidebar() + 16, cx),
+            Command::LessWidth => self.resize(self.sidebar() - 16, cx),
         }
         if self.overlay == Some(Overlay::Menu) && !matches!(command, Command::OpenMenu) {
             self.dismiss(window, cx);
@@ -1447,9 +1454,23 @@ impl Shell {
         cx.notify();
     }
 
-    fn resize(&mut self, width: i32, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.sidebar = sidebar_width(width, rect(window.bounds()).width);
+    /// The sidebar's width in this window. The chosen width stays for a larger one.
+    fn sidebar(&self) -> i32 {
+        sidebar_width(self.settings.sidebar, self.window_width)
+    }
+
+    fn resize(&mut self, width: i32, cx: &mut Context<Self>) {
+        self.settings.sidebar = sidebar_width(width, self.window_width);
         cx.notify();
+    }
+
+    /// Ends a drag of the sidebar's or the changed files' edge, and keeps the new width.
+    fn end_pane_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let commit_view = self.commit_view().clone();
+        let files = commit_view.update(cx, |history, _| history.end_files_drag());
+        if std::mem::take(&mut self.dragging) || files {
+            self.queue_save(window, cx);
+        }
     }
 
     fn ask_to_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1558,7 +1579,7 @@ impl Shell {
         )
     }
 
-    fn content(&self, colors: Palette, window: &Window, cx: &Context<Self>) -> gpui::AnyElement {
+    fn content(&self, colors: Palette, cx: &Context<Self>) -> gpui::AnyElement {
         if self.settings.onboarding != Onboarding::Ready {
             return self.welcome(colors, cx);
         }
@@ -1581,7 +1602,7 @@ impl Shell {
             SessionState::Empty => self.no_repositories_view(colors, cx),
             SessionState::Active(_, snapshot) => {
                 if let Some(inspection) = &snapshot.inspection {
-                    return self.inspect_view(inspection, colors, window, cx);
+                    return self.inspect_view(inspection, colors, cx);
                 }
                 // Sessions load with their inspection; show the wait until one arrives.
                 div()

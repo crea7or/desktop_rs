@@ -24,10 +24,6 @@ use std::collections::BTreeSet;
 
 const MAX_SELECTED_COMMITS: usize = 500;
 
-/// Bounds of History's resizable changed-file list.
-pub(super) const COMMIT_FILES_MIN: f32 = 160.;
-pub(super) const COMMIT_FILES_MAX: f32 = 600.;
-
 #[derive(Clone)]
 struct DraggedCommits {
     repository: RepositoryId,
@@ -243,6 +239,8 @@ pub(super) struct HistoryContext {
     pub(super) date_style: Option<crate::time::DateStyle>,
     /// The sidebar's width, where keyboard-opened menus appear.
     pub(super) sidebar: f32,
+    /// The width chosen for the changed files beside the diff.
+    pub(super) commit_files: i32,
     /// The next commit's author, whose avatar the commit form shows.
     pub(super) author_email: Option<String>,
     pub(super) current_branch: String,
@@ -284,8 +282,6 @@ pub(super) struct HistoryView {
     /// Lines the selected commits add and delete, Desktop's `+N −N` by the byline.
     commit_lines: Option<(u64, u64)>,
     commit_task: Option<(Task<()>, CancelToken)>,
-    /// Width of the changed-file list beside the diff, as in Desktop's resizable split.
-    commit_files_width: f32,
     /// The pointer x and width when a drag of the file-list splitter began.
     commit_files_drag: Option<(f32, f32)>,
     pub(super) lists: HistoryLists,
@@ -326,7 +322,6 @@ impl HistoryView {
             commit_paths: None,
             commit_lines: None,
             commit_task: None,
-            commit_files_width: 230.,
             commit_files_drag: None,
             lists: HistoryLists {
                 commits: cx.focus_handle(),
@@ -357,6 +352,7 @@ impl HistoryView {
                 colors: Palette::new(false, false),
                 date_style: None,
                 sidebar: 0.,
+                commit_files: 0,
                 author_email: None,
                 current_branch: String::new(),
             },
@@ -459,16 +455,29 @@ impl HistoryView {
         cx.notify();
     }
 
-    /// Follows a drag of the file-list splitter.
-    pub(super) fn drag_files(&mut self, x: f32, cx: &mut Context<Self>) {
-        if let Some((start, width)) = self.commit_files_drag {
-            self.commit_files_width = (width + x - start).clamp(COMMIT_FILES_MIN, COMMIT_FILES_MAX);
-            cx.notify();
-        }
+    /// The width a drag of the file-list splitter gives the list.
+    pub(super) fn drag_files(
+        &mut self,
+        x: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<i32> {
+        let (start, width) = self.commit_files_drag?;
+        cx.notify();
+        desktop_core::commit_files_width(
+            (width + x - start).round() as i32,
+            self.details_room(window),
+        )
     }
 
-    pub(super) fn end_files_drag(&mut self) {
-        self.commit_files_drag = None;
+    /// Returns whether the splitter was being dragged.
+    pub(super) fn end_files_drag(&mut self) -> bool {
+        self.commit_files_drag.take().is_some()
+    }
+
+    /// The width beside the sidebar, for the changed files and the diff.
+    fn details_room(&self, window: &Window) -> i32 {
+        super::window_width(window) - self.context.sidebar as i32
     }
 
     /// Selects the newest commit when nothing is selected, as Desktop does on opening History.
@@ -1923,7 +1932,9 @@ impl HistoryView {
                     })
             });
         let show_files = self.history.selection.contiguous();
-        let wide = window.viewport_size().width >= px(self.context.sidebar + 620.);
+        let room = self.details_room(window);
+        let files_width = desktop_core::commit_files_width(self.context.commit_files, room);
+        let wide = files_width.is_some();
         let files = div()
             .id("commit-files")
             .role(Role::List)
@@ -1934,8 +1945,8 @@ impl HistoryView {
             .flex()
             .flex_col()
             .border_color(colors.border)
-            .when(wide, |files| {
-                files.w(px(self.commit_files_width)).border_r_1()
+            .when_some(files_width, |files, width| {
+                files.w(px(width as f32)).border_r_1()
             })
             .when(!wide, |files| files.max_h(px(116.)).border_b_1())
             // Desktop drops the count header when the commit has no files.
@@ -2031,8 +2042,7 @@ impl HistoryView {
                         .min_h_0()
                         .when(!wide, |panel| panel.flex_col())
                         .child(files)
-                        .when(wide, |panel| {
-                            let width = self.commit_files_width;
+                        .when_some(files_width, |panel, width| {
                             panel.child(
                                 div()
                                     .id("commit-files-splitter")
@@ -2040,8 +2050,10 @@ impl HistoryView {
                                     .aria_label("Changed files width")
                                     .aria_orientation(gpui::Orientation::Horizontal)
                                     .aria_numeric_value(width as f64)
-                                    .aria_min_numeric_value(COMMIT_FILES_MIN as f64)
-                                    .aria_max_numeric_value(COMMIT_FILES_MAX as f64)
+                                    .aria_min_numeric_value(desktop_core::COMMIT_FILES_MIN as f64)
+                                    .aria_max_numeric_value(
+                                        (room - desktop_core::COMMIT_DIFF_MIN) as f64,
+                                    )
                                     // Desktop's 5px resize handle lies over the list's
                                     // 1px right border.
                                     .w(px(5.))
@@ -2052,8 +2064,10 @@ impl HistoryView {
                                         MouseButton::Left,
                                         cx.listener(
                                             move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                                this.commit_files_drag =
-                                                    Some((f32::from(event.position.x), width));
+                                                this.commit_files_drag = Some((
+                                                    f32::from(event.position.x),
+                                                    width as f32,
+                                                ));
                                                 cx.stop_propagation();
                                             },
                                         ),
@@ -2400,7 +2414,8 @@ impl Shell {
                 == desktop_core::Value::Toggle(true),
             colors: colors.unwrap_or_else(|| self.history.read(cx).context.colors),
             date_style: self.date_style(),
-            sidebar: self.settings.sidebar as f32,
+            sidebar: self.sidebar() as f32,
+            commit_files: self.settings.commit_files,
             author_email: self
                 .commit_author
                 .as_ref()

@@ -963,7 +963,6 @@ impl Shell {
         &self,
         inspection: &Arc<Inspection>,
         colors: Palette,
-        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let active = self.activity().navigable();
@@ -1200,7 +1199,7 @@ impl Shell {
                     .child(
                         div()
                             .id("sidebar")
-                            .w(px(self.settings.sidebar as f32))
+                            .w(px(self.sidebar() as f32))
                             .flex_none()
                             .min_h_0()
                             .flex()
@@ -1215,7 +1214,7 @@ impl Shell {
                             ))
                             .child(sidebar),
                     )
-                    .child(self.sidebar_splitter(self.overlay.is_none(), window, cx))
+                    .child(self.sidebar_splitter(self.overlay.is_none(), cx))
                     .child(detail),
             )
             .into_any_element()

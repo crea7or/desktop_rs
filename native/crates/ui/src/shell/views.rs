@@ -23,7 +23,7 @@ impl Shell {
     ) -> gpui::AnyElement {
         let repository_left = TOOLBAR_PADDING + MENU_WIDTH + TOOLBAR_GAP;
         // Desktop sizes the repository button, and its foldout, to the sidebar.
-        let repository_width = self.settings.sidebar as f32;
+        let repository_width = self.sidebar() as f32;
         let branch_left = repository_left + repository_width + TOOLBAR_GAP;
         let sync_left = branch_left + BRANCH_WIDTH + TOOLBAR_GAP;
         let is_row_menu = overlay == Overlay::RowMenu;
@@ -2734,21 +2734,16 @@ impl Shell {
             )
     }
 
-    pub(super) fn sidebar_splitter(
-        &self,
-        enabled: bool,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    pub(super) fn sidebar_splitter(&self, enabled: bool, cx: &Context<Self>) -> impl IntoElement {
         div()
             .id("splitter")
             .role(Role::Slider)
             .aria_label("Sidebar width")
             .aria_description("Use Left and Right to resize the sidebar.")
             .aria_orientation(gpui::Orientation::Horizontal)
-            .aria_numeric_value(self.settings.sidebar as f64)
+            .aria_numeric_value(self.sidebar() as f64)
             .aria_min_numeric_value(f64::from(desktop_core::SIDEBAR_MIN))
-            .aria_max_numeric_value(sidebar_width(i32::MAX, rect(window.bounds()).width) as f64)
+            .aria_max_numeric_value(sidebar_width(i32::MAX, self.window_width) as f64)
             .key_context("DesktopSidebarSplitter")
             // Desktop's 5px resize handle lies over the sidebar's 1px right border.
             .w(px(5.))
@@ -2789,6 +2784,7 @@ impl Render for Shell {
             self.settings.theme() == Theme::HighContrast,
         );
         self.follow_notice();
+        self.window_width = super::window_width(window);
         // History reads the window's state in what follows and renders as its own entity.
         self.push_history_context(colors, cx);
         self.push_graph_context(colors, cx);
@@ -2932,22 +2928,27 @@ impl Render for Shell {
             .on_mouse_move(
                 cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
                     if this.dragging {
-                        this.resize(f32::from(event.position.x).round() as i32, window, cx);
+                        this.resize(f32::from(event.position.x).round() as i32, cx);
                     }
                     let x = f32::from(event.position.x);
                     let commit_view = this.commit_view().clone();
-                    commit_view.update(cx, |history, cx| history.drag_files(x, cx));
+                    let files =
+                        commit_view.update(cx, |history, cx| history.drag_files(x, window, cx));
+                    if let Some(width) = files {
+                        this.settings.commit_files = width;
+                        cx.notify();
+                    }
                 }),
+            )
+            // Released outside the window.
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.end_pane_drag(window, cx)),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if this.dragging {
-                        this.dragging = false;
-                        this.queue_save(window, cx);
-                    }
-                    let commit_view = this.commit_view().clone();
-                    commit_view.update(cx, |history, _| history.end_files_drag());
+                    this.end_pane_drag(window, cx);
                     this.end_line_drag(cx);
                 }),
             )
@@ -3039,7 +3040,7 @@ impl Render for Shell {
                                 label.as_deref().unwrap_or("Current repository"),
                                 Command::Repositories,
                                 Overlay::Repositories,
-                                self.settings.sidebar as f32,
+                                self.sidebar() as f32,
                             ),
                             (
                                 "current-branch",
@@ -3268,7 +3269,7 @@ impl Render for Shell {
                             el.child(
                                 div()
                                     .id("sidebar")
-                                    .w(px(self.settings.sidebar as f32))
+                                    .w(px(self.sidebar() as f32))
                                     .flex_none()
                                     .border_r_1()
                                     .border_color(colors.border)
@@ -3279,11 +3280,7 @@ impl Render for Shell {
                                         cx,
                                     )),
                             )
-                            .child(self.sidebar_splitter(
-                                !has_overlay,
-                                window,
-                                cx,
-                            ))
+                            .child(self.sidebar_splitter(!has_overlay, cx))
                         },
                     )
                     .child(
@@ -3292,7 +3289,7 @@ impl Render for Shell {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .child(self.content(colors, window, cx)),
+                            .child(self.content(colors, cx)),
                     ),
             )
             .child(self.dialog_backdrop(window))

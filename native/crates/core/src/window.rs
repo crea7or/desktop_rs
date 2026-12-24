@@ -74,6 +74,19 @@ pub fn sidebar_width(requested: i32, window: i32) -> i32 {
     )
 }
 
+/// The narrowest list of a commit's changed files beside its diff.
+pub const COMMIT_FILES_MIN: i32 = 160;
+/// Room the changed files always leave for the diff beside them.
+pub const COMMIT_DIFF_MIN: i32 = 320;
+/// With less room than this beside the sidebar, the files go above the diff.
+const COMMIT_DETAILS_MIN: i32 = 620;
+
+/// The width of a commit's changed files in the room beside the sidebar, or none when they go
+/// above the diff.
+pub fn commit_files_width(requested: i32, room: i32) -> Option<i32> {
+    (room >= COMMIT_DETAILS_MIN).then(|| requested.clamp(COMMIT_FILES_MIN, room - COMMIT_DIFF_MIN))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +120,14 @@ mod tests {
         assert_eq!(sidebar_width(-10, 1000), 220);
         assert_eq!(sidebar_width(900, 1920), 900);
         assert_eq!(sidebar_width(400, 600), 220);
+    }
+
+    #[test]
+    fn changed_files_leave_room_for_the_diff() {
+        assert_eq!(commit_files_width(300, 1200), Some(300));
+        assert_eq!(commit_files_width(900, 1000), Some(680));
+        assert_eq!(commit_files_width(i32::MIN, 1000), Some(160));
+        assert_eq!(commit_files_width(i32::MAX, 620), Some(300));
+        assert_eq!(commit_files_width(300, 619), None);
     }
 }

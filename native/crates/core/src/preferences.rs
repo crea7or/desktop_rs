@@ -504,7 +504,10 @@ pub enum Onboarding {
 pub struct Preferences {
     overrides: BTreeMap<Key, Value>,
     pub window: Option<crate::Rect>,
+    /// The width chosen for the sidebar. A small window shows it narrower.
     pub sidebar: i32,
+    /// The width chosen for a commit's changed files, likewise.
+    pub commit_files: i32,
     pub onboarding: Onboarding,
     pub telemetry_opt_in: Option<bool>,
     pub tutorial_step: u8,
@@ -525,6 +528,7 @@ impl Default for Preferences {
             overrides: BTreeMap::new(),
             window: None,
             sidebar: 260,
+            commit_files: 300,
             onboarding: Onboarding::Welcome,
             telemetry_opt_in: None,
             tutorial_step: 0,
@@ -563,6 +567,7 @@ impl Preferences {
             .retain(|key, _| key.setting().section != section);
         if section == Section::Appearance {
             self.sidebar = Self::default().sidebar;
+            self.commit_files = Self::default().commit_files;
         }
         if section == Section::Copilot {
             self.copilot_conflict_account = None;

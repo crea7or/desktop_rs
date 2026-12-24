@@ -1043,3 +1043,64 @@ async fn the_sidebar_handle_does_not_drag_the_commit_under_it(cx: &mut TestAppCo
     let (dragged, width) = drag(sidebar - 3);
     assert!(!dragged && width > sidebar, "{dragged} {width}");
 }
+
+#[gpui::test]
+async fn pane_widths_are_kept_and_leave_room_for_the_diff(cx: &mut TestAppContext) {
+    let (shell, mut window) = loaded(cx).await;
+    let saved = Arc::new(std::sync::Mutex::new(Vec::<Preferences>::new()));
+    let log = Arc::clone(&saved);
+    shell.update_in(&mut window, |shell, _, _| {
+        shell.services.save = Arc::new(move |settings: Preferences| {
+            log.lock().unwrap().push(settings);
+            Ok(())
+        });
+    });
+    let last = || {
+        let saved = saved.lock().unwrap();
+        saved
+            .last()
+            .map(|saved| (saved.sidebar, saved.commit_files))
+    };
+    let draw = |window: &mut gpui::VisualTestContext, width: f32| {
+        window.simulate_resize(gpui::size(px(width), px(800.)));
+        for _ in 0..3 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window.run_until_parked();
+        }
+    };
+    let drag = |window: &mut gpui::VisualTestContext, from: i32, to: i32| {
+        let at = |x: i32| gpui::point(px(x as f32), px(400.));
+        let none = gpui::Modifiers::default();
+        window.simulate_mouse_down(at(from), MouseButton::Left, none);
+        window.simulate_mouse_move(at((from + to) / 2), MouseButton::Left, none);
+        window.simulate_mouse_move(at(to), MouseButton::Left, none);
+        window.simulate_mouse_up(at(to), MouseButton::Left, none);
+        window.run_until_parked();
+    };
+    window.dispatch_action(ShowHistory);
+    draw(&mut window, 1600.);
+    drag(&mut window, 260 - 3, 500 - 3);
+    let (sidebar, files) = last().unwrap();
+    assert!((495..=505).contains(&sidebar), "{sidebar}");
+    assert_eq!(files, 300);
+    draw(&mut window, 1600.);
+    drag(&mut window, sidebar + 300 - 3, sidebar + 400 - 3);
+    assert_eq!(last(), Some((sidebar, 400)));
+    // As far as the diff allows.
+    draw(&mut window, 1600.);
+    drag(&mut window, sidebar + 400 - 3, 1590);
+    let files = 1600 - sidebar - desktop_core::COMMIT_DIFF_MIN;
+    assert_eq!(last(), Some((sidebar, files)));
+    // A small window narrows both for the time being.
+    draw(&mut window, 800.);
+    shell.update_in(&mut window, |shell, window, cx| {
+        assert_eq!(shell.sidebar(), 340);
+        shell.queue_save(window, cx);
+    });
+    window.run_until_parked();
+    assert_eq!(last(), Some((sidebar, files)));
+    draw(&mut window, 1600.);
+    shell.update_in(&mut window, |shell, _, _| {
+        assert_eq!(shell.sidebar(), sidebar)
+    });
+}

@@ -1104,3 +1104,27 @@ async fn pane_widths_are_kept_and_leave_room_for_the_diff(cx: &mut TestAppContex
         assert_eq!(shell.sidebar(), sidebar)
     });
 }
+
+#[gpui::test]
+async fn a_running_sync_is_cancelled_from_its_button(cx: &mut TestAppContext) {
+    let (shell, mut window) = loaded(cx).await;
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    draw(&mut window);
+    assert!(window.debug_bounds("cancel-sync").is_none());
+    let token = CancelToken::default();
+    let running = token.clone();
+    shell.update_in(&mut window, |shell, _, cx| {
+        shell.sync_operation = Some((desktop_core::SyncKind::Push, running));
+        cx.notify();
+    });
+    draw(&mut window);
+    let cancel = window.debug_bounds("cancel-sync").unwrap();
+    let button = window.debug_bounds("sync-button").unwrap();
+    assert_eq!(cancel.size.width, px(34.));
+    assert_eq!(cancel.right(), button.right());
+    assert_eq!(cancel.size.height, button.size.height);
+    window.simulate_click(cancel.center(), gpui::Modifiers::default());
+    assert!(token.is_cancelled());
+}

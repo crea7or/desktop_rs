@@ -974,47 +974,76 @@ impl Shell {
             .min_w_0()
             .flex_shrink(1.)
             .child(
-                toolbar_action_button(
-                    sync_action_id(kind),
-                    icon,
-                    &title,
-                    &last_fetched,
-                    active,
-                    false,
-                    busy,
-                    colors,
-                    cx.listener(move |this, _, window, cx| {
-                        this.sync(kind, None, window, cx);
-                    }),
-                )
-                .when(busy.is_none() && (ahead > 0 || behind > 0), |button| {
-                    button.child(
-                        div()
-                            .id("ahead-behind")
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .px(px(6.))
-                            .py(px(1.))
-                            .rounded_full()
-                            .bg(colors.toolbar_hover)
-                            .type_small()
-                            .when(behind > 0, |pill| {
-                                pill.child(text!(behind.to_string())).child(
-                                    octicon(Octicon::ARROW_DOWN, colors.toolbar_text).size(px(12.)),
-                                )
-                            })
-                            .when(ahead > 0, |pill| {
-                                pill.child(text!(ahead.to_string())).child(
-                                    octicon(Octicon::ARROW_UP, colors.toolbar_text).size(px(12.)),
-                                )
+                div()
+                    .relative()
+                    .h_full()
+                    .w(px(230.))
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .child(
+                        toolbar_action_button(
+                            sync_action_id(kind),
+                            icon,
+                            &title,
+                            &last_fetched,
+                            active,
+                            false,
+                            busy,
+                            colors,
+                            cx.listener(move |this, _, window, cx| {
+                                this.sync(kind, None, window, cx);
                             }),
+                        )
+                        .when(busy.is_none() && (ahead > 0 || behind > 0), |button| {
+                            button.child(
+                                div()
+                                    .id("ahead-behind")
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .rounded_full()
+                                    .bg(colors.toolbar_hover)
+                                    .type_small()
+                                    .when(behind > 0, |pill| {
+                                        pill.child(text!(behind.to_string())).child(
+                                            octicon(Octicon::ARROW_DOWN, colors.toolbar_text)
+                                                .size(px(12.)),
+                                        )
+                                    })
+                                    .when(ahead > 0, |pill| {
+                                        pill.child(text!(ahead.to_string())).child(
+                                            octicon(Octicon::ARROW_UP, colors.toolbar_text)
+                                                .size(px(12.)),
+                                        )
+                                    }),
+                            )
+                        })
+                        .aria_description(tracking)
+                        .debug_selector(|| "sync-button".to_owned())
+                        .w_full()
+                        // Its text ends before the cancel button.
+                        .when(self.sync_operation.is_some(), |button| {
+                            button.pr(px(crate::controls::TOOLBAR_CANCEL_WIDTH))
+                        }),
                     )
-                })
-                .aria_description(tracking)
-                .w(px(230.))
-                .flex_shrink(1.),
+                    .when_some(self.sync_operation.as_ref(), |button, (_, token)| {
+                        button.child(crate::controls::toolbar_cancel(
+                            "cancel-sync",
+                            "Cancel sync",
+                            enabled && !token.is_cancelled(),
+                            colors,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some((_, token)) = &this.sync_operation {
+                                    token.cancel();
+                                    this.notice = Some("Cancelling synchronization…".into());
+                                    cx.notify();
+                                }
+                            }),
+                        ))
+                    }),
             )
             // Desktop tells screen readers which transfer runs, in a live region off the screen.
             .children(busy.map(|_| {
@@ -1064,21 +1093,6 @@ impl Shell {
                     },
                 )),
             )
-            .when_some(self.sync_operation.as_ref(), |panel, (_, token)| {
-                panel.child(div().ml(px(10.)).self_center().flex_none().child(button(
-                    "cancel-sync",
-                    "Cancel sync",
-                    enabled && !token.is_cancelled(),
-                    colors,
-                    cx.listener(|this, _, _, cx| {
-                        if let Some((_, token)) = &this.sync_operation {
-                            token.cancel();
-                            this.notice = Some("Cancelling synchronization…".into());
-                            cx.notify();
-                        }
-                    }),
-                )))
-            })
             .into_any_element()
     }
 

@@ -1486,8 +1486,24 @@ pub(crate) fn theme_card(
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
-    plain_button_frame(id, label.clone(), enabled, colors, click)
-        .role(Role::RadioButton)
+    let click = std::rc::Rc::new(click);
+    let pointer_click = click.clone();
+    let card = plain_button_frame(
+        id,
+        label.clone(),
+        enabled,
+        colors,
+        move |event, window, cx| {
+            pointer_click(event, window, cx);
+        },
+    );
+    card.role(Role::RadioButton)
+        .when(enabled, |card| {
+            // UI Automation selects the radio directly, even if its center is clipped.
+            card.on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+                click(&ClickEvent::default(), window, cx);
+            })
+        })
         .aria_toggled(if selected {
             gpui::Toggled::True
         } else {
